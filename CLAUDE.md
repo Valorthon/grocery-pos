@@ -1519,7 +1519,8 @@ on upstream fixes).
   2026-11-27): "Saved in this PC's browser only; set it on each terminal",
   in single-pc builds the device's address (localhost = the main PC), an empty field and
   "Not set" until saved (no "Lane #1" prefill; other displays keep the
-  fallback), its own Save with a success toast and an inline error when
+  fallback; the seller sidebar shows this saved label or "Not set",
+  never the shift's terminal, #542), its own Save with a success toast and an inline error when
   storage refuses, and a Guest/Incognito warning (best effort: a storage
   quota under 2x the JS heap limit where Chromium reports it, else under
   120 MB; no estimate, no warning; Chrome M148+ reports usage + 10 GiB in

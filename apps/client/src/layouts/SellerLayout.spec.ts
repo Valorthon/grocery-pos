@@ -29,6 +29,7 @@ import { anyModalOpen } from '@/components/ui/modal-stack';
 import { clickLink, NEW_TAB_CLICKS } from '@/testing/link-click';
 import { useRegisterShortcuts } from '@/composables/useRegisterShortcuts';
 import { useStickyFocus } from '@/composables/useStickyFocus';
+import { refreshSavedTerminalLabel } from '@/settings/presentation';
 import SellerLayout from './SellerLayout.vue';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
@@ -717,5 +718,58 @@ describe('SellerLayout: one navigation on every seller page (#161)', () => {
         const links = sidebar.querySelectorAll<HTMLElement>('nav a');
         for (const a of links) expect(a.className).toContain('min-h-11');
         expect(sidebar.innerHTML).not.toMatch(/slate-/);
+    });
+});
+
+describe("SellerLayout sidebar names this PC's saved terminal label (#542)", () => {
+    const KEY = 'grocery_pos_terminal_label_v1';
+
+    function terminalText() {
+        return document
+            .querySelector('[data-testid="sidebar-terminal"]')!
+            .textContent!.trim();
+    }
+
+    beforeEach(() => {
+        localStorage.clear();
+        refreshSavedTerminalLabel();
+    });
+
+    afterEach(() => {
+        localStorage.clear();
+        refreshSavedTerminalLabel();
+    });
+
+    it('shows the saved label, not the shift terminal on another PC', async () => {
+        localStorage.setItem(KEY, 'Counter 1');
+        refreshSavedTerminalLabel();
+        api.get.mockResolvedValue({
+            data: {
+                shift: {
+                    ...SHIFT,
+                    terminal: 'Counter 2',
+                    onThisTerminal: false,
+                },
+            },
+        });
+        await mountAt('/seller');
+        expect(terminalText()).toBe('Counter 1 Terminal');
+    });
+
+    it('shows "Not set" without a saved label, never the Lane #1 fallback', async () => {
+        api.get.mockResolvedValue({ data: { shift: SHIFT } });
+        await mountAt('/seller');
+        expect(terminalText()).toBe('Terminal: Not set');
+        expect(terminalText()).not.toContain(DEFAULT_TERMINAL);
+    });
+
+    it('ignores the shift state and follows a label saved in another tab', async () => {
+        api.get.mockResolvedValue({ data: { shift: null } });
+        await mountAt('/seller');
+        expect(terminalText()).toBe('Terminal: Not set');
+        localStorage.setItem(KEY, 'Counter 3');
+        window.dispatchEvent(new StorageEvent('storage', { key: KEY }));
+        await nextTick();
+        expect(terminalText()).toBe('Counter 3 Terminal');
     });
 });
