@@ -59,9 +59,10 @@
                                     GroceryPOS
                                 </span>
                                 <span
+                                    data-testid="sidebar-terminal"
                                     class="text-xs text-leaf-200 font-bold uppercase tracking-wider block"
                                 >
-                                    {{ terminal }} Terminal
+                                    {{ terminal }}
                                 </span>
                             </div>
 
@@ -187,7 +188,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, useTemplateRef, watch } from 'vue';
+import {
+    computed,
+    onBeforeUnmount,
+    onMounted,
+    useTemplateRef,
+    watch,
+} from 'vue';
 import { RouterLink, useRouter } from 'vue-router';
 import { isPlainClick } from '@/utils/nav-click';
 import {
@@ -199,7 +206,10 @@ import {
     Store,
     X,
 } from '@lucide/vue';
-import { DEFAULT_TERMINAL } from '@grocery-pos/contracts';
+import {
+    refreshSavedTerminalLabel,
+    savedTerminalLabel,
+} from '@/settings/presentation';
 import { useAuthStore } from '@/stores/auth';
 import { useCartStore } from '@/stores/cart';
 import { useShiftStore } from '@/stores/shift';
@@ -229,10 +239,16 @@ const drawerOpen = computed(() => !isLarge.value && props.modelValue);
 /** Below lg and closed: off screen, and out of the tab order. */
 const hiddenDrawer = computed(() => !isLarge.value && !props.modelValue);
 
-// A label until terminals get an identity of their own (#47).
-const terminal = computed(
-    () => shiftStore.activeShift?.terminal ?? DEFAULT_TERMINAL,
+// This PC's own saved label, whoever is logged in and whatever the shift
+// (#542); another tab may save it.
+const terminal = computed(() =>
+    savedTerminalLabel.value
+        ? `${savedTerminalLabel.value} Terminal`
+        : 'Terminal: Not set',
 );
+const onStorage = () => refreshSavedTerminalLabel();
+onMounted(() => window.addEventListener('storage', onStorage));
+onBeforeUnmount(() => window.removeEventListener('storage', onStorage));
 const cartCount = computed(() => cartStore.totalUnits);
 
 function closeDrawer() {
