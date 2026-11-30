@@ -84,7 +84,7 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
                 keys: '↓ / ↑',
                 label: 'In a cash field: next / previous quick amount',
             },
-            { keys: 'Enter', label: 'Confirm & Complete' },
+            { keys: 'Enter', label: 'Confirm the payment' },
         ],
     },
     {
