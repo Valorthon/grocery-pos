@@ -18,81 +18,83 @@ function scannedTail(held: string): string | null {
 
 /**
  * Keeps a keyboard-wedge scan out of a ticket line's quantity field
- * (#323). Every digit is held back, not typed; when no digit follows
- * within `intervalMs` the held digits are typed into the field as usual
- * (an `input` event fires, as for a keystroke). Enter right after a fast
- * run of digits that forms a valid EAN-13, UPC-A or EAN-8 is a scan:
- * the digits never reach the field and `onScan(code)` runs instead.
- * Anything else (slow typing, a short run, an invalid code, another
- * key, a blur) types the held digits first, so ordinary input is
- * unchanged apart from a short delay.
+ * (#323, #548). Digits are typed into the field at once, as usual. Each
+ * digit of a fast run (at most `intervalMs` apart) remembers the field's
+ * value and selection from just before it. Enter right after a fast run
+ * whose trailing digits form a valid EAN-13, UPC-A or EAN-8 is a scan:
+ * the field goes back to its value from before the code's first digit
+ * (digits typed before the code stay, `input` fires so the draft
+ * follows) and `onScan(code)` runs instead of Enter. Anything else (slow
+ * typing, a short run, an invalid code, another key, a blur) ends the
+ * run and leaves the field as typed. The code may show for a moment.
  */
 export function createQtyBurst(
     onScan: (input: HTMLInputElement, code: string) => void,
     intervalMs = SCAN_KEY_INTERVAL_MS,
 ) {
-    let held = '';
+    interface Before {
+        value: string;
+        start: number | null;
+        end: number | null;
+    }
+    let run = '';
+    let befores: Before[] = [];
     let last = 0;
     let field: HTMLInputElement | null = null;
-    let timer: ReturnType<typeof setTimeout> | undefined;
 
-    /** Types the held digits; true when any were typed. */
-    function flush(): boolean {
-        if (timer) clearTimeout(timer);
-        timer = undefined;
-        const el = field;
-        const text = held;
-        held = '';
+    /** Ends the run; the field keeps what was typed. */
+    function reset() {
+        run = '';
+        befores = [];
         field = null;
-        if (!el || !text || el.disabled || !el.isConnected) return false;
-        el.setRangeText(
-            text,
-            el.selectionStart ?? el.value.length,
-            el.selectionEnd ?? el.value.length,
-            'end',
-        );
+    }
+
+    function restore(el: HTMLInputElement, before: Before) {
+        el.value = before.value;
+        el.setSelectionRange(before.start, before.end);
         el.dispatchEvent(new Event('input', { bubbles: true }));
-        return true;
     }
 
     function onKeydown(event: KeyboardEvent) {
         const el = event.target as HTMLInputElement;
-        if (field && field !== el) flush();
+        if (field && field !== el) reset();
         if (
             event.isComposing ||
             event.ctrlKey ||
             event.altKey ||
             event.metaKey
         ) {
-            flush();
+            reset();
             return;
         }
         const now = performance.now();
-        const fast = held !== '' && now - last <= intervalMs;
-        const code = fast ? scannedTail(held) : null;
+        const fast = run !== '' && now - last <= intervalMs;
+        const code = fast ? scannedTail(run) : null;
         if (event.key === 'Enter' && code) {
-            // Digits typed just before the burst are the typed quantity.
-            held = held.slice(0, -code.length);
-            flush();
+            const before = befores[run.length - code.length];
+            reset();
+            if (before && el.isConnected) restore(el, before);
             event.preventDefault();
             event.stopImmediatePropagation();
             onScan(el, code);
             return;
         }
         if (/^\d$/.test(event.key) && !event.repeat) {
-            if (held && !fast) flush();
-            event.preventDefault();
-            held += event.key;
+            if (!fast) reset();
+            befores.push({
+                value: el.value,
+                start: el.selectionStart,
+                end: el.selectionEnd,
+            });
+            run += event.key;
             field = el;
             last = now;
-            if (timer) clearTimeout(timer);
-            timer = setTimeout(flush, intervalMs);
             return;
         }
-        // Enter, Escape, Delete, a decimal point…: the held digits come
-        // first, then the key does what it always does.
-        flush();
+        // Enter, Escape, Delete, a decimal point…: the field keeps what
+        // was typed and the key does what it always does.
+        reset();
     }
 
-    return { onKeydown, flush };
+    return { onKeydown, reset };
 }

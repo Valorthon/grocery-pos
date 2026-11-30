@@ -907,12 +907,13 @@ requestId}`. A 5xx never carries details or internals.
   line (5s Undo; Backspace edits); any other printable key (letters, `*`,
   space; not `.` on KG/L) leaves the quantity unchanged and goes to the
   scan box with that key typed. F4 focuses the selected line's quantity;
-  a failed add moves no focus (except a scanned miss, #545). Every digit is held back (`qty-burst.ts`)
-  and typed after 200 ms without another; a held run of a valid
+  a failed add moves no focus (except a scanned miss, #545). Digits show in the field at once (#548,
+  owner decision 2026-11-30; `qty-burst.ts`); a run of a valid
   EAN-13/UPC-A/EAN-8 (check digit) at most 200 ms apart, then Enter, is
-  a scan: the typed quantity is committed (a refused one keeps its error)
-  and the code goes through the scan box's normal flow, never showing in
-  the field, and the next item's quantity takes the focus. Same code
+  a scan: the field goes back to its value from before the code's first
+  digit (digits typed before it are kept and committed; a refused one
+  keeps its error; the code may show for a moment) and the code goes
+  through the scan box's normal flow, and the next item's quantity takes the focus. Same code
   again is +1.
 - Stock warning (#422, owner-unavailable assumption 2026-11-22,
   reversible): the register's scan/pick lookup sends `?withStock=true`, so
