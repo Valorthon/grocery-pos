@@ -989,11 +989,13 @@ requestId}`. A 5xx never carries details or internals.
   scan box except behind an open sheet; they may cover the last ticket
   rows, and a tall stack the sheet's header.
 - Focus not obscured (#559): focusing a ticket line or quantity (F4,
-  after an add, ↑/↓) scrolls it into view (`block: 'nearest'`), and the
+  after an add, ↑/↓) scrolls it into view (`block: 'nearest'`). The
   ticket rows' wrapper (`overflow-x-auto`, the real vertical scroller;
-  the card is `h-full`) has `scroll-pb-20`, so the focused row stops
-  clear of a toast's top edge, from and below `lg`, with or without the
-  Undo bar.
+  the card is `h-full`) ends with a spacer and has scroll padding of the
+  same size, `useToastClearance` (`toast-clearance.ts`): the measured
+  toast stack's overlap with the scroller plus 8px, at least 16px,
+  re-measured as toasts come and go (any stack size up to the cap of 5),
+  and a focused row is revealed again when it grows.
 - Touch layout (#26): below `lg` (64rem, `useIsLarge`) the register has a
   sticky footer (total + Tender) that opens the tender panel as a sheet on
   the modal stack (`useTenderSheet`); the basket scrolls on its own. From

@@ -1106,14 +1106,19 @@ describe('Sell keeps the focused line in view (#559)', () => {
         return document.querySelector('[data-testid="ticket-scroll"]')!;
     }
 
-    it('pads the rows scroller (the one that scrolls) above the toasts', async () => {
+    it('the rows scroller has a spacer and scroll padding of the same size', async () => {
         withTicket();
         mount();
-        expect(ticketScroll().classList).toContain('overflow-x-auto');
-        expect(ticketScroll().classList).toContain('scroll-pb-20');
-        expect(ticketScroll().contains(line(1))).toBe(true);
-        await clickButton(buttonNamed('Remove milk'));
-        expect(ticketScroll().classList).toContain('scroll-pb-20');
+        const scroller = ticketScroll() as HTMLElement;
+        const spacer = scroller.querySelector<HTMLElement>(
+            '[data-testid="ticket-spacer"]',
+        )!;
+        expect(scroller.classList).toContain('overflow-x-auto');
+        expect(scroller.contains(line(1))).toBe(true);
+        // Last in the scrolled content, so the last row can scroll clear.
+        expect(scroller.lastElementChild).toBe(spacer);
+        expect(spacer.style.height).toBe('16px');
+        expect(scroller.style.scrollPaddingBottom).toBe('16px');
     });
 
     it('F4 on the last line scrolls it into view (nearest)', async () => {

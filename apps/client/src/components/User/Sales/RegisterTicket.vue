@@ -65,15 +65,17 @@
             <!--
                 The rows' wrapper is the ticket's real vertical scroller
                 (overflow-x: auto makes overflow-y auto; the card is
-                h-full). Focus not obscured (#559): a row scrolled into
-                view stops 5rem above its bottom, clear of a toast's top
-                edge (~50px from lg, ~62px below lg, ~63-74px with the
-                Undo bar, measured from the #85 toast offsets).
+                h-full). Focus not obscured (#559): a spacer under the
+                rows gives real room to scroll the last row clear of the
+                toast stack, and scroll padding of the same size stops a
+                row scrolled into view above it. Sell.vue measures the
+                stack (useToastClearance).
             -->
             <div
                 v-else
                 data-testid="ticket-scroll"
-                class="overflow-x-auto scroll-pb-20"
+                class="overflow-x-auto"
+                :style="{ scrollPaddingBottom: `${bottomSpace}px` }"
             >
                 <table class="w-full text-left border-collapse">
                     <thead>
@@ -317,6 +319,11 @@
                         </tr>
                     </tbody>
                 </table>
+                <div
+                    aria-hidden="true"
+                    data-testid="ticket-spacer"
+                    :style="{ height: `${bottomSpace}px` }"
+                />
             </div>
 
             <!--
@@ -397,6 +404,8 @@ defineProps<{
     /** Low-stock hints by product id (not line) from the online lookup (#482). */
     stockHints?: Readonly<Record<string, string>>;
     undo: { item: CartItem; index: number } | null;
+    /** Room under the rows, clear of the toasts (#559), in px. */
+    bottomSpace: number;
     setLineEl: (product: string, el: HTMLElement | null) => void;
     setQtyEl: (product: string, el: HTMLInputElement | null) => void;
 }>();
