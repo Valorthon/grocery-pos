@@ -866,8 +866,9 @@ requestId}`. A 5xx never carries details or internals.
   selected; else the last line). With text in the box (or mid-IME
   composition) Delete edits the text. Both have the 5s Undo. Only the
   first press counts (a held key's repeats are ignored). Never while the
-  tender sheet or a modal is on top, or from the discount or a quantity
-  field.
+  tender sheet or a modal is on top, or from the discount. In a
+  quantity field Delete removes that line (#549), first press only,
+  with the 5s Undo.
 - `BaseModal` is a labelled `role=dialog`; `modal-stack.ts` owns Escape
   (topmost only), the focus trap, `inert` background, scroll lock and focus
   return. The scan box takes the focus back after clicks and modals.
@@ -887,16 +888,22 @@ requestId}`. A 5xx never carries details or internals.
   2026-11-30, removing #323's `12*` prefix) and no Qty select: a `*` in
   the scan box is ordinary search text, and every add is 1.
 - Every successful add (scan or match pick, Enter/Space in the matches
-  too) keeps or returns the focus to the scan box and selects the new or
-  incremented line (#421, owner decision 2026-11-21, supersedes #323's
-  rule). F4 focuses the selected line's quantity with its value selected;
-  Enter commits and returns to the scan box, Escape cancels; a failed add
-  moves no focus (except a scanned miss, #545). In a quantity field every digit is held back (`qty-burst.ts`)
+  too, offline as well) selects the new or incremented line and focuses
+  its quantity with the value selected (#549, owner decision 2026-11-30,
+  supersedes #421's scan-box rule); a slow lookup leaves text typed in the
+  box, or a field moved to meanwhile, alone. In a quantity field digits
+  replace it; Enter commits and returns to the scan box (Enter alone just
+  returns); Escape drops the typed text and returns; Delete removes the
+  line (5s Undo; Backspace edits); any other printable key (letters, `*`,
+  space; not `.` on KG/L) leaves the quantity unchanged and goes to the
+  scan box with that key typed. F4 focuses the selected line's quantity;
+  a failed add moves no focus (except a scanned miss, #545). Every digit is held back (`qty-burst.ts`)
   and typed after 200 ms without another; a held run of a valid
   EAN-13/UPC-A/EAN-8 (check digit) at most 200 ms apart, then Enter, is
   a scan: the typed quantity is committed (a refused one keeps its error)
   and the code goes through the scan box's normal flow, never showing in
-  the field. Same code again is +1.
+  the field, and the next item's quantity takes the focus. Same code
+  again is +1.
 - Stock warning (#422, owner-unavailable assumption 2026-11-22,
   reversible): the register's scan/pick lookup sends `?withStock=true`, so
   `GET /products/:EAN` adds `stock` (sellable minor units: unexpired lots
