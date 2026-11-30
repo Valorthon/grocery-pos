@@ -117,7 +117,7 @@
                     :matches-settled="search.settled.value"
                     :scan-feedback="scanFeedback"
                     :stock-warning="stockWarning"
-                    @submit="onScanSubmit"
+                    @submit="(scanned: boolean) => onScanSubmit(null, scanned)"
                     @search-change="onSearchChange"
                     @enter-matches="matchesList?.focusOption(0)"
                     @clear="clearQuery"
@@ -734,7 +734,7 @@ function onQtyEnter(product: string) {
 function onQtyScan(product: string, code: string) {
     commitQuantity(product);
     searchQuery.value = code;
-    void onScanSubmit(qtyEls.get(product) ?? null);
+    void onScanSubmit(qtyEls.get(product) ?? null, true);
 }
 
 /** Escape: back to the line's quantity, and the focus to the line. */
@@ -1037,7 +1037,7 @@ watch(
 /** The quantity field a burst scan came from, which may give the focus up. */
 let scanSource: Element | null = null;
 
-async function onScanSubmit(source: Element | null = null) {
+async function onScanSubmit(source: Element | null = null, scanned = false) {
     scanSource = source;
     if (cartStore.locked) return;
     const submitted = searchQuery.value;
@@ -1056,7 +1056,7 @@ async function onScanSubmit(source: Element | null = null) {
     const barcode = isBarcode(query);
     cancelPendingSearch();
     if (barcode) {
-        const outcome = await lookUpBarcode(query, qty, submitted);
+        const outcome = await lookUpBarcode(query, qty, submitted, scanned);
         if (outcome !== 'missing') return;
         // Retyped while the lookup ran: the live search for the new text
         // must not be cancelled by a search for the old one.
@@ -1082,6 +1082,7 @@ async function onScanSubmit(source: Element | null = null) {
                 ? `Barcode "${query}" not found`
                 : `No item matching "${query}"`,
         );
+        if (scanned) selectScannedMiss(submitted);
     } else if (found.length === 1 && !/^\d+$/.test(query)) {
         await selectMatch(found[0], qty, submitted);
     } else {
@@ -1097,6 +1098,18 @@ async function onScanSubmit(source: Element | null = null) {
 }
 
 /**
+ * A scanned code that missed (#545): the whole text is selected, so the
+ * next scan or keystroke replaces it. A typed one stays as typed.
+ */
+function selectScannedMiss(submitted: string) {
+    if (searchQuery.value !== submitted) return;
+    const el = scanInput.value;
+    if (!el || el.disabled) return;
+    el.focus();
+    el.select();
+}
+
+/**
  * The exact lookup of a barcode-shaped input: `added` when it was found
  * (and handed to `addProduct`), `missing` on PRODUCT_NOT_FOUND so the
  * caller searches instead, `failed` (reported here) on any other error.
@@ -1105,6 +1118,7 @@ async function lookUpBarcode(
     EAN: string,
     qty: number,
     submitted: string,
+    scanned = false,
 ): Promise<'added' | 'missing' | 'failed'> {
     const basket = cartStore.items;
     try {
@@ -1135,6 +1149,7 @@ async function lookUpBarcode(
             return 'missing';
         }
         showFeedback('error', 'Could not look up that code');
+        if (scanned) selectScannedMiss(submitted);
         return 'failed';
     }
 }
@@ -1634,7 +1649,7 @@ useRegisterShortcuts(
 function onReceiptScan(code: string) {
     onNewSale();
     searchQuery.value = code;
-    void onScanSubmit();
+    void onScanSubmit(null, true);
 }
 
 onMounted(() => {
