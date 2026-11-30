@@ -188,6 +188,7 @@
                     <UserProfileMenu
                         :variant="isCollapsed ? 'icon' : 'box'"
                         tone="dark"
+                        shortcuts
                     />
                 </div>
             </aside>

@@ -48,6 +48,7 @@
         <DrawerActionModal />
         <ShiftOutModal />
         <ZReadModal />
+        <KeyboardShortcutsDialog />
     </div>
 </template>
 
@@ -68,6 +69,8 @@ import ShiftInModal from '@/components/User/Sales/ShiftInModal.vue';
 import DrawerActionModal from '@/components/User/Sales/DrawerActionModal.vue';
 import ShiftOutModal from '@/components/User/Sales/ShiftOutModal.vue';
 import ZReadModal from '@/components/User/Sales/ZReadModal.vue';
+import KeyboardShortcutsDialog from '@/components/User/Sales/KeyboardShortcutsDialog.vue';
+import { shortcutsListOpen } from '@/components/User/Sales/shortcuts-list';
 import OfflineStatus from '@/components/User/Sales/OfflineStatus.vue';
 import { useOfflineStore } from '@/stores/offline';
 import { useAuthStore } from '@/stores/auth';
@@ -86,7 +89,8 @@ const isLarge = useIsLarge();
 /**
  * Alt+M (#556) on every seller page: below lg it opens the drawer (the
  * modal stack keeps it off while a dialog or the drawer is on top); from
- * lg it moves the focus to the sidebar's current link.
+ * lg it moves the focus to the sidebar's current link. Alt+K (#557)
+ * opens the keyboard shortcuts list.
  */
 useRegisterShortcuts({
     [REGISTER_KEYS.MENU]: () => {
@@ -99,6 +103,10 @@ useRegisterShortcuts({
             sidebar?.querySelector<HTMLElement>('a[aria-current="page"]') ??
             sidebar?.querySelector<HTMLElement>('a, button')
         )?.focus();
+    },
+    // The keyboard shortcuts list (#557), on every seller page.
+    [REGISTER_KEYS.SHORTCUTS]: () => {
+        shortcutsListOpen.value = true;
     },
 });
 
