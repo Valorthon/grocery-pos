@@ -154,6 +154,10 @@
                                                     : 'text-leaf-300 group-hover:text-white'
                                             "
                                         />
+                                        <RailLabel
+                                            v-if="rail"
+                                            :label="item.title"
+                                        />
                                         <span
                                             v-if="!rail"
                                             class="text-sm block truncate"
@@ -231,6 +235,7 @@ import { useStockAlertsStore } from '@/stores/stockAlerts';
 import { useAuthStore, Role } from '@/stores/auth';
 import { canViewDashboard } from '@/router/access';
 import UserProfileMenu from '@/components/User/Sales/UserProfileMenu.vue';
+import RailLabel from '@/components/ui/RailLabel.vue';
 import { useIsLarge } from '@/composables/useMediaQuery';
 import { useModalDrawer } from '@/composables/useModalDrawer';
 import { isPlainClick } from '@/utils/nav-click';

@@ -702,6 +702,23 @@ describe('UserLayout sidebar items are links (#143)', () => {
             (a) => a.getAttribute('aria-label') === 'Restock History',
         )!;
         expect(restocks.getAttribute('href')).toBe('/admin/restocks');
+
+        // Its label shows on keyboard focus, not only as a title (#560).
+        const label = restocks.querySelector('[data-testid="rail-label"]')!;
+        expect(label.hasAttribute('data-shown')).toBe(false);
+        restocks.focus();
+        await flush();
+        expect(label.getAttribute('data-shown')).toBe('true');
+        expect(label.textContent).toBe('Restock History');
+        restocks.blur();
+        await flush();
+        expect(label.hasAttribute('data-shown')).toBe(false);
+
+        // A pointer press focuses it without the label (the title serves).
+        restocks.dispatchEvent(new Event('pointerdown'));
+        restocks.focus();
+        await flush();
+        expect(label.hasAttribute('data-shown')).toBe(false);
     });
 
     describe('below lg', () => {

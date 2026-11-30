@@ -321,6 +321,42 @@ describe('SellerLayout sidebar (issue #26)', () => {
             expect(sidebar().className).toContain('lg:w-64');
         });
 
+        it('shows the expand icon and rail labels on keyboard focus (#560)', async () => {
+            signIn('u1');
+            await mountAt('/seller/register');
+            document
+                .querySelector<HTMLButtonElement>(
+                    '[data-testid="sidebar-collapse"]',
+                )!
+                .click();
+            await flush();
+
+            const expand = document.querySelector(
+                '[data-testid="sidebar-expand"]',
+            )!;
+            const [store, panel] = Array.from(expand.querySelectorAll('svg'));
+            expect(store.getAttribute('class')).toContain(
+                'group-focus-visible:hidden',
+            );
+            expect(panel.getAttribute('class')).toContain(
+                'group-focus-visible:block',
+            );
+
+            const link = Array.from(sidebar().querySelectorAll('a')).find(
+                (a) => a.getAttribute('aria-label') === 'Register (Sale)',
+            )!;
+            const label = link.querySelector('[data-testid="rail-label"]')!;
+            expect(label.hasAttribute('data-shown')).toBe(false);
+            link.focus();
+            await flush();
+            expect(label.getAttribute('data-shown')).toBe('true');
+            expect(label.textContent).toBe('Register (Sale)');
+            expect(label.getAttribute('aria-hidden')).toBe('true');
+            link.blur();
+            await flush();
+            expect(label.hasAttribute('data-shown')).toBe(false);
+        });
+
         it('is expanded when localStorage fails', async () => {
             signIn('u1');
             localStorage.setItem('grocery_pos_sidebar_v1:u1', 'collapsed');
