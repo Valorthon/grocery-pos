@@ -854,8 +854,13 @@ requestId}`. A 5xx never carries details or internals.
 **Register (Phase 6)** (#22–#26)
 
 - Keys (`useRegisterShortcuts`): F2 scan box, F4 selected line's quantity,
-  F8 discount, F9 Tender & Charge. F5 is never bound. Keys are off while a
-  modal is open (except the tender sheet). Occasional actions are Alt +
+  F8 discount, F9 Tender & Charge. A "Keyboard shortcuts" dialog (#557)
+  lists every register key in groups (Register, Ticket line / quantity,
+  Matches, Payment, Other), built from `REGISTER_KEYS`/`METHOD_KEYS` in
+  `Sales/shortcuts-list.ts` (`shortcuts-list.spec.ts` fails on a missing
+  key); the seller profile menu and Alt+K (every seller page) open it.
+  F5 is never bound. Keys are off while a modal is open (except the
+  tender sheet). Occasional actions are Alt +
   letter (#556, owner decisions 2026-11-30; `REGISTER_KEYS` +
   `REGISTER_KEY_LABELS`, read by the shortcuts list #557): Alt+P park,
   Alt+R parked, Alt+V void (asks), Alt+U undo (while the bar shows),

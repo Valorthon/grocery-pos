@@ -247,8 +247,13 @@ describe('profile menu: Change password (#88)', () => {
 
                 const found = await menus();
                 expect(found.length).toBeGreaterThan(0);
+                // Plus the keyboard shortcuts list (#557), seller layout only.
                 for (const items of found) {
-                    expect(items).toEqual(['Change password', 'Log out']);
+                    expect(items).toEqual([
+                        'Change password',
+                        'Keyboard shortcutsAlt+K',
+                        'Log out',
+                    ]);
                 }
             },
         );

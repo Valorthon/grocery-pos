@@ -110,6 +110,22 @@
             </button>
 
             <button
+                v-if="shortcuts"
+                type="button"
+                role="menuitem"
+                class="w-full px-3 py-2 rounded-lg hover:bg-slate-100 text-slate-700 flex items-center gap-2.5 text-left transition-colors focus-ring"
+                data-testid="keyboard-shortcuts"
+                :aria-keyshortcuts="REGISTER_KEYS.SHORTCUTS"
+                @click="openShortcuts"
+            >
+                <Keyboard class="w-4 h-4 text-slate-500" />
+                <span class="text-xs font-semibold flex-1"
+                    >Keyboard shortcuts</span
+                >
+                <KeyHint>{{ REGISTER_KEYS.SHORTCUTS }}</KeyHint>
+            </button>
+
+            <button
                 type="button"
                 role="menuitem"
                 class="w-full px-3 py-2 rounded-lg hover:bg-red-50 text-red-600 flex items-center gap-2.5 text-left transition-colors focus-ring"
@@ -127,7 +143,16 @@
 
 <script setup lang="ts">
 import { computed, ref, useTemplateRef } from 'vue';
-import { ChevronDown, ChevronUp, KeyRound, LogOut } from '@lucide/vue';
+import {
+    ChevronDown,
+    ChevronUp,
+    Keyboard,
+    KeyRound,
+    LogOut,
+} from '@lucide/vue';
+import KeyHint from '@/components/ui/KeyHint.vue';
+import { REGISTER_KEYS } from '@/composables/useRegisterShortcuts';
+import { shortcutsListOpen } from './shortcuts-list';
 import BaseDropdown from '@/components/ui/BaseDropdown.vue';
 import ChangePasswordDialog from '@/components/User/Account/ChangePasswordDialog.vue';
 import { useAuthStore } from '@/stores/auth';
@@ -137,8 +162,10 @@ const props = withDefaults(
         variant?: 'bar' | 'box' | 'icon';
         /** `dark`: on the admin sidebar's leaf-900 (#160). */
         tone?: 'light' | 'dark';
+        /** Show "Keyboard shortcuts" (#557): the seller layout only. */
+        shortcuts?: boolean;
     }>(),
-    { variant: 'bar', tone: 'light' },
+    { variant: 'bar', tone: 'light', shortcuts: false },
 );
 
 /** Trigger colours per tone; each set is complete, never layered. */
@@ -198,12 +225,22 @@ const dropdown = useTemplateRef<InstanceType<typeof BaseDropdown>>('dropdown');
  * back there when it closes.
  */
 function openChangePassword() {
+    focusTrigger();
+    changingPassword.value = true;
+}
+
+/** The keyboard shortcuts list (#557), rendered by the seller layout. */
+function openShortcuts() {
+    focusTrigger();
+    shortcutsListOpen.value = true;
+}
+
+function focusTrigger() {
     open.value = false;
     const root: unknown = dropdown.value?.$el;
     if (root instanceof HTMLElement) {
         root.querySelector<HTMLElement>('[data-dropdown-trigger]')?.focus();
     }
-    changingPassword.value = true;
 }
 
 // Through the page's leave guard: a draft page asks first (issue #19).
