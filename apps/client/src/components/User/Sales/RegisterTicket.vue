@@ -1,13 +1,6 @@
 <template>
-    <!--
-        Focus not obscured (#559): a line or quantity scrolled into view
-        stops above the toasts (and the Undo bar's toasts, which sit
-        higher), so the focused field is never under them.
-    -->
     <div
-        data-testid="ticket-scroll"
         class="flex-1 overflow-y-auto p-4 sm:p-6 bg-paper flex flex-col justify-between"
-        :class="undo ? 'scroll-pb-44' : 'scroll-pb-24'"
     >
         <div
             class="bg-surface rounded-card border border-line shadow-card overflow-hidden flex flex-col h-full"
@@ -69,7 +62,19 @@
                 </p>
             </div>
 
-            <div v-else class="overflow-x-auto">
+            <!--
+                The rows' wrapper is the ticket's real vertical scroller
+                (overflow-x: auto makes overflow-y auto; the card is
+                h-full). Focus not obscured (#559): a row scrolled into
+                view stops 5rem above its bottom, clear of a toast's top
+                edge (~50px from lg, ~62px below lg, ~63-74px with the
+                Undo bar, measured from the #85 toast offsets).
+            -->
+            <div
+                v-else
+                data-testid="ticket-scroll"
+                class="overflow-x-auto scroll-pb-20"
+            >
                 <table class="w-full text-left border-collapse">
                     <thead>
                         <tr

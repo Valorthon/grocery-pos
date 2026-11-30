@@ -990,8 +990,10 @@ requestId}`. A 5xx never carries details or internals.
   rows, and a tall stack the sheet's header.
 - Focus not obscured (#559): focusing a ticket line or quantity (F4,
   after an add, ↑/↓) scrolls it into view (`block: 'nearest'`), and the
-  ticket's scroll container has `scroll-pb-24` (`scroll-pb-44` while the
-  Undo bar shows), so the focused row stops above the toasts.
+  ticket rows' wrapper (`overflow-x-auto`, the real vertical scroller;
+  the card is `h-full`) has `scroll-pb-20`, so the focused row stops
+  clear of a toast's top edge, from and below `lg`, with or without the
+  Undo bar.
 - Touch layout (#26): below `lg` (64rem, `useIsLarge`) the register has a
   sticky footer (total + Tender) that opens the tender panel as a sheet on
   the modal stack (`useTenderSheet`); the basket scrolls on its own. From

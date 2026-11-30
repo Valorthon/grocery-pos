@@ -1106,13 +1106,14 @@ describe('Sell keeps the focused line in view (#559)', () => {
         return document.querySelector('[data-testid="ticket-scroll"]')!;
     }
 
-    it('pads the ticket above the toasts, more while the Undo bar shows', async () => {
+    it('pads the rows scroller (the one that scrolls) above the toasts', async () => {
         withTicket();
         mount();
-        expect(ticketScroll().classList).toContain('scroll-pb-24');
+        expect(ticketScroll().classList).toContain('overflow-x-auto');
+        expect(ticketScroll().classList).toContain('scroll-pb-20');
+        expect(ticketScroll().contains(line(1))).toBe(true);
         await clickButton(buttonNamed('Remove milk'));
-        expect(ticketScroll().classList).toContain('scroll-pb-44');
-        expect(ticketScroll().classList).not.toContain('scroll-pb-24');
+        expect(ticketScroll().classList).toContain('scroll-pb-20');
     });
 
     it('F4 on the last line scrolls it into view (nearest)', async () => {
