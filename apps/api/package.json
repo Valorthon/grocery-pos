@@ -23,7 +23,10 @@
         "dev": "nest start --watch",
         "lint:fix": "eslint . --fix",
         "migrate:categories": "ts-node migrate-categories.ts",
-        "migrate:stock-ledger": "ts-node migrate-stock-ledger.ts"
+        "migrate:stock-ledger": "ts-node migrate-stock-ledger.ts",
+        "migrate:uppercase-product-names": "ts-node migrate-uppercase-product-names.ts",
+        "check:product-name-characters": "ts-node check-product-name-characters.ts",
+        "bootstrap:initial-admin": "node dist/bootstrap/initial-admin.cli.js"
     },
     "dependencies": {
         "@grocery-pos/contracts": "workspace:*",
@@ -42,14 +45,14 @@
         "class-validator": "^0.14.2",
         "cookie-parser": "^1.4.7",
         "helmet": "^8.1.0",
-        "mongoose": "^8.19.3",
+        "mongoose": "^8.24.9",
         "passport-jwt": "^4.0.1",
         "reflect-metadata": "^0.2.2",
         "rxjs": "^7.8.1",
         "zod": "^4.6.7"
     },
     "devDependencies": {
-        "@eslint/js": "^9.18.0",
+        "@eslint/js": "^10.0.1",
         "@nestjs/cli": "^11.0.0",
         "@nestjs/testing": "^11.2.6",
         "@types/body-parser": "^1.19.6",
@@ -59,7 +62,7 @@
         "@types/node": "^22.10.7",
         "@types/passport-jwt": "^4.0.1",
         "dotenv": "^17.2.3",
-        "eslint": "^9.18.0",
+        "eslint": "^10.15.0",
         "eslint-config-prettier": "^10.0.1",
         "eslint-plugin-prettier": "^5.2.2",
         "globals": "^16.0.0",

@@ -60,7 +60,7 @@ const routes: RouteRecordRaw[] = [
                 meta: {
                     title: 'Sales history',
                     description:
-                        "Your sales in your current shift. Voids and refunds need a manager's approval.",
+                        'With a shift open: its sales, or any sale of the last 30 days by number. Voids and refunds need a manager.',
                 },
             },
         ],
@@ -367,6 +367,12 @@ router.beforeEach(async (to) => {
         return { name: 'Login' };
     }
 
+    // A temporary password (#361): the API refuses everything until it is
+    // changed, so the account stays on Login, where the change is asked.
+    if (isAuthenticated && authStore.user?.mustChangePassword) {
+        return to.name === 'Login' ? true : { name: 'Login' };
+    }
+
     // Logging out goes to Login before the session ends (requestLogout).
     if (
         to.name === 'Login' &&
@@ -382,10 +388,7 @@ router.beforeEach(async (to) => {
     if (
         !canOpenRoute(to.meta as RouteAccessMeta, authStore.user?.roles ?? [])
     ) {
-        uiStore.queueMessage(
-            Color.ERROR,
-            'You do not have access to that page',
-        );
+        uiStore.queueMessage(Color.INFO, 'You do not have access to that page');
         return homeFor(authStore);
     }
 

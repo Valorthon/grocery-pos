@@ -1,3 +1,4 @@
+import { SettingsService } from '../../src/settings/settings.service';
 import { JwtService } from '@nestjs/jwt';
 import { randomUUID } from 'node:crypto';
 import { Types } from 'mongoose';
@@ -10,6 +11,7 @@ import {
     type Receipt,
     wireShapeDiff,
     INVENTORY_BATCH_SHAPE,
+    type AppErrorResponse,
 } from '@grocery-pos/contracts';
 import { InventoryBatchService } from '../../src/inventory-man/batch/batch.service';
 import {
@@ -25,17 +27,19 @@ import {
 } from './db-app';
 import { approvalHeaders } from './approval-fixtures';
 let db: DbApp, supplier: string;
+let storeTimezone: string;
 const admin = caller('expiry-admin', Role.Admin),
     restocker = caller('expiry-restocker', Role.Restocker),
     adjuster = caller('expiry-adjuster', Role.Adjuster);
 beforeAll(async () => {
     db = await bootDbApp();
+    storeTimezone = await db.app.get(SettingsService).timezone();
     supplier = await seedSupplier(db);
 });
 afterAll(async () => db?.close());
 function day(offset: number) {
     const d = new Date(
-        `${db.app.get(InventoryBatchService).today()}T00:00:00Z`,
+        `${db.app.get(InventoryBatchService).today(new Date(), storeTimezone)}T00:00:00Z`,
     );
     d.setUTCDate(d.getUTCDate() + offset);
     return d.toISOString().slice(0, 10);
@@ -181,10 +185,14 @@ it('blocks expired online sales, treats today as usable, writes off a chosen bat
     expect((await receive(id, 2, day(-1), 'expired')).status).toBe(201);
     expect((await receive(id, 1, day(0), 'today')).status).toBe(201);
     const seller = await cashier();
-    expect(
-        (await db.call(seller, 'POST', '/sales', cashSale(id, 2, 36000)))
-            .status,
-    ).toBe(400);
+    const short = await read<AppErrorResponse>(
+        await db.call(seller, 'POST', '/sales', cashSale(id, 2, 36000)),
+    );
+    expect(short.status).toBe(400);
+    // #422: the refusal names the product with its unexpired stock.
+    expect(short.body.details).toEqual([
+        expect.objectContaining({ product: id, requested: 2, available: 1 }),
+    ]);
     expect(await stockOf(db, id)).toBe(3);
     expect(
         (await db.call(seller, 'POST', '/sales', cashSale(id, 1, 18000)))

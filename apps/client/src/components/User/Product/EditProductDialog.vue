@@ -36,6 +36,7 @@
                     :maxlength="STRING_LIMITS.PRODUCT_NAME"
                     :error="errors.name"
                     @update:model-value="errors.name = ''"
+                    @blur="onNameBlur"
                 />
                 <CategorySelect
                     v-model="category"
@@ -134,6 +135,9 @@ import {
     unitLabel,
     quantityInput,
     parseQuantity,
+    normalizeProductName,
+    hasValidProductNameCharacters,
+    PRODUCT_NAME_CHARACTERS_MESSAGE,
     reorderLevelOf,
     reorderQuantityOf,
     type ProductView,
@@ -142,6 +146,7 @@ import {
     type UpdateProductsRequest,
 } from '@grocery-pos/contracts';
 import BaseModal from '@/components/ui/BaseModal.vue';
+import { productNameCharactersError } from '@/utils/rules';
 import BaseInput from '@/components/ui/BaseInput.vue';
 import Badge from '@/components/ui/Badge.vue';
 import InfoTooltip from '@/components/ui/InfoTooltip.vue';
@@ -234,16 +239,31 @@ watch(
     },
     { immediate: true },
 );
+/**
+ * Leaving the name field checks its characters (#507); an unchanged
+ * legacy name is not sent, so it is never flagged (#483).
+ */
+function onNameBlur() {
+    if (!open.value) return;
+    const changed = normalizeProductName(name.value) !== props.product.name;
+    if (changed && productNameCharactersError(name.value))
+        errors.name = PRODUCT_NAME_CHARACTERS_MESSAGE;
+}
+
 async function save() {
     if (saving.value) return;
-    const normalized = name.value.trim().toLowerCase();
+    const normalized = normalizeProductName(name.value);
     const amount = typedPrice.value;
     const level = parseQuantity(reorderLevel.value, props.product.unit);
     const quantity = parseQuantity(reorderQuantity.value, props.product.unit);
+    // An unchanged name is not sent, so a legacy one (#483) still saves.
+    const nameChanged = normalized !== props.product.name;
     errors.name =
         !normalized || normalized.length > STRING_LIMITS.PRODUCT_NAME
             ? 'Enter a valid product name.'
-            : '';
+            : nameChanged && !hasValidProductNameCharacters(normalized)
+              ? PRODUCT_NAME_CHARACTERS_MESSAGE
+              : '';
     errors.price =
         admin && amount === null ? 'Enter a valid selling price.' : '';
     errors.reorderLevel =
@@ -269,7 +289,7 @@ async function save() {
         ...(quantity !== reorderQuantityOf(props.product) && {
             reorderQuantity: quantity,
         }),
-        name: normalized,
+        ...(nameChanged && { name: normalized }),
         ...(category.value !== props.product.category && {
             category: category.value ?? null,
         }),

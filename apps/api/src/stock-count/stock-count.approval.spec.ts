@@ -1,3 +1,4 @@
+import type { SettingsService } from '../settings/settings.service';
 import type { StepUpService } from '../auth/step-up/step-up.service';
 import { AuditService } from '../audit/audit.service';
 import { JwtService } from '@nestjs/jwt';
@@ -37,7 +38,11 @@ function query<T>(value: T) {
 }
 let count: StockCount;
 let service: ManagerOverrideService;
-const users = { findOne: jest.fn(), updateOne: jest.fn() },
+const users = {
+        findOne: jest.fn(),
+        updateOne: jest.fn(),
+        findOneAndUpdate: jest.fn(),
+    },
     counts = { findById: jest.fn() },
     grants = { create: jest.fn(), findOneAndUpdate: jest.fn() };
 const manager = {
@@ -81,6 +86,7 @@ beforeEach(() => {
     };
     users.findOne.mockReturnValue(query(manager));
     users.updateOne.mockResolvedValue({ matchedCount: 1 });
+    users.findOneAndUpdate.mockReturnValue(query(manager));
     counts.findById.mockImplementation(() => query(count));
     grants.create.mockResolvedValue([{ _id: id() }]);
     grants.findOneAndUpdate.mockReturnValue(
@@ -104,6 +110,9 @@ beforeEach(() => {
             record: jest.fn().mockResolvedValue(undefined),
         } as unknown as AuditService,
         {} as StepUpService,
+        {
+            timezone: () => Promise.resolve('Asia/Manila'),
+        } as unknown as SettingsService,
     );
 });
 it.each([Role.Adjuster, Role.Admin])(

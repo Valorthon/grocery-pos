@@ -1,3 +1,5 @@
+import { settingsMock } from '../common/testing/business-collaborators';
+import { SettingsService } from '../settings/settings.service';
 import { AuditService } from '../audit/audit.service';
 import { Test } from '@nestjs/testing';
 import { getConnectionToken, getModelToken } from '@nestjs/mongoose';
@@ -36,6 +38,7 @@ describe('ProductService.update', () => {
 
         const moduleRef = await Test.createTestingModule({
             providers: [
+                { provide: SettingsService, useValue: settingsMock() },
                 {
                     provide: AuditService,
                     useValue: {
@@ -156,6 +159,7 @@ describe('ProductService.getMatches', () => {
     let service: ProductService;
     let find: jest.Mock;
     let limit: jest.Mock;
+    let sellableStocks: jest.Mock;
 
     beforeEach(async () => {
         limit = jest.fn().mockReturnValue({
@@ -165,13 +169,20 @@ describe('ProductService.getMatches', () => {
                         _id: new mongoose.Types.ObjectId(),
                         EAN: '2000000000015',
                         name: 'milk',
+                        reorderLevel: 4,
                     },
                 ]),
         });
+        sellableStocks = jest
+            .fn()
+            .mockImplementation((list: Array<{ _id: unknown }>) =>
+                Promise.resolve(new Map([[String(list[0]._id), 3]])),
+            );
         find = jest.fn().mockReturnValue({ sort: () => ({ limit }) });
 
         const moduleRef = await Test.createTestingModule({
             providers: [
+                { provide: SettingsService, useValue: settingsMock() },
                 {
                     provide: AuditService,
                     useValue: {
@@ -181,7 +192,10 @@ describe('ProductService.getMatches', () => {
                 ProductService,
                 { provide: getConnectionToken(), useValue: {} },
                 { provide: getModelToken(Product.name), useValue: { find } },
-                { provide: InventoryService, useValue: {} },
+                {
+                    provide: InventoryService,
+                    useValue: { sellableStocks },
+                },
                 { provide: EanCounterService, useValue: {} },
             ],
         }).compile();
@@ -230,6 +244,29 @@ describe('ProductService.getMatches', () => {
             name: 'milk',
             product: expect.any(String),
         });
+        expect(sellableStocks).not.toHaveBeenCalled();
+    });
+
+    it('adds the stock hint and low stock level for the register (#482)', async () => {
+        const [match] = await service.getMatches({
+            name: 'mi',
+            withStock: true,
+        } as MatchesDto);
+
+        expect(find.mock.calls[0][1]).toContain('reorderLevel');
+        expect(sellableStocks).toHaveBeenCalledTimes(1);
+        expect(match).toMatchObject({ stock: 3, reorderLevel: 4 });
+    });
+
+    it('leaves the stock out without an inventory row (#482)', async () => {
+        sellableStocks.mockResolvedValue(new Map());
+        const [match] = await service.getMatches({
+            name: 'mi',
+            withStock: true,
+        } as MatchesDto);
+
+        expect(match).not.toHaveProperty('stock');
+        expect(match).toHaveProperty('reorderLevel', 4);
     });
 
     it('returns nothing, without a query, for an empty search', async () => {
@@ -243,6 +280,11 @@ describe('ProductService.createMany / addMany (issue #14)', () => {
     let insertMany: jest.Mock;
     let generate: jest.Mock;
     let inventoryCreateMany: jest.Mock;
+    let find: jest.Mock;
+    const existing = (...docs: { name: string; EAN: string }[]) =>
+        find.mockReturnValue({
+            session: () => ({ lean: () => Promise.resolve(docs) }),
+        });
 
     /** Runs the callback twice, as a transaction retry after a transient error. */
     function retryingSession() {
@@ -267,9 +309,12 @@ describe('ProductService.createMany / addMany (issue #14)', () => {
         let counter = 0;
         generate = jest.fn(() => Promise.resolve(`generated-${++counter}`));
         inventoryCreateMany = jest.fn().mockResolvedValue(undefined);
+        find = jest.fn();
+        existing();
 
         const moduleRef = await Test.createTestingModule({
             providers: [
+                { provide: SettingsService, useValue: settingsMock() },
                 {
                     provide: AuditService,
                     useValue: {
@@ -285,7 +330,7 @@ describe('ProductService.createMany / addMany (issue #14)', () => {
                 },
                 {
                     provide: getModelToken(Product.name),
-                    useValue: { insertMany },
+                    useValue: { insertMany, find },
                 },
                 {
                     provide: InventoryService,
@@ -328,8 +373,18 @@ describe('ProductService.createMany / addMany (issue #14)', () => {
         expect(ids).toHaveLength(2);
         expect(insertMany).toHaveBeenCalledWith(
             [
-                { name: 'bread', price: 100, EAN: 'generated-1' },
-                { name: 'milk', price: 200, EAN: '4006381333931' },
+                {
+                    name: 'bread',
+                    price: 100,
+                    reorderLevel: 10,
+                    EAN: 'generated-1',
+                },
+                {
+                    name: 'milk',
+                    price: 200,
+                    reorderLevel: 10,
+                    EAN: '4006381333931',
+                },
             ],
             expect.anything(),
         );
@@ -387,6 +442,57 @@ describe('ProductService.createMany / addMany (issue #14)', () => {
         },
     );
 
+    it('addMany reports every clash in the batch, inserting nothing (#470)', async () => {
+        existing(
+            { name: 'BREAD', EAN: '036000291452' },
+            { name: 'MILK', EAN: '96385074' },
+        );
+        const newProducts = [
+            { name: 'BREAD', price: 100 },
+            { name: 'EGGS', price: 100, EAN: '4006381333931' },
+            { name: 'MILK', price: 100 },
+            { name: 'EGGS', price: 100, EAN: '4006381333931' },
+            { name: 'RICE', price: 100, EAN: '036000291452' },
+        ] as NewProductFields[];
+
+        await expect(
+            service.addMany(ADMIN, { newProducts }),
+        ).rejects.toMatchObject({
+            code: ErrorCode.DB_DUPLICATE_KEY,
+            statusCode: 400,
+            details: [
+                { property: 'name', msg: 'Already exists', index: 0 },
+                { property: 'name', msg: 'Already exists', index: 2 },
+                { property: 'name', msg: 'Repeated in this list', index: 3 },
+                { property: 'EAN', msg: 'Repeated in this list', index: 3 },
+                { property: 'EAN', msg: 'Already exists', index: 4 },
+            ],
+        });
+        expect(find).toHaveBeenCalledWith(
+            {
+                $or: [
+                    {
+                        name: {
+                            $in: ['BREAD', 'EGGS', 'MILK', 'EGGS', 'RICE'],
+                        },
+                    },
+                    {
+                        EAN: {
+                            $in: [
+                                '4006381333931',
+                                '4006381333931',
+                                '036000291452',
+                            ],
+                        },
+                    },
+                ],
+            },
+            { name: 1, EAN: 1 },
+        );
+        expect(insertMany).not.toHaveBeenCalled();
+        expect(inventoryCreateMany).not.toHaveBeenCalled();
+    });
+
     it('creates nothing for an empty list', async () => {
         await expect(
             service.createMany([], {} as ClientSession),
@@ -401,11 +507,12 @@ describe('ProductService.ensureValid (issue #14)', () => {
 
     beforeEach(async () => {
         findOne = jest.fn().mockReturnValue({
-            lean: () => Promise.resolve(null),
+            limit: () => ({ lean: () => Promise.resolve([]) }),
         });
 
         const moduleRef = await Test.createTestingModule({
             providers: [
+                { provide: SettingsService, useValue: settingsMock() },
                 {
                     provide: AuditService,
                     useValue: {
@@ -416,7 +523,7 @@ describe('ProductService.ensureValid (issue #14)', () => {
                 { provide: getConnectionToken(), useValue: {} },
                 {
                     provide: getModelToken(Product.name),
-                    useValue: { findOne },
+                    useValue: { find: findOne },
                 },
                 { provide: InventoryService, useValue: {} },
                 { provide: EanCounterService, useValue: {} },
@@ -462,8 +569,10 @@ describe('ProductService.ensureValid (issue #14)', () => {
     });
 
     describe('the duplicate lookup (issue #33)', () => {
-        const foundProduct = (doc: Record<string, unknown> | null) =>
-            findOne.mockReturnValue({ lean: () => Promise.resolve(doc) });
+        const foundProduct = (...docs: Record<string, unknown>[]) =>
+            findOne.mockReturnValue({
+                limit: () => ({ lean: () => Promise.resolve(docs) }),
+            });
 
         it('looks up only the name when the barcode is auto-generated', async () => {
             await service.ensureValid({
@@ -472,9 +581,12 @@ describe('ProductService.ensureValid (issue #14)', () => {
             } as EnsureValidDto);
 
             // Never `{ EAN: undefined }`: sent as `{}`, it matches everything.
-            expect(findOne).toHaveBeenCalledWith({
-                $or: [{ name: 'bread' }],
-            });
+            expect(findOne).toHaveBeenCalledWith(
+                {
+                    $or: [{ name: 'bread' }],
+                },
+                { name: 1, EAN: 1 },
+            );
         });
 
         it('ignores a leftover typed barcode when auto-generating', async () => {
@@ -484,9 +596,12 @@ describe('ProductService.ensureValid (issue #14)', () => {
                 autoGenerateEAN: true,
             } as EnsureValidDto);
 
-            expect(findOne).toHaveBeenCalledWith({
-                $or: [{ name: 'bread' }],
-            });
+            expect(findOne).toHaveBeenCalledWith(
+                {
+                    $or: [{ name: 'bread' }],
+                },
+                { name: 1, EAN: 1 },
+            );
         });
 
         it('looks up both the typed barcode and the name', async () => {
@@ -495,9 +610,12 @@ describe('ProductService.ensureValid (issue #14)', () => {
                 name: 'bread',
             } as EnsureValidDto);
 
-            expect(findOne).toHaveBeenCalledWith({
-                $or: [{ EAN: '4006381333931' }, { name: 'bread' }],
-            });
+            expect(findOne).toHaveBeenCalledWith(
+                {
+                    $or: [{ EAN: '4006381333931' }, { name: 'bread' }],
+                },
+                { name: 1, EAN: 1 },
+            );
         });
 
         it('says which field already exists', async () => {
@@ -511,6 +629,23 @@ describe('ProductService.ensureValid (issue #14)', () => {
             ).rejects.toMatchObject({
                 code: ErrorCode.PRODUCT_DUPLICATE,
                 details: ['EAN already exists'],
+            });
+        });
+
+        it('reports both when the name and barcode belong to two products (#470)', async () => {
+            foundProduct(
+                { EAN: '4006381333931', name: 'MILK' },
+                { EAN: '036000291452', name: 'BREAD' },
+            );
+
+            await expect(
+                service.ensureValid({
+                    EAN: '4006381333931',
+                    name: 'BREAD',
+                } as EnsureValidDto),
+            ).rejects.toMatchObject({
+                code: ErrorCode.PRODUCT_DUPLICATE,
+                details: ['EAN already exists', 'name already exists'],
             });
         });
 
@@ -549,6 +684,7 @@ describe('ProductService.getAll search (issue #14)', () => {
 
         const moduleRef = await Test.createTestingModule({
             providers: [
+                { provide: SettingsService, useValue: settingsMock() },
                 {
                     provide: AuditService,
                     useValue: {
@@ -632,6 +768,7 @@ describe('ProductService expiry tracking transitions', () => {
             {
                 record: jest.fn().mockResolvedValue(undefined),
             } as unknown as AuditService,
+            settingsMock() as unknown as SettingsService,
         );
         const user = {
             userId: '507f1f77bcf86cd799439011',
@@ -674,6 +811,7 @@ describe('ProductService.getByBarcode (#214)', () => {
             {} as never,
             undefined,
             {} as never,
+            settingsMock() as unknown as SettingsService,
         );
     }
 
@@ -693,5 +831,39 @@ describe('ProductService.getByBarcode (#214)', () => {
         await expect(
             serviceFor(null).getByBarcode({ EAN: '12345670' }, true),
         ).rejects.toMatchObject({ code: ErrorCode.PRODUCT_NOT_FOUND });
+    });
+});
+
+describe('ProductService.withSellableStock (#422)', () => {
+    const product = {
+        _id: new mongoose.Types.ObjectId(),
+        EAN: '4800016644580',
+        name: 'yogurt',
+        price: 5000,
+        tracksExpiry: true,
+    } as unknown as Parameters<ProductService['withSellableStock']>[0];
+
+    function serviceWith(stock: number | undefined) {
+        const sellableStock = jest.fn().mockResolvedValue(stock);
+        const service = Object.assign(
+            Object.create(ProductService.prototype) as object,
+            { inventoryService: { sellableStock } },
+        ) as unknown as ProductService;
+        return { service, sellableStock };
+    }
+
+    it('adds the sellable stock, asking for lots when tracked', async () => {
+        const { service, sellableStock } = serviceWith(3);
+        await expect(service.withSellableStock(product)).resolves.toEqual({
+            ...product,
+            stock: 3,
+        });
+        expect(sellableStock).toHaveBeenCalledWith(product._id, true);
+    });
+
+    it('leaves stock out without an inventory row', async () => {
+        const { service } = serviceWith(undefined);
+        const result = await service.withSellableStock(product);
+        expect(result).not.toHaveProperty('stock');
     });
 });

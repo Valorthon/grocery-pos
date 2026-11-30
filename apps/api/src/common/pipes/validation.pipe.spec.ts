@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 /**
  * Request text is stored as typed (issue #15). The old global
  * SanitationPipe ran every body string through sanitize-html, which
@@ -69,6 +70,8 @@ describe('createValidationPipe: text is stored as typed (#15)', () => {
 
     it('does not strip anything that looks like markup', async () => {
         const dto = await body(DrawerMovementDto, {
+            shiftId: new Types.ObjectId().toString(),
+            idempotencyKey: randomUUID(),
             type: 'CASH_IN',
             amount: 100,
             reason: '<b>float</b> top-up &amp; change',
@@ -81,20 +84,22 @@ describe('createValidationPipe: text is stored as typed (#15)', () => {
         const dto = await body(NewProductsDto, {
             newProducts: [
                 { name: '  M&M Peanut ', price: 100 },
-                { name: 'A<B>C', price: 100 },
+                { name: "A'B/C (10%)", price: 100 },
             ],
         });
 
         expect(dto.newProducts.map((p) => p.name)).toEqual([
-            'm&m peanut',
-            'a<b>c',
+            'M&M PEANUT',
+            "A'B/C (10%)",
         ]);
 
+        // Product names allow only `. , - & ' / ( ) %` symbols (#483).
+        const typedName = "M&M's qty (10%) a/b";
         const updates = await body(UpdateProductsDto, {
-            updates: [{ product: ID, update: { name: ` ${TYPED} ` } }],
+            updates: [{ product: ID, update: { name: ` ${typedName} ` } }],
         });
 
-        expect(updates.updates[0].update.name).toBe(TYPED.toLowerCase());
+        expect(updates.updates[0].update.name).toBe(typedName.toUpperCase());
     });
 
     it('trims the restock description, which had no DTO trim before', async () => {
@@ -113,8 +118,8 @@ describe('createValidationPipe: text is stored as typed (#15)', () => {
             metatype: MatchesDto,
         } as ArgumentMetadata)) as MatchesDto;
 
-        // A search for `m&m` now matches a stored `m&m`.
-        expect(dto.name).toBe('m&m');
+        // A search for `M&M` matches a stored `M&M`.
+        expect(dto.name).toBe('M&M');
     });
 
     it('leaves a body without a DTO class untouched', async () => {
@@ -128,14 +133,15 @@ describe('createValidationPipe: text is stored as typed (#15)', () => {
 
 describe('createValidationPipe: MaxLength sees the text as typed (#15)', () => {
     it('accepts a 50-character product name containing &', async () => {
-        const name = textOf(STRING_LIMITS.PRODUCT_NAME);
+        // No `<`/`>` in product names since #483.
+        const name = textOf(STRING_LIMITS.PRODUCT_NAME).replace(/[<>]/g, '/');
         expect(name).toHaveLength(50);
 
         const dto = await body(NewProductsDto, {
             newProducts: [{ name: `  ${name}  `, price: 100 }],
         });
 
-        expect(dto.newProducts[0].name).toBe(name);
+        expect(dto.newProducts[0].name).toBe(name.toUpperCase());
     });
 
     it('still rejects a 51-character product name', async () => {
@@ -328,10 +334,11 @@ describe('body DTO string fields (#15)', () => {
         '%s: trimmed, or verbatim if it is a secret',
         (_label, target, field) => {
             const padded = '  ab  ';
+            const out = transformed(target, field, padded);
 
-            expect(transformed(target, field, padded)).toBe(
-                VERBATIM_FIELDS.has(field) ? padded : 'ab',
-            );
+            // Product names are also uppercased, as they are stored (#443).
+            if (VERBATIM_FIELDS.has(field)) expect(out).toBe(padded);
+            else expect(String(out).toLowerCase()).toBe('ab');
         },
     );
 });

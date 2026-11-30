@@ -2,6 +2,7 @@ import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
 import { isAxiosError } from 'axios';
 import api from '@/axios';
+import { hasSavedTerminalLabel, terminalLabel } from '@/settings/presentation';
 import { requireOfflineConfirmation } from '@/offline/confirmation';
 import { apiErrorCode, apiErrorText } from '@/utils/api-error';
 import { newIdempotencyKey } from '@/components/User/Sales/sale-submission';
@@ -13,8 +14,12 @@ import {
     TenderType,
     UnitOfMeasure,
     quantityAmount,
+    offlineClockOffset,
+    offlineSoldAtMs,
+    OFFLINE_CLOCK_WARN_MS,
     type CurrentShiftView,
     type OfflineCatalogPage,
+    type OfflineLeaseRequest,
     type OfflineLeaseView,
     type OfflinePendingSale,
     type OfflineProduct,
@@ -24,25 +29,72 @@ import {
     type SaleRequest,
 } from '@grocery-pos/contracts';
 import {
+    activateOfflineLease,
+    applyOfflinePage,
     blockOffline,
     getOrCreateOfflineState,
     pendingOffline,
+    queuedOffline,
     queueOffline,
     readOfflineState,
     removeOffline,
-    saveOfflineState,
     suspendOffline,
     type OfflineState,
 } from '@/offline/database';
 import type { CartItem } from './cart';
 
+/** The signed `iat` (whole seconds) of a cached price proof, if readable. */
+export function proofIat(proof: string): number | undefined {
+    try {
+        const part = proof.split('.')[1] ?? '';
+        const json = atob(part.replace(/-/g, '+').replace(/_/g, '/'));
+        const iat = (JSON.parse(json) as { iat?: unknown }).iat;
+        return Number.isSafeInteger(iat) ? (iat as number) : undefined;
+    } catch {
+        return undefined;
+    }
+}
+/** Runs a request and measures the clock offset from its `serverTime` (#398). */
+async function timed<T extends { serverTime: number }>(
+    request: () => Promise<{ data: T }>,
+): Promise<{ data: T; offset?: number }> {
+    const sentAt = Date.now();
+    const { data } = await request();
+    const offset = offlineClockOffset(sentAt, Date.now(), data.serverTime);
+    return Number.isFinite(offset) ? { data, offset } : { data };
+}
 const networkFailure = (error: unknown) =>
     isAxiosError(error) && !error.response;
+/** How long an availability probe may take before the API counts as down. */
+export const PROBE_TIMEOUT_MS = 5000;
+/** At most one focus-triggered clock measurement per this many ms (#533). */
+export const CLOCK_REMEASURE_MS = 5000;
+
+/**
+ * Whether a refused upload needs admin review (it stays stored, marked
+ * blocked) rather than a later retry. A stale tab after an upgrade
+ * (409 CLIENT_OUTDATED, #364) is a retry: the receipt stays queued and
+ * the reloaded page uploads it.
+ */
+export function offlineRefusalBlocks(
+    code: ErrorCode | undefined,
+    status: number,
+): boolean {
+    if (code === ErrorCode.CLIENT_OUTDATED) return false;
+    return (
+        code === ErrorCode.OFFLINE_RECONCILIATION_REQUIRED ||
+        code === ErrorCode.OFFLINE_INVALID ||
+        code === ErrorCode.SALE_IDEMPOTENCY_MISMATCH ||
+        [400, 401, 403].includes(status)
+    );
+}
 export const useOfflineStore = defineStore('offline', () => {
     const owner = ref<string | null>(null);
     const state = ref<OfflineState | null>(null);
     const pending = ref<OfflinePendingSale[]>([]);
-    const connected = ref(typeof navigator === 'undefined' || navigator.onLine);
+    // Whether the configured API answers. The browser's online flag is
+    // only a hint: a local API stays reachable without internet (#359).
+    const connected = ref(true);
     const busy = ref(false);
     const error = ref('');
     const pendingOpen = ref(false);
@@ -50,13 +102,34 @@ export const useOfflineStore = defineStore('offline', () => {
     let generation = 0;
     let syncing: Promise<void> | undefined;
     let preparing: Promise<void> | undefined;
+    let probing: Promise<boolean> | undefined;
+    // Bumped by every connection verdict, so an older probe can't undo it.
+    let verdict = 0;
+    // Clock re-measurement on focus (#533): its throttle and newest request.
+    let lastRemeasure = -Infinity;
+    let measurement = 0;
     const offline = computed(() => !connected.value);
+    /** Server minus terminal clock (ms); 0 until a lease answer was seen. */
+    const clockOffset = computed(() => state.value?.clockOffset ?? 0);
+    /**
+     * Whether this page measured the offset itself. A stored offset still
+     * corrects time after a reload, but only a fresh measurement may warn,
+     * so a fixed clock doesn't keep its old warning (#505).
+     */
+    const clockMeasured = ref(false);
+    /** The terminal clock is far enough off to need fixing (#398). */
+    const clockWarning = computed(
+        () =>
+            clockMeasured.value &&
+            Math.abs(clockOffset.value) > OFFLINE_CLOCK_WARN_MS,
+    );
+    const now = () => Date.now() + clockOffset.value;
     const ready = computed(
         () =>
             !!state.value?.lease &&
             state.value.products.length > 0 &&
             !state.value.suspended &&
-            new Date(state.value.lease.expiresAt).getTime() > Date.now(),
+            new Date(state.value.lease.expiresAt).getTime() > now(),
     );
     async function refreshPending() {
         const gen = generation;
@@ -71,10 +144,14 @@ export const useOfflineStore = defineStore('offline', () => {
         roles: Role[],
     ): Promise<CurrentShiftView | null> {
         preparing = undefined;
+        probing = undefined;
         const gen = ++generation;
         owner.value = id;
         admin.value = roles.includes(Role.Admin);
         state.value = null;
+        clockMeasured.value = false;
+        lastRemeasure = -Infinity;
+        measurement++;
         pending.value = [];
         error.value = '';
         try {
@@ -91,9 +168,13 @@ export const useOfflineStore = defineStore('offline', () => {
     function reset() {
         generation++;
         preparing = undefined;
+        probing = undefined;
         busy.value = false;
         owner.value = null;
         state.value = null;
+        clockMeasured.value = false;
+        lastRemeasure = -Infinity;
+        measurement++;
         pending.value = [];
         admin.value = false;
         pendingOpen.value = false;
@@ -109,6 +190,8 @@ export const useOfflineStore = defineStore('offline', () => {
     }
     function prepare(shift: CurrentShiftView): Promise<void> {
         if (preparing) return preparing;
+        // A newer prepare measures too: a re-measure in flight writes nothing.
+        measurement++;
         const operation = prepareOnce(shift);
         preparing = operation;
         void operation.finally(() => {
@@ -117,10 +200,8 @@ export const useOfflineStore = defineStore('offline', () => {
         return operation;
     }
     async function prepareOnce(shift: CurrentShiftView): Promise<void> {
-        if (!owner.value || !navigator.onLine) {
-            connected.value = false;
-            return;
-        }
+        // A shift bound to another terminal gets no lease here (#509).
+        if (!owner.value || shift.onThisTerminal === false) return;
         const id = owner.value;
         const gen = generation;
         try {
@@ -132,71 +213,61 @@ export const useOfflineStore = defineStore('offline', () => {
             if (previous?.suspended && previous.lease?.shift._id === shift._id)
                 return;
             const terminalId = previous.terminalId;
-            const lease = (
-                await api.post<OfflineLeaseView>('/offline/lease', {
+            const { data: lease, offset } = await timed(() =>
+                api.post<OfflineLeaseView>('/offline/lease', {
                     terminalId,
-                })
-            ).data;
+                    // The saved label names this terminal if it blocks a
+                    // shift close (#454); the default label isn't sent.
+                    ...(hasSavedTerminalLabel()
+                        ? { terminalLabel: terminalLabel.value }
+                        : {}),
+                } satisfies OfflineLeaseRequest),
+            );
             if (gen !== generation) return;
-            let saved: OfflineState = {
-                owner: id,
-                terminalId,
-                lease,
-                products:
-                    previous?.lease?._id === lease._id ? previous.products : [],
-                cursor:
-                    previous?.lease?._id === lease._id ? previous.cursor : null,
-                suspended: false,
-            };
-            const latest = await readOfflineState(id);
-            if (latest?.suspended && latest.lease?.shift._id === shift._id)
-                return;
-            await saveOfflineState(saved);
-            let cursor = saved.cursor;
+            const active = await activateOfflineLease(previous, lease, offset);
+            if (!active || gen !== generation) return;
+            if (state.value?.lease?._id !== lease._id)
+                state.value = { ...active, products: [] };
+            else if (offset !== undefined)
+                // Show the fresh offset now, not after the catalogue (#505).
+                state.value = { ...active, products: state.value.products };
+            if (offset !== undefined) clockMeasured.value = true;
+            let cursor = active.cursor;
             do {
-                const page = (
-                    await api.get<OfflineCatalogPage>('/offline/catalog', {
+                const { data: page, offset: pageOffset } = await timed(() =>
+                    api.get<OfflineCatalogPage>('/offline/catalog', {
                         params: {
                             lease: lease._id,
                             ...(cursor ? { after: cursor } : {}),
                         },
-                    })
-                ).data;
+                    }),
+                );
                 if (gen !== generation) return;
-                const current = await readOfflineState(id);
                 if (
-                    !current ||
-                    current.suspended ||
-                    current.lease?._id !== lease._id
+                    !(await applyOfflinePage(
+                        id,
+                        lease._id,
+                        cursor,
+                        page,
+                        pageOffset,
+                    ))
                 )
-                    return;
-                const byId = new Map(current.products.map((p) => [p._id, p]));
-                for (const p of page.products) {
-                    if (p.isActive === false) byId.delete(p._id);
-                    else byId.set(p._id, p);
-                }
-                const last = page.products[page.products.length - 1];
-                saved = {
-                    ...current,
-                    products: [...byId.values()],
-                    cursor:
-                        page.next ??
-                        (last
-                            ? `${last.updatedAt}|${last._id}`
-                            : current.cursor),
-                };
-                await saveOfflineState(saved);
+                    break;
+                if (pageOffset !== undefined) clockMeasured.value = true;
                 cursor = page.next;
             } while (cursor);
+            const saved = await readOfflineState(id);
+            if (!saved || saved.suspended || saved.lease?._id !== lease._id)
+                return;
             if (gen !== generation) return;
             state.value = saved;
-            connected.value = true;
+            setConnection(true);
             error.value = '';
             void navigator.storage?.persist?.().catch(() => false);
             await sync();
         } catch (cause) {
             if (gen !== generation) return;
-            if (networkFailure(cause)) connected.value = false;
+            if (networkFailure(cause)) setConnection(false);
             error.value = message(cause);
         }
     }
@@ -213,7 +284,7 @@ export const useOfflineStore = defineStore('offline', () => {
         return product;
     }
     async function product(EAN: string): Promise<ProductView> {
-        if (connected.value && navigator.onLine) {
+        if (connected.value) {
             try {
                 return (
                     await api.get<ProductView>(
@@ -222,7 +293,7 @@ export const useOfflineStore = defineStore('offline', () => {
                 ).data;
             } catch (cause) {
                 if (!networkFailure(cause)) throw cause;
-                connected.value = false;
+                setConnection(false);
             }
         }
         const p = cached(EAN);
@@ -237,7 +308,7 @@ export const useOfflineStore = defineStore('offline', () => {
         };
     }
     async function matches(term: string): Promise<ProductMatch[]> {
-        if (connected.value && navigator.onLine) {
+        if (connected.value) {
             try {
                 return (
                     await api.get<ProductMatch[]>('/products/matches', {
@@ -246,7 +317,7 @@ export const useOfflineStore = defineStore('offline', () => {
                 ).data;
             } catch (cause) {
                 if (!networkFailure(cause)) throw cause;
-                connected.value = false;
+                setConnection(false);
             }
         }
         if (!ready.value) return [];
@@ -266,9 +337,8 @@ export const useOfflineStore = defineStore('offline', () => {
             }));
     }
     async function hasQueued(key: string): Promise<boolean> {
-        return (await pendingOffline(owner.value ?? '__none__')).some(
-            (e) => e.request.idempotencyKey === key,
-        );
+        const id = owner.value;
+        return id !== null && !!(await queuedOffline(id, key));
     }
     async function queue(
         body: SaleRequest,
@@ -277,9 +347,7 @@ export const useOfflineStore = defineStore('offline', () => {
         const gen = generation;
         const id = owner.value;
         if (!id) throw new Error('Log in again before selling.');
-        const existing = (await pendingOffline(id)).find(
-            (e) => e.request.idempotencyKey === body.idempotencyKey,
-        );
+        const existing = await queuedOffline(id, body.idempotencyKey);
         if (existing) {
             if (gen !== generation)
                 throw new Error(
@@ -328,7 +396,15 @@ export const useOfflineStore = defineStore('offline', () => {
         const tendered = body.tenders[0].amount;
         if (tendered < subtotal)
             throw new Error('Cash tender does not cover the cached total.');
-        const soldAt = new Date().toISOString();
+        // Corrected terminal clock, clamped so a residual offset can't put
+        // the sale before its lease or a price proof (#398).
+        const soldAt = new Date(
+            offlineSoldAtMs(
+                Date.now() + (saved.clockOffset ?? 0),
+                saved.lease.issuedAt,
+                lines.flatMap((line) => proofIat(line.proof) ?? []),
+            ),
+        ).toISOString();
         const receipt: Receipt = {
             ...(saved.lease.storeIdentity
                 ? { storeIdentity: saved.lease.storeIdentity }
@@ -381,7 +457,7 @@ export const useOfflineStore = defineStore('offline', () => {
     }
     async function sync(): Promise<void> {
         if (syncing) return syncing;
-        if (!owner.value || !connected.value || !navigator.onLine) return;
+        if (!owner.value || !connected.value) return;
         const id = owner.value;
         const gen = generation;
         syncing = (async () => {
@@ -399,19 +475,16 @@ export const useOfflineStore = defineStore('offline', () => {
                     } catch (cause) {
                         if (gen !== generation) break;
                         if (networkFailure(cause)) {
-                            connected.value = false;
+                            setConnection(false);
                             break;
                         }
-                        const code = apiErrorCode(cause);
                         if (
-                            code ===
-                                ErrorCode.OFFLINE_RECONCILIATION_REQUIRED ||
-                            code === ErrorCode.OFFLINE_INVALID ||
-                            code === ErrorCode.SALE_IDEMPOTENCY_MISMATCH ||
-                            (isAxiosError(cause) &&
-                                [400, 401, 403].includes(
-                                    cause.response?.status ?? 0,
-                                ))
+                            offlineRefusalBlocks(
+                                apiErrorCode(cause),
+                                isAxiosError(cause)
+                                    ? (cause.response?.status ?? 0)
+                                    : 0,
+                            )
                         )
                             await blockOffline(entry, message(cause));
                         error.value = message(cause);
@@ -444,20 +517,119 @@ export const useOfflineStore = defineStore('offline', () => {
     async function beforeClose(): Promise<void> {
         if (!owner.value || !state.value?.lease) return;
         const id = owner.value;
-        if (!navigator.onLine || !connected.value)
+        if (!(await probe()))
             throw new Error(
                 'Reconnect and sync pending cash sales before closing this shift.',
             );
         await sync();
         const saved = await suspendOffline(id);
+        // A focus-triggered prepare still running must not renew the lease
+        // after its release (#505).
+        await preparing?.catch(() => undefined);
         if (saved?.lease) {
             await api.post(`/offline/leases/${saved.lease._id}/release`, {
                 terminalId: saved.terminalId,
             });
-            if (owner.value === id) state.value = { ...saved, suspended: true };
+            if (owner.value === id)
+                state.value = {
+                    ...saved,
+                    products:
+                        state.value?.lease?._id === saved.lease._id
+                            ? state.value.products
+                            : [],
+                    suspended: true,
+                };
         }
     }
+    /**
+     * Asks the configured API (never an external service) whether it
+     * answers, once at a time and bounded by PROBE_TIMEOUT_MS. The API
+     * process answered when the response carries its X-Request-Id, even an
+     * unhealthy 503 from its own health check; no response, a timeout or a
+     * 5xx without that header (a proxy) counts as unreachable. A probe that
+     * outlives a logout or cashier change, or a newer verdict, writes
+     * nothing.
+     */
+    function probe(): Promise<boolean> {
+        if (probing) return probing;
+        const gen = generation;
+        const seen = verdict;
+        // Started inside a promise, so a synchronous throw is a failed probe.
+        const operation = Promise.resolve()
+            .then(() => api.get('/health/live', { timeout: PROBE_TIMEOUT_MS }))
+            .then(
+                () => true,
+                (cause: unknown) => {
+                    if (!isAxiosError(cause) || !cause.response) return false;
+                    const { status, headers } = cause.response;
+                    return (
+                        status < 500 ||
+                        !!(headers as Record<string, unknown>)['x-request-id']
+                    );
+                },
+            )
+            .then((reachable) => {
+                if (gen === generation && seen === verdict)
+                    setConnection(reachable);
+                return reachable;
+            })
+            .finally(() => {
+                if (probing === operation) probing = undefined;
+            });
+        probing = operation;
+        return operation;
+    }
+    /**
+     * Measures the clock offset again with one catalogue read from the
+     * committed cursor (#533), so a clock fixed while the window was away
+     * clears its warning on focus without renewing the lease. Throttled to
+     * one per CLOCK_REMEASURE_MS; skipped while offline, logged out,
+     * suspended or without a lease (throttled on the monotonic clock).
+     * It waits for a running prepare first. The answer is one catalogue
+     * page, applied through applyOfflinePage like any page (so it may
+     * advance the cursor by that page; a cursor that moved meanwhile is
+     * refused). An answer that outlived a logout, a lease change, a newer
+     * measurement or a newer prepare writes nothing.
+     */
+    async function remeasureClock(): Promise<void> {
+        const usable = () =>
+            !!owner.value &&
+            connected.value &&
+            !!state.value?.lease &&
+            !state.value.suspended;
+        if (!usable()) return;
+        // Monotonic: a clock set backwards must not stall the throttle.
+        if (performance.now() - lastRemeasure < CLOCK_REMEASURE_MS) return;
+        lastRemeasure = performance.now();
+        const gen = generation;
+        const seq = ++measurement;
+        // Measure after a running prepare, never under it (its cursor and
+        // possibly older offset would otherwise race this one).
+        await preparing?.catch(() => undefined);
+        if (gen !== generation || seq !== measurement || !usable()) return;
+        const id = owner.value!;
+        const lease = state.value!.lease!._id;
+        const cursor = state.value!.cursor;
+        return timed(() =>
+            api.get<OfflineCatalogPage>('/offline/catalog', {
+                params: { lease, ...(cursor ? { after: cursor } : {}) },
+            }),
+        )
+            .then(async ({ data: page, offset }) => {
+                if (offset === undefined) return;
+                if (gen !== generation || seq !== measurement) return;
+                if (!(await applyOfflinePage(id, lease, cursor, page, offset)))
+                    return;
+                const saved = await readOfflineState(id);
+                if (gen !== generation || seq !== measurement) return;
+                if (!saved || saved.lease?._id !== lease) return;
+                state.value = saved;
+                clockMeasured.value = true;
+            })
+            .catch(() => undefined);
+    }
     function setConnection(value: boolean) {
+        verdict++;
         connected.value = value;
     }
     return {
@@ -467,6 +639,9 @@ export const useOfflineStore = defineStore('offline', () => {
         connected,
         offline,
         ready,
+        clockOffset,
+        clockMeasured,
+        clockWarning,
         busy,
         error,
         pendingOpen,
@@ -482,6 +657,8 @@ export const useOfflineStore = defineStore('offline', () => {
         sync,
         reconcileEntry,
         beforeClose,
+        probe,
+        remeasureClock,
         setConnection,
     };
 });

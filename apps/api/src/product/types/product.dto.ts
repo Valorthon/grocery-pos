@@ -38,7 +38,8 @@ import {
     AtLeastOneOf,
     IsBarcode,
     Trim,
-    TrimLowercase,
+    TrimUppercase,
+    IsProductName,
 } from '../../common/validators';
 
 export class EnsureValidDto {
@@ -51,7 +52,7 @@ export class EnsureValidDto {
     @IsOptional()
     @IsString()
     @MaxLength(STRING_LIMITS.PRODUCT_NAME)
-    @TrimLowercase()
+    @TrimUppercase()
     name!: string;
 
     @IsOptional()
@@ -109,7 +110,8 @@ export class NewProductFields implements NewProductRequest {
     @IsNotEmpty()
     @IsString()
     @MaxLength(STRING_LIMITS.PRODUCT_NAME)
-    @TrimLowercase()
+    @TrimUppercase()
+    @IsProductName()
     name!: string;
 
     @ValidateIf((_o, value: unknown) => value !== undefined)
@@ -152,6 +154,15 @@ export class GetByBarcodeQueryDto {
         return raw === 'true' ? true : raw === 'false' ? false : raw;
     })
     includeArchived?: boolean;
+
+    /** The register's lookup: add the sellable `stock` hint (#422). */
+    @ValidateIf((_object, value: unknown) => value !== undefined)
+    @IsBoolean()
+    @Transform(({ obj, key }) => {
+        const raw = (obj as Record<string, unknown>)[key];
+        return raw === 'true' ? true : raw === 'false' ? false : raw;
+    })
+    withStock?: boolean;
 }
 /** A product edit: at least one field, never an empty `$set` (issue #14). */
 @AtLeastOneOf(
@@ -195,8 +206,9 @@ export class UpdateFields implements ProductUpdateRequest {
     @IsOptional()
     @IsString()
     @MaxLength(STRING_LIMITS.PRODUCT_NAME)
-    @TrimLowercase()
+    @TrimUppercase()
     @IsNotEmpty()
+    @IsProductName()
     name?: string;
 
     /** Centavos. */
@@ -242,7 +254,7 @@ export class GetAllDto {
     @IsString()
     @IsOptional()
     @MaxLength(STRING_LIMITS.PRODUCT_NAME)
-    @TrimLowercase()
+    @TrimUppercase()
     name!: string;
 
     /** Matched as a barcode prefix. */
@@ -278,6 +290,15 @@ export class MatchesDto {
     @IsOptional()
     @IsString()
     @MaxLength(STRING_LIMITS.PRODUCT_NAME)
-    @TrimLowercase()
+    @TrimUppercase()
     name!: string;
+
+    /** The register's search: add `stock` and `reorderLevel` (#482). */
+    @ValidateIf((_object, value: unknown) => value !== undefined)
+    @IsBoolean()
+    @Transform(({ obj, key }) => {
+        const raw = (obj as Record<string, unknown>)[key];
+        return raw === 'true' ? true : raw === 'false' ? false : raw;
+    })
+    withStock?: boolean;
 }

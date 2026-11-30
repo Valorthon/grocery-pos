@@ -1,3 +1,4 @@
+import { TERMINAL_ID_HEADER } from '@grocery-pos/contracts';
 import { AuditService } from '../../audit/audit.service';
 /**
  * A real Nest app for per-role access e2e specs, over HTTP with `fetch`.
@@ -28,6 +29,7 @@ import { Types } from 'mongoose';
 import { JWTAuthGuard } from '../../auth/guards/jwt.guard';
 import { RoleGuard } from '../../auth/guards/role.guard';
 import { JWTStrategy } from '../../auth/jwt.strategy';
+import { SessionLivenessService } from '../../auth/session-liveness.service';
 import { Role } from '../../auth/types';
 import { useBodyParsers } from '../body-parsers';
 import { GlobalFilter } from '../global/global.filter';
@@ -102,6 +104,12 @@ export async function bootAccessHarness(
                 useValue: { record: () => Promise.resolve(undefined) },
             },
             JWTStrategy,
+            // Every signed caller is live unless a spec provides its own
+            // SessionLivenessService (later providers win).
+            {
+                provide: SessionLivenessService,
+                useValue: { isLive: () => Promise.resolve(true) },
+            },
             ...providers,
             {
                 provide: TypedConfigService,
@@ -140,6 +148,9 @@ export async function bootAccessHarness(
                 headers: {
                     cookie: `jwt=${signCookie(token)}`,
                     'content-type': 'application/json',
+                    // One browser by default; pass another to act from a
+                    // second terminal, or '' to send none (#509).
+                    [TERMINAL_ID_HEADER]: DEFAULT_TEST_TERMINAL,
                     ...headers,
                 },
                 body: body === undefined ? undefined : JSON.stringify(body),
@@ -148,3 +159,6 @@ export async function bootAccessHarness(
         close: () => app.close(),
     };
 }
+
+/** The terminal id the harness sends unless a call names another (#509). */
+export const DEFAULT_TEST_TERMINAL = 'terminal-test-0001';

@@ -1,3 +1,4 @@
+import type { SettingsService } from '../../settings/settings.service';
 import { StepUpService } from '../step-up/step-up.service';
 import { ForbiddenError } from '../../common/errors';
 import { AuditService } from '../../audit/audit.service';
@@ -76,15 +77,18 @@ const sale = {
     paymentType: PaymentType.CASH,
     tenders: [{ type: TenderType.CASH, amount: 1000 }],
     changeGiven: 0,
+    createdAt: new Date(),
 } as SaleDoc;
 
 describe('manager approvals (#34)', () => {
     let stepUp: { assertLive: jest.Mock };
     let service: ManagerOverrideService;
     let users: {
+        exists?: jest.Mock;
         findOne: jest.Mock;
         findById: jest.Mock;
         updateOne: jest.Mock;
+        findOneAndUpdate: jest.Mock;
     };
     let grants: { create: jest.Mock; findOneAndUpdate: jest.Mock };
     let sales: { findOne: jest.Mock };
@@ -111,6 +115,7 @@ describe('manager approvals (#34)', () => {
             findOne: jest.fn(() => query(manager)),
             findById: jest.fn(() => query(manager)),
             updateOne: jest.fn().mockResolvedValue({ matchedCount: 1 }),
+            findOneAndUpdate: jest.fn(() => query({ name: 'boss' })),
         };
         grants = {
             create: jest.fn().mockResolvedValue([{ _id: GRANT }]),
@@ -150,6 +155,9 @@ describe('manager approvals (#34)', () => {
                 record: jest.fn().mockResolvedValue(undefined),
             } as unknown as AuditService,
             stepUp as unknown as StepUpService,
+            {
+                timezone: () => Promise.resolve('Asia/Manila'),
+            } as unknown as SettingsService,
         );
     });
     function token(
@@ -164,6 +172,37 @@ describe('manager approvals (#34)', () => {
         });
     }
 
+    it('locks an active requester in the transaction (#480)', async () => {
+        await expect(
+            service.assertActiveRequester(actor, session),
+        ).resolves.toBeUndefined();
+        expect(users.updateOne).toHaveBeenCalledWith(
+            { _id: USER, isActive: true },
+            { $inc: { overrideApprovalLock: 1 } },
+            { session },
+        );
+    });
+    it('refuses a deactivated requester with a 401 (#480)', async () => {
+        users.updateOne.mockResolvedValueOnce({ matchedCount: 0 });
+        users.exists = jest.fn(() => ({
+            session: () => Promise.resolve({ _id: USER }),
+        }));
+        await expect(
+            service.assertActiveRequester(actor, session),
+        ).rejects.toMatchObject({
+            statusCode: 401,
+            code: ErrorCode.AUTH_INVALID_TOKEN,
+        });
+    });
+    it('leaves a requester without a user row to the per-request check (#480)', async () => {
+        users.updateOne.mockResolvedValueOnce({ matchedCount: 0 });
+        users.exists = jest.fn(() => ({
+            session: () => Promise.resolve(null),
+        }));
+        await expect(
+            service.assertActiveRequester(actor, session),
+        ).resolves.toBeUndefined();
+    });
     it('requires admin approval for every positive discount', () => {
         expect(service.requiresDiscountApproval(1)).toBe(true);
         expect(service.requiresDiscountApproval(0)).toBe(false);
@@ -259,7 +298,7 @@ describe('manager approvals (#34)', () => {
         }
     });
     it.each([OverrideAction.VOID, OverrideAction.REFUND])(
-        'allows supervisor approval for %s, restricted to the current cashier scope',
+        'allows supervisor approval for %s of any cashier’s recent sale (#526)',
         async (action) => {
             users.findOne.mockReturnValue(
                 query({ ...manager, roles: [Role.Supervisor] }),
@@ -270,11 +309,7 @@ describe('manager approvals (#34)', () => {
                 context: { reversal: { saleId: SALE, reason: 'Return' } },
             });
             expect(result.token).toBeTruthy();
-            expect(sales.findOne).toHaveBeenCalledWith({
-                _id: SALE,
-                cashier: new Types.ObjectId(USER),
-                shift: new Types.ObjectId(SHIFT),
-            });
+            expect(sales.findOne).toHaveBeenCalledWith({ _id: SALE });
         },
     );
     it('requires an exact reversal context and disallows cashier payout redirection', async () => {
@@ -307,7 +342,37 @@ describe('manager approvals (#34)', () => {
             }),
         ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
     });
-    it('refuses already-reversed sales and hides sales outside current scope', async () => {
+    it('refuses a seller a sale older than the 30-day window, but not an admin (#526)', async () => {
+        const old = {
+            ...sale,
+            cashier: new Types.ObjectId(),
+            createdAt: new Date(Date.now() - 31 * 86_400_000),
+        };
+        sales.findOne.mockReturnValue(query(old));
+        await expect(
+            service.visibleReversalSale(actor, SALE),
+        ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+        await expect(service.visibleReversalSale(admin, SALE)).resolves.toBe(
+            old,
+        );
+        // An offline sale counts from when it occurred.
+        sales.findOne.mockReturnValue(
+            query({ ...old, createdAt: new Date(), soldAt: old.createdAt }),
+        );
+        await expect(
+            service.visibleReversalSale(actor, SALE),
+        ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+        sales.findOne.mockReturnValue(
+            query({
+                ...old,
+                createdAt: new Date(Date.now() - 28 * 86_400_000),
+            }),
+        );
+        await expect(
+            service.visibleReversalSale(actor, SALE),
+        ).resolves.toBeTruthy();
+    });
+    it('refuses already-reversed sales and a seller without an open shift', async () => {
         sales.findOne.mockReturnValueOnce(
             query({ ...sale, status: SaleStatus.VOIDED }),
         );
@@ -321,7 +386,7 @@ describe('manager approvals (#34)', () => {
         shifts.findOne.mockReturnValueOnce(query(null));
         await expect(
             service.visibleReversalSale(actor, SALE),
-        ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
+        ).rejects.toMatchObject({ code: ErrorCode.SHIFT_NOT_OPEN });
         sales.findOne.mockReturnValueOnce(query(null));
         await expect(
             service.visibleReversalSale(admin, SALE, session),
@@ -388,7 +453,7 @@ describe('manager approvals (#34)', () => {
             expect.anything(),
             { session, new: true },
         );
-        expect(users.updateOne).toHaveBeenCalledWith(
+        expect(users.findOneAndUpdate).toHaveBeenCalledWith(
             expect.objectContaining({
                 _id: MANAGER,
                 overridePinVersion: 'pin-v1',
@@ -396,8 +461,19 @@ describe('manager approvals (#34)', () => {
                 roles: { $in: [Role.Admin] },
             }),
             expect.anything(),
-            { session },
+            { session, projection: { name: 1 } },
         );
+    });
+    it('names the approving manager for a reversal payout (#458)', async () => {
+        expect(
+            await service.consumeApproval(
+                token(),
+                actor,
+                OverrideAction.REFUND,
+                'ctx',
+                session,
+            ),
+        ).toEqual({ approvedBy: MANAGER, approvedByName: 'boss' });
     });
     it('refuses spent, changed or unmatched grants and absent requester session', async () => {
         grants.findOneAndUpdate.mockReturnValue(query(null));
@@ -417,7 +493,7 @@ describe('manager approvals (#34)', () => {
         );
     });
     it('refuses revocation or deactivation after approval', async () => {
-        users.updateOne.mockResolvedValueOnce({ matchedCount: 0 });
+        users.findOneAndUpdate.mockReturnValueOnce(query(null));
         await expect(
             service.consume(
                 token(),
@@ -427,9 +503,7 @@ describe('manager approvals (#34)', () => {
                 session,
             ),
         ).rejects.toMatchObject({ code: ErrorCode.OVERRIDE_INVALID });
-        users.updateOne
-            .mockResolvedValueOnce({ matchedCount: 1 })
-            .mockResolvedValueOnce({ matchedCount: 0 });
+        users.updateOne.mockResolvedValueOnce({ matchedCount: 0 });
         await expect(
             service.consume(
                 token(),
@@ -448,7 +522,7 @@ describe('manager approvals (#34)', () => {
             'ctx',
             session,
         );
-        expect(users.updateOne).toHaveBeenCalledWith(
+        expect(users.findOneAndUpdate).toHaveBeenCalledWith(
             expect.objectContaining({
                 _id: MANAGER,
                 roles: { $in: [Role.Admin, Role.Supervisor] },

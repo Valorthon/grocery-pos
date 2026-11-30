@@ -88,6 +88,119 @@ describe('envSchema.STORE_TIMEZONE', () => {
     });
 });
 
+describe('envSchema single-pc (#358)', () => {
+    const SINGLE_PC_ENV = {
+        ...PROD_ENV,
+        APP_ENV: 'single-pc',
+        DOMAIN: undefined,
+        FRONTEND_URL: 'https://localhost:1443',
+    };
+
+    it('accepts the local edition: HTTPS localhost origin, no DOMAIN', () => {
+        expect(issuePaths(SINGLE_PC_ENV)).toEqual([]);
+        expect(issuePaths({ ...SINGLE_PC_ENV, DOMAIN: '' })).toEqual([]);
+        expect(validateEnv(SINGLE_PC_ENV).APP_ENV).toBe('single-pc');
+    });
+
+    it('refuses a DOMAIN: its cookies are host-only', () => {
+        expect(issuePaths({ ...SINGLE_PC_ENV, DOMAIN: 'localhost' })).toEqual([
+            'DOMAIN',
+        ]);
+    });
+
+    it.each([
+        'http://localhost:1443',
+        'https://127.0.0.1:1443',
+        'https://pos.example.com',
+        'https://localhost:1443/',
+        'https://localhost:1443/app',
+        'https://user:pw@localhost:1443',
+    ])('refuses the FRONTEND_URL %s', (FRONTEND_URL) => {
+        expect(issuePaths({ ...SINGLE_PC_ENV, FRONTEND_URL })).toEqual([
+            'FRONTEND_URL',
+        ]);
+    });
+
+    it.each([
+        'https://192.168.1.10:1443',
+        'https://10.0.0.2:1443',
+        'https://172.16.0.1:1443',
+        'https://172.31.255.254:1443',
+    ])('accepts the LAN_ORIGIN %s (#394)', (LAN_ORIGIN) => {
+        expect(issuePaths({ ...SINGLE_PC_ENV, LAN_ORIGIN })).toEqual([]);
+        expect(validateEnv({ ...SINGLE_PC_ENV, LAN_ORIGIN }).LAN_ORIGIN).toBe(
+            LAN_ORIGIN,
+        );
+    });
+
+    it.each([
+        'http://192.168.1.10:1443',
+        'https://192.168.1.10:1444',
+        'https://192.168.1.10',
+        'https://192.168.1.10:1443/',
+        'https://u:p@192.168.1.10:1443',
+        'https://8.8.8.8:1443',
+        'https://172.32.0.1:1443',
+        'https://127.0.0.1:1443',
+        'https://169.254.1.1:1443',
+        'https://localhost:1443',
+        'https://pos.lan:1443',
+        'https://[fd00::1]:1443',
+        'https://192.168.1.300:1443',
+        'not a url',
+    ])('refuses the LAN_ORIGIN %s', (LAN_ORIGIN) => {
+        expect(issuePaths({ ...SINGLE_PC_ENV, LAN_ORIGIN })).toEqual([
+            'LAN_ORIGIN',
+        ]);
+    });
+
+    it('treats a blank LAN_ORIGIN as unset', () => {
+        expect(
+            envSchema.parse({ ...SINGLE_PC_ENV, LAN_ORIGIN: ' ' }).LAN_ORIGIN,
+        ).toBe(undefined);
+    });
+
+    it('refuses a LAN_ORIGIN outside single-pc', () => {
+        expect(
+            issuePaths({ ...PROD_ENV, LAN_ORIGIN: 'https://192.168.1.10:443' }),
+        ).toEqual(['LAN_ORIGIN']);
+    });
+
+    it.each(['127.0.0.1', '::1'])('accepts the loopback HOST %s', (HOST) => {
+        expect(issuePaths({ ...SINGLE_PC_ENV, HOST })).toEqual([]);
+    });
+
+    it.each(['0.0.0.0', '::', '192.168.1.10', 'localhost'])(
+        'refuses the non-loopback HOST %s',
+        (HOST) => {
+            expect(issuePaths({ ...SINGLE_PC_ENV, HOST })).toEqual(['HOST']);
+        },
+    );
+
+    it('treats a blank HOST as unset', () => {
+        expect(envSchema.parse({ ...SINGLE_PC_ENV, HOST: ' ' }).HOST).toBe(
+            undefined,
+        );
+    });
+
+    it('keeps any HOST outside single-pc (cloud unchanged)', () => {
+        expect(issuePaths({ ...PROD_ENV, HOST: '0.0.0.0' })).toEqual([]);
+    });
+
+    it('applies the strict secret rules', () => {
+        expect(
+            issuePaths({
+                ...SINGLE_PC_ENV,
+                JWT_SECRET: EXAMPLE_JWT_SECRET,
+                COOKIE_SECRET: EXAMPLE_COOKIE_SECRET,
+            }),
+        ).toEqual(['JWT_SECRET', 'COOKIE_SECRET']);
+        expect(
+            issuePaths({ ...SINGLE_PC_ENV, COOKIE_SECRET: REAL_JWT_SECRET }),
+        ).toEqual(['COOKIE_SECRET']);
+    });
+});
+
 describe.each(['JWT_SECRET', 'COOKIE_SECRET'] as const)(
     'envSchema.%s',
     (key) => {

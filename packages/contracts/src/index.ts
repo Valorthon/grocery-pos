@@ -13,6 +13,7 @@ export * from './wire-shape.js';
 export * from './wire/index.js';
 
 export * from './offline.js';
+export * from './offline-clock.js';
 
 export * from './category.js';
 
@@ -27,3 +28,5 @@ export * from './audit.js';
 
 export * from './settings.js';
 export * from './purchase-order.js';
+export * from './release.js';
+export * from './product-name.js';

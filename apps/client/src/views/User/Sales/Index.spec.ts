@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type App, createApp, nextTick } from 'vue';
 import { createPinia, type Pinia, setActivePinia } from 'pinia';
 import {
+    ErrorCode,
     PaymentType,
     Role,
     SaleStatus,
@@ -11,6 +12,8 @@ import {
 import { AxiosError, AxiosHeaders, type AxiosResponse } from 'axios';
 import { openDates, openMoreFilters } from '@/testing/form-dom';
 import { useAuthStore } from '@/stores/auth';
+import { useShiftStore } from '@/stores/shift';
+import { Color, useUIStore } from '@/stores/ui';
 import Index from './Index.vue';
 import type { ApiGet, ApiSend } from '@/testing/api-mock';
 
@@ -297,6 +300,114 @@ describe('admin void/refund cash payout (issue #2)', () => {
     });
 });
 
+describe('a seller’s cash reversal on another terminal (#509)', () => {
+    const NOTICE =
+        'Your shift is open on Lane 2. Close it there, or ask an admin to force-close.';
+    function sellerShift(onThisTerminal: boolean) {
+        useAuthStore().user = { username: 'ana', roles: [Role.Seller] };
+        useShiftStore().activeShift = {
+            _id: OWN_SHIFT,
+            status: ShiftStatus.OPEN,
+            cashierName: 'ana',
+            terminal: 'Lane 2',
+            openedAt: '2026-09-25T00:00:00.000Z',
+            openingFloat: 100_000,
+            movements: [],
+            onThisTerminal,
+        };
+        useShiftStore().loaded = true;
+    }
+
+    it('is refused with the notice before any manager is asked', async () => {
+        sellerShift(false);
+        serve(CASH_SALE, []);
+        const toast = vi.spyOn(useUIStore(), 'queueMessage');
+        await startVoid();
+
+        confirmButton().click();
+        await flush();
+
+        expect(toast).toHaveBeenCalledWith(Color.ERROR, NOTICE);
+        expect(document.querySelector('#override-manager-pin')).toBeNull();
+        expect(api.post).not.toHaveBeenCalled();
+    });
+
+    it('refuses a GCash-only reversal on another terminal too (#526)', async () => {
+        sellerShift(false);
+        serve(
+            {
+                ...CASH_SALE,
+                paymentType: PaymentType.GCASH,
+                tenders: [{ type: TenderType.GCASH, amount: CASH_SALE.amount }],
+                changeGiven: 0,
+            },
+            [],
+        );
+        const toast = vi.spyOn(useUIStore(), 'queueMessage');
+        await startVoid();
+
+        confirmButton().click();
+        await flush();
+
+        expect(toast).toHaveBeenCalledWith(Color.ERROR, NOTICE);
+        expect(api.post).not.toHaveBeenCalled();
+    });
+
+    it('says the cash comes out of the seller’s own drawer (#526)', async () => {
+        sellerShift(true);
+        serve(CASH_SALE, []);
+        await startVoid();
+        expect(
+            document.querySelector('[data-testid="payout-own-shift"]')
+                ?.textContent,
+        ).toContain('out of your drawer');
+    });
+
+    it('marks the shift as elsewhere when the server refuses it', async () => {
+        sellerShift(true);
+        serve(CASH_SALE, []);
+        const served = api.get.getMockImplementation()!;
+        const elsewhere = {
+            ...useShiftStore().activeShift!,
+            onThisTerminal: false,
+        };
+        api.get.mockImplementation((url, config) =>
+            url === '/shifts/current'
+                ? Promise.resolve({ data: { shift: elsewhere } })
+                : served(url, config),
+        );
+        await startVoid();
+        api.post.mockImplementation((url: string) =>
+            url === '/sales/sale1/void'
+                ? Promise.reject(
+                      new AxiosError(
+                          '409',
+                          'ERR_BAD_REQUEST',
+                          undefined,
+                          null,
+                          {
+                              status: 409,
+                              data: {
+                                  statusCode: 409,
+                                  error: ErrorCode.SHIFT_OTHER_TERMINAL,
+                                  message: NOTICE,
+                                  details: { terminal: 'Lane 2' },
+                              },
+                          } as AxiosResponse,
+                      ),
+                  )
+                : Promise.resolve({ data: { token: 'approved' } }),
+        );
+
+        confirmButton().click();
+        await flush();
+        await approveManager();
+
+        expect(useShiftStore().activeShift?.onThisTerminal).toBe(false);
+        expect(useShiftStore().otherTerminalNotice).toBe(NOTICE);
+    });
+});
+
 describe('sales errors (issue #18)', () => {
     const httpError = (status: number, message: string) => {
         const config = { headers: new AxiosHeaders() };
@@ -389,6 +500,15 @@ describe('sales errors (issue #18)', () => {
         );
         expect(line?.textContent?.trim()).toBe(
             'This is not an official receipt.',
+        );
+        expect(
+            document
+                .querySelector(
+                    '[data-testid="sale-receipt"] [data-testid="non-vat-notice"]',
+                )
+                ?.textContent?.trim(),
+        ).toBe(
+            'Totals are non-VAT; this app computes no tax. VAT, SC/PWD discounts and BIR receipts are handled outside this app.',
         );
     });
 
@@ -1047,13 +1167,20 @@ describe('sale details receipt (#218)', () => {
         const texts = [...footer.querySelectorAll('button')].map((b) =>
             b.textContent?.trim(),
         );
-        expect(texts).toEqual(['Void sale', 'Refund sale', 'Close']);
+        expect(texts).toEqual([
+            'Void sale',
+            'Refund sale',
+            'View sale summary',
+            'Close',
+        ]);
         for (const b of footer.querySelectorAll('button'))
             expect(b.className).toContain('min-h-11');
         const actions = byTestId('sale-reverse-actions')!;
         for (const b of actions.querySelectorAll('button'))
             expect(b.className).toContain('text-danger');
-        expect(byTestId('sale-close')?.className).toContain('sm:ml-auto');
+        expect(byTestId('sale-view-summary')?.className).toContain(
+            'sm:ml-auto',
+        );
     });
 
     it('shows only Close, on the right, for a reversed sale (#236)', async () => {
@@ -1063,9 +1190,11 @@ describe('sale details receipt (#218)', () => {
             [...footer.querySelectorAll('button')].map((b) =>
                 b.textContent?.trim(),
             ),
-        ).toEqual(['Close']);
+        ).toEqual(['View sale summary', 'Close']);
         expect(byTestId('sale-reverse-actions')).toBeNull();
-        expect(byTestId('sale-close')?.className).toContain('sm:ml-auto');
+        expect(byTestId('sale-view-summary')?.className).toContain(
+            'sm:ml-auto',
+        );
     });
 
     it('shows a zero Change for exact cash', async () => {
@@ -1115,6 +1244,102 @@ describe('sale details receipt (#218)', () => {
         );
         expect(byTestId('sale-offline-notice')?.textContent).toContain(
             'addendum',
+        );
+    });
+
+    it('shows the offline summary number beside the server number (#416)', async () => {
+        await openSale({
+            ...CASH_SALE,
+            offline: true,
+            offlineNumber: 'BEC8A876',
+            soldAt: '2026-09-24T01:00:00.000Z',
+        });
+        expect(byTestId('sale-number')?.textContent).toBe('#SALE1');
+        expect(byTestId('sale-offline-number')?.textContent).toBe(
+            'Offline #BEC8A876',
+        );
+    });
+
+    it('reopens the sale summary from the server sale (#417)', async () => {
+        await openSale({
+            ...CASH_SALE,
+            offline: true,
+            offlineNumber: 'BEC8A876',
+            soldAt: '2026-09-24T01:00:00.000Z',
+        });
+        // Wait for the details load to enable the button, then for the summary.
+        await vi.waitFor(() =>
+            expect(byTestId('sale-view-summary')).toHaveProperty(
+                'disabled',
+                false,
+            ),
+        );
+        (byTestId('sale-view-summary') as HTMLButtonElement).click();
+        await vi.waitFor(() =>
+            expect(byTestId('receipt-paper')).not.toBeNull(),
+        );
+        const paper = byTestId('receipt-paper')!;
+        expect(paper.textContent).toContain('This is not an official receipt.');
+        expect(byTestId('receipt-offline-number')?.textContent).toContain(
+            'Offline #BEC8A876',
+        );
+        expect(byTestId('receipt-date')?.getAttribute('datetime')).toBe(
+            '2026-09-24T01:00:00.000Z',
+        );
+        expect(byTestId('receipt-change')).not.toBeNull();
+        expect(document.body.textContent).toContain('Sale summary');
+        (byTestId('receipt-close') as HTMLButtonElement).click();
+        await vi.waitFor(() => expect(byTestId('receipt-paper')).toBeNull());
+        expect(byTestId('sale-receipt')).not.toBeNull();
+    });
+
+    it('shows the reversal notice on a reversed sale summary (#417)', async () => {
+        await openSale(APPROVED);
+        byTestId('sale-view-summary')!.click();
+        await flush();
+        expect(byTestId('receipt-notice')?.textContent).toContain(
+            'Refunded on',
+        );
+    });
+
+    it('disables View sale summary while lines load and after an error (#417)', async () => {
+        serve(CASH_SALE, []);
+        const serveRest = api.get.getMockImplementation()!;
+        let fail: (e: unknown) => void = () => {};
+        api.get.mockImplementation((url, config) =>
+            url === '/sales/details/sale1'
+                ? new Promise((_, reject) => (fail = reject))
+                : serveRest(url, config),
+        );
+        await mountAndOpen();
+        const view = byTestId('sale-view-summary') as HTMLButtonElement;
+        expect(view.disabled).toBe(true);
+        fail(new Error('down'));
+        await flush();
+        expect(byTestId('sale-view-summary')).toHaveProperty('disabled', true);
+    });
+
+    it('closes an open summary when another sale opens (#417)', async () => {
+        await openSale(CASH_SALE);
+        byTestId('sale-view-summary')!.click();
+        await flush();
+        expect(byTestId('receipt-close')).not.toBeNull();
+        // Open the sale again from the table behind the summary.
+        document.querySelector<HTMLElement>('tbody tr.cursor-pointer')!.click();
+        await vi.waitFor(() => expect(byTestId('receipt-close')).toBeNull(), {
+            timeout: 2_000,
+        });
+    });
+
+    it('shows the offline number in the history row (#416)', async () => {
+        await openSale({
+            ...CASH_SALE,
+            _id: '6650a1b2c3d4e5f6f7288caa',
+            offline: true,
+            offlineNumber: 'BEC8A876',
+        });
+        expect(document.querySelector('tbody tr')?.textContent).toContain(
+            'F7288CAA · Offline #BEC8A876',
         );
     });
 
@@ -1290,5 +1515,61 @@ describe('sale details receipt (#218)', () => {
         expect(
             document.querySelector('[data-testid="payout-shift"] select'),
         ).not.toBeNull();
+    });
+});
+
+describe('a cashier without an open shift (#531)', () => {
+    const NOTICE =
+        'Open a shift to see your sales or find a sale by its number.';
+    async function mountPage(shift: object | null, roles: Role[]) {
+        useAuthStore().user = { username: 'ana', roles };
+        const store = useShiftStore();
+        store.activeShift = shift as never;
+        store.loaded = true;
+        api.get.mockImplementation(() =>
+            Promise.resolve({ data: { data: [], totalItems: 0 } }),
+        );
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        app = createApp(Index);
+        app.use(pinia);
+        app.mount(host);
+        await flush();
+        return host;
+    }
+    const notice = (host: Element) =>
+        host.querySelector('[data-testid="sales-no-shift-notice"]');
+
+    it('says a shift is needed instead of only "No orders found"', async () => {
+        const host = await mountPage(null, [Role.Seller]);
+        expect(notice(host)?.textContent?.trim()).toBe(NOTICE);
+        expect(host.textContent).toContain('No open shift');
+        expect(host.textContent).not.toContain('No orders found');
+    });
+
+    it('shows no notice with an open shift', async () => {
+        const host = await mountPage(
+            {
+                _id: OWN_SHIFT,
+                status: ShiftStatus.OPEN,
+                cashierName: 'ana',
+                terminal: 'Lane 1',
+                openedAt: '2026-09-25T00:00:00.000Z',
+                openingFloat: 100_000,
+                movements: [],
+                onThisTerminal: true,
+            },
+            [Role.Seller],
+        );
+        expect(notice(host)).toBeNull();
+        expect(host.textContent).not.toContain('No open shift');
+        expect(host.textContent).toContain('No orders found');
+    });
+
+    it('never shows it to an admin, who reads every sale', async () => {
+        const host = await mountPage(null, [Role.Admin]);
+        expect(notice(host)).toBeNull();
+        expect(host.textContent).not.toContain('No open shift');
+        expect(api.get).not.toHaveBeenCalledWith('/shifts/current');
     });
 });

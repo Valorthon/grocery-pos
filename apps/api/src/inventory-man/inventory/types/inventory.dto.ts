@@ -8,12 +8,13 @@ import {
     IsNotEmpty,
     MaxLength,
     IsInt,
+    IsEnum,
     Min,
     Max,
 } from 'class-validator';
 import { Transform } from 'class-transformer';
 import { NUMERIC_LIMITS, STRING_LIMITS, PAGINATION } from '../../../constants';
-import { Trim, TrimLowercase } from '../../../common/validators';
+import { Trim, TrimUppercase } from '../../../common/validators';
 
 export class GetAllDto {
     @ValidateIf((_object, value: unknown) => value !== undefined)
@@ -39,11 +40,17 @@ export class GetAllDto {
     @Min(NUMERIC_LIMITS.STOCK_MIN)
     maxStock?: number;
 
+    /** Product status (#445): active by default, like Products (#38). */
+    @IsOptional()
+    @IsEnum(['active', 'archived', 'all'])
+    @Trim()
+    status?: 'active' | 'archived' | 'all';
+
     /** Matched anywhere in the product name. */
     @IsString()
     @IsOptional()
     @MaxLength(STRING_LIMITS.PRODUCT_NAME)
-    @TrimLowercase()
+    @TrimUppercase()
     name?: string;
 
     /** Matched as a barcode prefix. */

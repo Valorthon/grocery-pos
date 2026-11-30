@@ -117,6 +117,7 @@
                     :matches-settled="search.settled.value"
                     :next-scan-qty="nextScanQty"
                     :scan-feedback="scanFeedback"
+                    :stock-warning="stockWarning"
                     @submit="onScanSubmit"
                     @search-change="onSearchChange"
                     @enter-matches="matchesList?.focusOption(0)"
@@ -147,6 +148,7 @@
                 :selected-line="selectedLine"
                 :qty-drafts="qtyDrafts"
                 :qty-errors="qtyErrors"
+                :stock-hints="stockHints"
                 :undo="undo"
                 :set-line-el="setLineEl"
                 :set-qty-el="setQtyEl"
@@ -161,7 +163,7 @@
                 @qty-enter="onQtyEnter"
                 @qty-scan="onQtyScan"
                 @qty-cancel="cancelQuantity"
-                @remove="removeLine"
+                @remove="removeWithTrash"
                 @undo="undoRemove"
             />
 
@@ -321,6 +323,7 @@
 <script setup lang="ts">
 import { quantityError as quantityFieldError } from '@/utils/rules';
 import {
+    lowStockHint,
     quantityInput,
     quantityScale,
     parseQuantity,
@@ -361,7 +364,7 @@ import {
     useCartStore,
 } from '@/stores/cart';
 import { useShiftStore } from '@/stores/shift';
-import { apiErrorCode } from '@/utils/api-error';
+import { apiErrorBody, apiErrorCode } from '@/utils/api-error';
 import { Color, REGISTER_TOAST_IDLE, useUIStore } from '@/stores/ui';
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue';
 import CheckoutModal from '@/components/User/Sales/CheckoutModal.vue';
@@ -378,9 +381,14 @@ import {
 import { voidTicketMessage } from '@/components/User/Sales/ticket';
 import {
     isRejectedSale,
+    SaleNotSentError,
     saleErrorMessage,
     useSaleCheckout,
 } from '@/components/User/Sales/sale-submission';
+import {
+    shortStockLines,
+    stockWarningText,
+} from '@/components/User/Sales/stock-warning';
 import {
     isBarcode,
     type Match,
@@ -459,11 +467,11 @@ const offline = useOfflineStore();
 const searchQuery = ref('');
 const search = useProductSearch(
     async (name, signal) => {
-        if (offline.offline || !navigator.onLine) return offline.matches(name);
+        if (offline.offline) return offline.matches(name);
         try {
             return (
                 await api.get<Match[]>('/products/matches', {
-                    params: { name },
+                    params: { name, withStock: true },
                     signal,
                 })
             ).data;
@@ -484,6 +492,53 @@ const nextScanQty = computed(() => parseScan(searchQuery.value, 1).qty);
 const scanFeedback = ref<{ type: 'success' | 'error'; message: string } | null>(
     null,
 );
+/**
+ * Stock the online lookup reported per product id (#422), for the
+ * non-blocking warning when a line asks for more. Offline adds none.
+ */
+const knownStock = new Map<string, number>();
+/** Each looked-up line's "Low stock at" level, for a refreshed hint (#504). */
+const knownReorderLevel = new Map<string, number | undefined>();
+/** The register's lookups ask for the stock hint; other callers don't. */
+const STOCK_LOOKUP = { params: { withStock: true } };
+const stockWarning = ref<{ product: string; message: string } | null>(null);
+/** Low-stock hints per ticket line from the online lookup (#482). */
+const stockHints = ref<Record<string, string>>({});
+
+/** Warns (or clears the warning) for one line against its known stock. */
+function checkStock(product: string) {
+    const item = cartStore.items.find((i) => i.product === product);
+    const stock = knownStock.get(product);
+    const message =
+        item && stock !== undefined
+            ? stockWarningText(item.name, item.quantity, stock, item.unit)
+            : null;
+    if (message) stockWarning.value = { product, message };
+    else if (stockWarning.value?.product === product) stockWarning.value = null;
+}
+// A removed line (or a cleared ticket) takes its warning with it.
+watch(
+    () => cartStore.items.map((i) => i.product).join(),
+    () => {
+        const warned = stockWarning.value?.product;
+        if (warned && !cartStore.items.some((i) => i.product === warned))
+            stockWarning.value = null;
+        pruneStockHints();
+    },
+);
+/**
+ * Drops the hints of lines that are gone, except the one a pending Undo
+ * may put back (#482 review).
+ */
+function pruneStockHints() {
+    const kept = Object.entries(stockHints.value).filter(
+        ([product]) =>
+            product === undo.value?.item.product ||
+            cartStore.items.some((i) => i.product === product),
+    );
+    if (kept.length !== Object.keys(stockHints.value).length)
+        stockHints.value = Object.fromEntries(kept);
+}
 const isCheckoutOpen = ref(false);
 const isReceiptOpen = ref(false);
 const checkoutMethod = ref<PaymentType>(PaymentType.CASH);
@@ -667,6 +722,7 @@ function commitQuantity(product: string): boolean {
         )!,
     );
     delete qtyDrafts[product];
+    checkStock(product);
     return true;
 }
 
@@ -682,7 +738,7 @@ function onQtyEnter(product: string) {
 function onQtyScan(product: string, code: string) {
     commitQuantity(product);
     searchQuery.value = code;
-    void onScanSubmit();
+    void onScanSubmit(qtyEls.get(product) ?? null);
 }
 
 /** Escape: back to the line's quantity, and the focus to the line. */
@@ -716,17 +772,20 @@ function increment(item: CartItem) {
         item.product,
         item.quantity + quantityScale(item.unit),
     );
+    checkStock(item.product);
 }
 
 function decrement(item: CartItem) {
     selectedLine.value = item.product;
     delete qtyDrafts[item.product];
-    if (item.quantity <= quantityScale(item.unit)) removeLine(item.product);
+    if (item.quantity <= quantityScale(item.unit))
+        removeLine(item.product, true);
     else
         cartStore.setQuantity(
             item.product,
             item.quantity - quantityScale(item.unit),
         );
+    checkStock(item.product);
 }
 
 // ---- Line removal with Undo (decision 2026-09-25, #23)
@@ -740,8 +799,16 @@ function dismissUndo() {
     undo.value = null;
 }
 
+/**
+ * The trash and minus buttons (#460, #471): like any click on the ticket, the scan box
+ * takes the focus back afterwards (#421), not the next line.
+ */
+function removeWithTrash(product: string) {
+    removeLine(product, true);
+}
+
 /** Removes a line at once; it can be put back for UNDO_MS. */
-function removeLine(product: string) {
+function removeLine(product: string, toScanBox = false) {
     if (cartStore.locked) return;
     const hadFocus = lineEls.get(product)?.contains(document.activeElement);
     const removed = cartStore.remove(product);
@@ -750,14 +817,19 @@ function removeLine(product: string) {
 
     dismissUndo();
     undo.value = removed;
-    undoTimer = setTimeout(dismissUndo, UNDO_MS);
+    undoTimer = setTimeout(() => {
+        dismissUndo();
+        pruneStockHints();
+    }, UNDO_MS);
 
     // The selection moves to the line that took its place (or the one
     // before), so Delete can go on removing.
     const items = cartStore.items;
     const next = items[removed.index] ?? items[removed.index - 1] ?? null;
     selectedLine.value = next?.product ?? null;
-    if (hadFocus) {
+    if (toScanBox) {
+        void nextTick(() => scanInput.value?.focus());
+    } else if (hadFocus) {
         void nextTick(() => {
             const el = next && lineEls.get(next.product);
             if (el) el.focus({ preventScroll: true });
@@ -879,6 +951,7 @@ function clearFeedback() {
     if (feedbackTimer) clearTimeout(feedbackTimer);
     feedbackTimer = undefined;
     scanFeedback.value = null;
+    stockWarning.value = null;
 }
 
 function cancelPendingSearch() {
@@ -901,7 +974,7 @@ function resetQuery(submitted: string) {
 
 /**
  * A match clicked, or Enter/Space on the focused one (#322): the focus
- * waits in the scan box, and the added line's quantity takes it (#323).
+ * waits in the scan box, and the scan box keeps it after the add (#421).
  */
 function onMatchPicked(match: Match) {
     scanInput.value?.focus();
@@ -965,7 +1038,11 @@ watch(
  *    A barcode that missed and matches nothing says "Barcode … not found".
  * Nothing happens while the ticket is locked for checkout.
  */
-async function onScanSubmit() {
+/** The quantity field a burst scan came from, which may give the focus up. */
+let scanSource: Element | null = null;
+
+async function onScanSubmit(source: Element | null = null) {
+    scanSource = source;
     if (cartStore.locked) return;
     const submitted = searchQuery.value;
     const { qty, query } = parseScan(submitted, 1);
@@ -1033,12 +1110,12 @@ async function lookUpBarcode(
 ): Promise<'added' | 'missing' | 'failed'> {
     const basket = cartStore.items;
     try {
-        const res =
-            offline.offline || !navigator.onLine
-                ? { data: await offline.product(EAN) }
-                : await api.get<ProductView>(
-                      `/products/${encodeURIComponent(EAN)}`,
-                  );
+        const res = offline.offline
+            ? { data: await offline.product(EAN) }
+            : await api.get<ProductView>(
+                  `/products/${encodeURIComponent(EAN)}`,
+                  STOCK_LOOKUP,
+              );
         if (basket !== cartStore.items) return 'failed';
         addProduct(res.data, qty, submitted);
         return 'added';
@@ -1073,12 +1150,12 @@ async function selectMatch(
     const basket = cartStore.items;
     clearFeedback();
     try {
-        const res =
-            offline.offline || !navigator.onLine
-                ? { data: await offline.product(match.EAN) }
-                : await api.get<ProductView>(
-                      `/products/${encodeURIComponent(match.EAN)}`,
-                  );
+        const res = offline.offline
+            ? { data: await offline.product(match.EAN) }
+            : await api.get<ProductView>(
+                  `/products/${encodeURIComponent(match.EAN)}`,
+                  STOCK_LOOKUP,
+              );
         if (basket !== cartStore.items) return;
         addProduct(res.data, qty, submitted);
     } catch {
@@ -1113,28 +1190,65 @@ function addProduct(product: ProductView, quantity: number, submitted: string) {
     // Rung up again: the removed line is not put back on top of it.
     if (undo.value?.item.product === product._id) dismissUndo();
     selectedLine.value = product._id;
+    if (!offline.offline && product.stock !== undefined) {
+        knownStock.set(product._id, product.stock);
+        knownReorderLevel.set(product._id, product.reorderLevel);
+    } else knownStock.delete(product._id);
+    const hints = { ...stockHints.value };
+    const hint = offline.offline ? null : lowStockHint(product);
+    if (hint) hints[product._id] = hint;
+    else delete hints[product._id];
+    stockHints.value = hints;
+    checkStock(product._id);
     showFeedback(
         'success',
         `Scanned: ${quantity > 1 ? `${quantity}x ` : ''}${product.name}`,
     );
+    const from = scanSource;
+    scanSource = null;
+    const canRefocus =
+        focusIsScanOrMatches() ||
+        (from !== null && document.activeElement === from);
     resetQuery(submitted);
-    void focusAddedLine(product._id);
+    if (canRefocus) void refocusScanBoxAfterAdd(product._id);
+}
+
+function qtyFields(): Element[] {
+    return [...qtyEls.values()];
 }
 
 /**
- * After an add (#323): the line's quantity takes the focus with its value
- * selected, as F4 does, so typing replaces it and Enter goes back to the
- * scan box. Not while a modal is open or the ticket is locked.
+ * Whether the focus is where an add starts: the scan box, the matches,
+ * or nowhere. A field the cashier moved to during a slow lookup keeps it.
  */
-async function focusAddedLine(product: string) {
+function focusIsScanOrMatches(): boolean {
+    const active = document.activeElement;
+    if (!active || active === document.body) return true;
+    if (active === scanInput.value) return true;
+    return active.closest('[role="listbox"]') !== null;
+}
+
+/**
+ * After an add (#421, supersedes #323): the scan box keeps (or, after a
+ * match pick, takes back) the focus and the line stays selected, so the
+ * next text goes to the box; F4 edits the selected line's quantity. Not
+ * while a modal is open or the ticket is locked.
+ */
+async function refocusScanBoxAfterAdd(product: string) {
     await nextTick();
     if (anyModalOpen.value || isTicketLocked.value) return;
     if (selectedLine.value !== product) return;
-    // The next scan already started in the box: its digits keep the focus.
-    if (searchQuery.value !== '') return;
-    const qty = qtyEls.get(product);
-    qty?.focus();
-    qty?.select();
+    const active = document.activeElement;
+    // Only a focus that is gone (the match unmounted) or still in the box.
+    if (
+        active &&
+        active !== document.body &&
+        active !== scanInput.value &&
+        active.isConnected &&
+        !qtyFields().includes(active)
+    )
+        return;
+    scanInput.value?.focus();
 }
 
 // ---- Discount actions
@@ -1250,7 +1364,7 @@ async function voidTicket() {
 
 function openCheckout(method: PaymentType = PaymentType.CASH) {
     if (
-        (offline.offline || !navigator.onLine) &&
+        offline.offline &&
         (method !== PaymentType.CASH || discountRequest.value)
     ) {
         showFeedback(
@@ -1282,8 +1396,7 @@ const checkout = useSaleCheckout({
     cart: cartStore,
     ticket: () => toSaleTicket(cartStore.items, discountRequest.value),
     post: async (body) => {
-        if (offline.offline || !navigator.onLine)
-            return offline.queue(body, cartStore.items);
+        if (offline.offline) return offline.queue(body, cartStore.items);
         try {
             return (await api.post<Receipt>('/sales', body)).data;
         } catch (error) {
@@ -1301,7 +1414,9 @@ const checkout = useSaleCheckout({
             `Approve discount of ${currency(discountAmount.value)} on subtotal ${currency(cartStore.subtotal)}. Reason: ${body.discount?.reason ?? ''}`,
         );
         if (!token)
-            throw new Error('Manager approval cancelled. Nothing was charged.');
+            throw new SaleNotSentError(
+                'Manager approval cancelled. Nothing was charged.',
+            );
         return (
             await api.post<Receipt>('/sales', body, {
                 headers: { 'X-Manager-Approval': token },
@@ -1313,6 +1428,7 @@ const checkout = useSaleCheckout({
     attemptStore: {
         get: () => cartStore.attempt,
         set: (attempt) => cartStore.setAttempt(attempt),
+        latest: () => cartStore.storedAttempt(),
     },
 });
 
@@ -1332,7 +1448,7 @@ async function submitSale(payment: PaymentRequest) {
     // What the cashier tendered against, priced when the items were scanned.
     const previewTotal = total.value;
     if (
-        (offline.offline || !navigator.onLine) &&
+        offline.offline &&
         cartStore.attempt &&
         !(await offline.hasQueued(cartStore.attempt.idempotencyKey))
     )
@@ -1341,14 +1457,13 @@ async function submitSale(payment: PaymentRequest) {
         );
     const outcome = await checkout.submit(payment).catch(explainFailure);
     receipt.value = outcome.receipt;
-    receiptNotice.value =
-        offline.offline || !navigator.onLine
-            ? 'Offline cash sale — pending server sync. Keep this terminal and its browser data until all pending sales are confirmed.'
-            : outcome.alreadyRecorded
-              ? `This sale was already recorded with its original payment (${paymentLabel(outcome.receipt.paymentType)}). Settle change from this sale summary, not the amount just entered.`
-              : outcome.receipt.totalAmount !== previewTotal
-                ? PRICES_CHANGED_NOTICE
-                : null;
+    receiptNotice.value = offline.offline
+        ? 'Offline cash sale — pending server sync. Keep this terminal and its browser data until all pending sales are confirmed.'
+        : outcome.alreadyRecorded
+          ? `This sale was already recorded with its original payment (${paymentLabel(outcome.receipt.paymentType)}). Settle change from this sale summary, not the amount just entered.`
+          : outcome.receipt.totalAmount !== previewTotal
+            ? PRICES_CHANGED_NOTICE
+            : null;
     resetDiscountUi();
     dismissUndo();
     for (const product of Object.keys(qtyDrafts)) delete qtyDrafts[product];
@@ -1364,17 +1479,52 @@ async function explainFailure(error: unknown): Promise<never> {
     // No open shift on the server (e.g. an admin force-closed it): nothing
     // was recorded. Drop the local shift; the layout then sends the
     // cashier to open a new one, with the ticket kept in the cart.
-    if (apiErrorCode(error) === ErrorCode.SHIFT_NOT_OPEN) {
-        shiftStore.shiftClosedElsewhere();
+    // Open on another terminal (#509): nothing was recorded either. The
+    // layout moves the cashier to the dashboard notice; the ticket is kept.
+    if (
+        apiErrorCode(error) === ErrorCode.SHIFT_NOT_OPEN ||
+        apiErrorCode(error) === ErrorCode.SHIFT_OTHER_TERMINAL
+    ) {
+        shiftStore.onShiftRefusal(error);
         throw new Error(message);
     }
     // A 400 means nothing was recorded. The usual cause is a price that
     // changed since the item was scanned, so the preview total the tenders
     // were built from is stale: refresh it for the retry.
-    if (isRejectedSale(error) && (await refreshCartPrices())) {
-        message += ' Prices have changed and the total is updated.';
+    if (isRejectedSale(error)) {
+        applyShortStock(error);
+        if (await refreshCartPrices())
+            message += ' Prices have changed and the total is updated.';
     }
     throw new Error(message);
+}
+
+/**
+ * An insufficient-stock refusal names each short product's current
+ * sellable stock: the ticket's hints and warning follow it (#504).
+ */
+function applyShortStock(error: unknown) {
+    const lines = shortStockLines(apiErrorBody(error) ?? undefined);
+    if (!lines.length) return;
+    const hints = { ...stockHints.value };
+    for (const line of lines) {
+        const item = cartStore.items.find((i) => i.product === line.product);
+        if (!item) continue;
+        knownStock.set(line.product, line.available);
+        checkStock(line.product);
+        // Without a looked-up level (e.g. a line restored from storage)
+        // only "Out of stock" is certain; never the default level.
+        const known = knownReorderLevel.has(line.product);
+        if (!known && line.available > 0) continue;
+        const hint = lowStockHint({
+            stock: line.available,
+            unit: item.unit,
+            reorderLevel: knownReorderLevel.get(line.product),
+        });
+        if (hint) hints[line.product] = hint;
+        else delete hints[line.product];
+    }
+    stockHints.value = hints;
 }
 
 /** Re-reads each cart line's price; true if any changed. */

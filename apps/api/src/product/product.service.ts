@@ -1,8 +1,5 @@
 import { SettingsService } from '../settings/settings.service';
-import {
-    Inject as InjectSettings,
-    Optional as OptionalSettings,
-} from '@nestjs/common';
+import { Inject as InjectSettings } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service';
 import { AuditAction } from '@grocery-pos/contracts';
 import { forwardRef, Inject, Injectable, Optional } from '@nestjs/common';
@@ -76,9 +73,8 @@ export class ProductService {
         @Inject(CategoryService)
         private categories: CategoryService | undefined = undefined,
         private audit: AuditService,
-        @OptionalSettings()
         @InjectSettings(SettingsService)
-        private settings?: SettingsService,
+        private settings: SettingsService,
     ) {}
 
     async getByBarcode(
@@ -102,6 +98,17 @@ export class ProductService {
                 'Product discontinued',
             );
         return product;
+    }
+
+    /** The product plus the register's sellable `stock` hint (#422). */
+    async withSellableStock(
+        product: ProductDoc,
+    ): Promise<ProductDoc & { stock?: number }> {
+        const stock = await this.inventoryService.sellableStock(
+            product._id,
+            product.tracksExpiry === true,
+        );
+        return stock === undefined ? product : { ...product, stock };
     }
 
     /**
@@ -308,9 +315,8 @@ export class ProductService {
             );
         }
 
-        const defaultLevel = this.settings
-            ? (await this.settings.read(session)).defaultReorderLevel
-            : undefined;
+        const defaultLevel = (await this.settings.read(session))
+            .defaultReorderLevel;
         const withEANs = [];
         for (const product of products) {
             if (product.category)
@@ -320,15 +326,13 @@ export class ProductService {
                 );
             withEANs.push({
                 ...product,
-                ...(defaultLevel !== undefined && {
-                    reorderLevel:
-                        product.reorderLevel ??
-                        defaultLevel *
-                            (product.unit === UnitOfMeasure.KG ||
-                            product.unit === UnitOfMeasure.L
-                                ? 1000
-                                : 1),
-                }),
+                reorderLevel:
+                    product.reorderLevel ??
+                    defaultLevel *
+                        (product.unit === UnitOfMeasure.KG ||
+                        product.unit === UnitOfMeasure.L
+                            ? 1000
+                            : 1),
                 EAN:
                     product.EAN ||
                     (await this.EANCounterService.generate(session)),
@@ -362,6 +366,7 @@ export class ProductService {
     ) {
         await runInTransaction(
             async (session) => {
+                await this.assertNoClashes(dto.newProducts, session);
                 const newProducts = await this.withEANs(
                     dto.newProducts,
                     session,
@@ -381,6 +386,68 @@ export class ProductService {
             this.connection,
             session,
         );
+    }
+
+    /**
+     * Refuses a bulk create naming every clash at once (#470): a name or
+     * typed barcode another product already has, or one an earlier entry
+     * of the batch has (reported on the later entry). The details have the
+     * DB_DUPLICATE_KEY shape, `{ property, msg, index }` per clash, so the
+     * client flags every draft; the unique indexes stay the final guard.
+     */
+    private async assertNoClashes(
+        products: NewProductFields[],
+        session: ClientSession,
+    ): Promise<void> {
+        const names = products.map((p) => p.name);
+        const EANs = products.map((p) => p.EAN).filter((e): e is string => !!e);
+        const existing = await this.model
+            .find(
+                { $or: [{ name: { $in: names } }, { EAN: { $in: EANs } }] },
+                { name: 1, EAN: 1 },
+            )
+            .session(session)
+            .lean();
+        const takenNames = new Set(existing.map((p) => p.name));
+        const takenEANs = new Set(existing.map((p) => p.EAN));
+
+        const clashes: { property: string; msg: string; index: number }[] = [];
+        const seenNames = new Set<string>();
+        const seenEANs = new Set<string>();
+        products.forEach((product, index) => {
+            if (takenNames.has(product.name))
+                clashes.push({
+                    property: 'name',
+                    msg: 'Already exists',
+                    index,
+                });
+            else if (seenNames.has(product.name))
+                clashes.push({
+                    property: 'name',
+                    msg: 'Repeated in this list',
+                    index,
+                });
+            seenNames.add(product.name);
+
+            if (!product.EAN) return;
+            if (takenEANs.has(product.EAN))
+                clashes.push({ property: 'EAN', msg: 'Already exists', index });
+            else if (seenEANs.has(product.EAN))
+                clashes.push({
+                    property: 'EAN',
+                    msg: 'Repeated in this list',
+                    index,
+                });
+            seenEANs.add(product.EAN);
+        });
+
+        if (clashes.length > 0) {
+            throw new ValidationError(
+                ErrorCode.DB_DUPLICATE_KEY,
+                'Duplicate key',
+                clashes,
+            );
+        }
     }
 
     /**
@@ -413,14 +480,19 @@ export class ProductService {
         if (name) clauses.push({ name });
         if (clauses.length === 0) return;
 
-        const found = await this.model.findOne({ $or: clauses }).lean();
+        // Every match: the name and the barcode may belong to two
+        // different products, and both are reported (#470).
+        const found = await this.model
+            .find({ $or: clauses }, { name: 1, EAN: 1 })
+            .limit(2)
+            .lean();
 
-        if (found) {
+        if (found.length > 0) {
             const duplicates: string[] = [];
-            if (checkEAN && found.EAN === EAN)
+            if (checkEAN && found.some((p) => p.EAN === EAN))
                 duplicates.push('EAN already exists');
 
-            if (name && found.name === name)
+            if (name && found.some((p) => p.name === name))
                 duplicates.push('name already exists');
 
             throw new ValidationError(
@@ -432,13 +504,13 @@ export class ProductService {
     }
 
     async getMatches(dto: MatchesDto): Promise<ProductMatch[]> {
-        const { EAN, name } = dto;
+        const { EAN, name, withStock } = dto;
 
         let query: Record<string, unknown>;
         if (EAN) {
             query = { EAN: prefixRegex(EAN) };
         } else if (name) {
-            // Names are stored lowercase and MatchesDto lowercases the term,
+            // Names are stored uppercase and MatchesDto uppercases the term,
             // so a plain substring match is already case-insensitive.
             const byName = { name: containsRegex(name) };
             // A digits-only term may also be part of a barcode, e.g. the
@@ -453,7 +525,9 @@ export class ProductService {
         const matches = (await this.model
             .find(
                 { ...query, isActive: { $ne: false } },
-                'name EAN unit tracksExpiry',
+                withStock
+                    ? 'name EAN unit tracksExpiry reorderLevel'
+                    : 'name EAN unit tracksExpiry',
             )
             .sort({ name: 1 })
             .limit(MAX_MATCHES)
@@ -463,16 +537,29 @@ export class ProductService {
             _id: Types.ObjectId;
             unit?: UnitOfMeasure;
             tracksExpiry?: boolean;
+            reorderLevel?: number;
         }>;
 
-        return matches.map((match) => ({
-            EAN: match.EAN,
-            name: match.name,
-            product: match._id.toString(),
-            ...(match.tracksExpiry !== undefined && {
-                tracksExpiry: match.tracksExpiry,
-            }),
-            ...(match.unit && { unit: match.unit }),
-        }));
+        const stocks = withStock
+            ? await this.inventoryService.sellableStocks(matches)
+            : new Map<string, number>();
+
+        return matches.map((match) => {
+            const stock = stocks.get(match._id.toString());
+            return {
+                EAN: match.EAN,
+                name: match.name,
+                product: match._id.toString(),
+                ...(match.tracksExpiry !== undefined && {
+                    tracksExpiry: match.tracksExpiry,
+                }),
+                ...(match.unit && { unit: match.unit }),
+                ...(stock !== undefined && { stock }),
+                ...(withStock &&
+                    match.reorderLevel !== undefined && {
+                        reorderLevel: match.reorderLevel,
+                    }),
+            };
+        });
     }
 }

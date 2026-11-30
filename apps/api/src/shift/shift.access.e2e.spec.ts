@@ -1,3 +1,6 @@
+import { settingsMock } from '../common/testing/business-collaborators';
+import { SettingsService } from '../settings/settings.service';
+import { randomUUID } from 'node:crypto';
 /**
  * Who may do what with shifts, over real HTTP (issue #2). The real
  * ShiftController and ShiftService run behind the real guards, filter and
@@ -9,6 +12,8 @@ import {
     DrawerMovementType,
     ErrorCode,
     ShiftStatus,
+    shiftOtherTerminalMessage,
+    TERMINAL_ID_HEADER,
     type CurrentShiftView,
     type ZReadReport,
 } from '@grocery-pos/contracts';
@@ -19,6 +24,7 @@ import {
     bootAccessHarness,
     caller,
     Caller,
+    DEFAULT_TEST_TERMINAL,
 } from '../common/testing/access-harness';
 import { Sales } from '../sales/sales.schema';
 import { OfflineLease } from '../offline/offline-lease.schema';
@@ -35,6 +41,10 @@ const FLOAT_COUNTS = { '1000': 1 };
 
 const shifts = fakeShiftModel();
 const sales = new FakeModel();
+const leases = new FakeModel();
+// GET /shifts/terminals (#502) aggregates; the fakes have no data for it.
+for (const model of [shifts, leases])
+    Object.assign(model, { aggregate: jest.fn().mockResolvedValue([]) });
 
 describe('Shift routes (e2e)', () => {
     let harness: AccessHarness;
@@ -44,6 +54,7 @@ describe('Shift routes (e2e)', () => {
             [ShiftController],
             [
                 ShiftService,
+                { provide: SettingsService, useValue: settingsMock() },
                 {
                     provide: getConnectionToken(),
                     useValue: fakeConnection(shifts, sales),
@@ -52,7 +63,7 @@ describe('Shift routes (e2e)', () => {
                 { provide: getModelToken(Sales.name), useValue: sales },
                 {
                     provide: getModelToken(OfflineLease.name),
-                    useValue: new FakeModel(),
+                    useValue: leases,
                 },
             ],
         );
@@ -85,7 +96,13 @@ describe('Shift routes (e2e)', () => {
             [
                 'POST',
                 '/shifts/current/drawer',
-                { type: DrawerMovementType.CASH_IN, amount: 100, reason: 'x' },
+                {
+                    shiftId: new Types.ObjectId().toString(),
+                    idempotencyKey: randomUUID(),
+                    type: DrawerMovementType.CASH_IN,
+                    amount: 100,
+                    reason: 'x',
+                },
             ],
             ['POST', '/shifts/current/close', { counts: FLOAT_COUNTS }],
             ['GET', '/shifts/last-closed'],
@@ -94,6 +111,7 @@ describe('Shift routes (e2e)', () => {
             [method: 'GET' | 'POST', path: string, body?: unknown]
         > = [
             ['GET', '/shifts?page=1&limit=10'],
+            ['GET', '/shifts/terminals'],
             ['GET', `/shifts/${someId}`],
             ['POST', `/shifts/${someId}/close`, { counts: FLOAT_COUNTS }],
         ];
@@ -152,6 +170,16 @@ describe('Shift routes (e2e)', () => {
                 else expect(res.status).toBe(403);
             },
         );
+
+        it('answers an ADMIN GET /shifts/terminals with the list (#502)', async () => {
+            const res = await harness.call(
+                caller(Role.Admin),
+                'GET',
+                '/shifts/terminals',
+            );
+            expect(res.status).toBe(200);
+            expect(await res.json()).toEqual({ terminals: [] });
+        });
 
         it('lets a seller who also manages users use the cashier routes, not the admin ones', async () => {
             const who = caller(Role.Seller, Role.UserManager);
@@ -226,6 +254,12 @@ describe('Shift routes (e2e)', () => {
             const who = caller(Role.Seller);
             await open(who);
             await harness.call(who, 'POST', '/shifts/current/drawer', {
+                shiftId: String(
+                    shifts.rows.find(
+                        (row) => String(row.cashier) === who.userId,
+                    )!._id,
+                ),
+                idempotencyKey: randomUUID(),
                 type: DrawerMovementType.CASH_DROP,
                 amount: 30_000,
                 reason: 'to safe',
@@ -315,6 +349,42 @@ describe('Shift routes (e2e)', () => {
                 'a fractional amount',
                 { type: DrawerMovementType.CASH_IN, amount: 1.5, reason: 'x' },
             ],
+            [
+                'no retry key',
+                {
+                    type: DrawerMovementType.CASH_IN,
+                    amount: 100,
+                    reason: 'x',
+                    idempotencyKey: undefined,
+                },
+            ],
+            [
+                'an invalid retry key',
+                {
+                    type: DrawerMovementType.CASH_IN,
+                    amount: 100,
+                    reason: 'x',
+                    idempotencyKey: 'bad',
+                },
+            ],
+            [
+                'no original shift',
+                {
+                    type: DrawerMovementType.CASH_IN,
+                    amount: 100,
+                    reason: 'x',
+                    shiftId: undefined,
+                },
+            ],
+            [
+                'an invalid original shift',
+                {
+                    type: DrawerMovementType.CASH_IN,
+                    amount: 100,
+                    reason: 'x',
+                    shiftId: 'bad',
+                },
+            ],
         ])('refuses a drawer movement with %s', async (_, body) => {
             const who = caller(Role.Seller);
             await open(who);
@@ -323,7 +393,15 @@ describe('Shift routes (e2e)', () => {
                 who,
                 'POST',
                 '/shifts/current/drawer',
-                body,
+                {
+                    shiftId: String(
+                        shifts.rows.find(
+                            (row) => String(row.cashier) === who.userId,
+                        )!._id,
+                    ),
+                    idempotencyKey: randomUUID(),
+                    ...body,
+                },
             );
 
             expect(res.status).toBe(400);
@@ -387,7 +465,13 @@ describe('Shift routes (e2e)', () => {
                 admin,
                 'POST',
                 '/shifts/current/drawer',
-                { type: DrawerMovementType.CASH_IN, amount: 100, reason: 'x' },
+                {
+                    shiftId: new Types.ObjectId().toString(),
+                    idempotencyKey: randomUUID(),
+                    type: DrawerMovementType.CASH_IN,
+                    amount: 100,
+                    reason: 'x',
+                },
             );
             const close = await harness.call(
                 admin,
@@ -445,6 +529,146 @@ describe('Shift routes (e2e)', () => {
             );
 
             expect(res.status).toBe(400);
+        });
+    });
+
+    describe('bound to the terminal that opened it (#509)', () => {
+        const OTHER = { [TERMINAL_ID_HEADER]: 'terminal-other-0002' };
+        const NONE = { [TERMINAL_ID_HEADER]: '' };
+
+        function drawer(shiftId: string) {
+            return {
+                shiftId,
+                idempotencyKey: randomUUID(),
+                type: DrawerMovementType.CASH_IN,
+                amount: 100,
+                reason: 'Change',
+            };
+        }
+
+        it('stores the opening terminal id and never shows it', async () => {
+            const cashier = caller(Role.Seller);
+            const shift = await open(cashier);
+
+            expect(shift.onThisTerminal).toBe(true);
+            expect(shift).not.toHaveProperty('terminalId');
+            expect(shifts.byId(shift._id)!.terminalId).toBe(
+                DEFAULT_TEST_TERMINAL,
+            );
+            const there = await harness.call(
+                cashier,
+                'GET',
+                '/shifts/current',
+                undefined,
+                OTHER,
+            );
+            expect(
+                ((await there.json()) as { shift: CurrentShiftView }).shift
+                    .onThisTerminal,
+            ).toBe(false);
+        });
+
+        it('refuses drawer movements and the close from another terminal, naming its label', async () => {
+            const cashier = caller(Role.Seller);
+            const shift = await open(cashier);
+
+            for (const [path, body] of [
+                ['/shifts/current/drawer', drawer(shift._id)],
+                ['/shifts/current/close', { counts: FLOAT_COUNTS }],
+            ] as const) {
+                const res = await harness.call(
+                    cashier,
+                    'POST',
+                    path,
+                    body,
+                    OTHER,
+                );
+                expect(res.status).toBe(409);
+                expect(await res.json()).toMatchObject({
+                    error: ErrorCode.SHIFT_OTHER_TERMINAL,
+                    message: shiftOtherTerminalMessage(shift.terminal),
+                    details: { terminal: shift.terminal },
+                });
+            }
+            expect(shifts.byId(shift._id)!.status).toBe(ShiftStatus.OPEN);
+            expect(shifts.byId(shift._id)!.movements).toEqual([]);
+
+            // The same terminal still works.
+            const cashIn = await harness.call(
+                cashier,
+                'POST',
+                '/shifts/current/drawer',
+                drawer(shift._id),
+            );
+            expect(cashIn.status).toBe(201);
+            const close = await harness.call(
+                cashier,
+                'POST',
+                '/shifts/current/close',
+                { counts: FLOAT_COUNTS },
+            );
+            expect(close.status).toBe(201);
+        });
+
+        it('refuses a write without a terminal id (an outdated tab)', async () => {
+            const cashier = caller(Role.Seller);
+            const res = await harness.call(
+                cashier,
+                'POST',
+                '/shifts',
+                { counts: FLOAT_COUNTS },
+                NONE,
+            );
+            expect(res.status).toBe(400);
+            expect(await res.json()).toMatchObject({
+                error: ErrorCode.SHIFT_TERMINAL_REQUIRED,
+            });
+            const shift = await open(cashier);
+            const move = await harness.call(
+                cashier,
+                'POST',
+                '/shifts/current/drawer',
+                drawer(shift._id),
+                NONE,
+            );
+            expect(move.status).toBe(400);
+        });
+
+        it('lets an ADMIN force-close a shift bound to any terminal', async () => {
+            const shift = await open(caller(Role.Seller));
+            const res = await harness.call(
+                caller(Role.Admin),
+                'POST',
+                `/shifts/${shift._id}/close`,
+                { counts: FLOAT_COUNTS },
+                OTHER,
+            );
+            expect(res.status).toBe(201);
+        });
+
+        it('binds a shift opened before #509 to the first terminal that uses it', async () => {
+            const cashier = caller(Role.Seller);
+            const shift = await open(cashier);
+            delete shifts.byId(shift._id)!.terminalId;
+
+            const first = await harness.call(
+                cashier,
+                'POST',
+                '/shifts/current/drawer',
+                drawer(shift._id),
+                OTHER,
+            );
+            expect(first.status).toBe(201);
+            expect(shifts.byId(shift._id)!.terminalId).toBe(
+                OTHER[TERMINAL_ID_HEADER],
+            );
+            const here = await harness.call(
+                cashier,
+                'POST',
+                '/shifts/current/drawer',
+                drawer(shift._id),
+            );
+            expect(here.status).toBe(409);
         });
     });
 });

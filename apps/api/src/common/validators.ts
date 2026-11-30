@@ -4,7 +4,13 @@ import {
     ValidationArguments,
 } from 'class-validator';
 import { Transform } from 'class-transformer';
-import { BARCODE_MESSAGES, barcodeError } from '@grocery-pos/contracts';
+import {
+    BARCODE_MESSAGES,
+    barcodeError,
+    PRODUCT_NAME_CHARACTERS_MESSAGE,
+    hasValidProductNameCharacters,
+    normalizeProductName,
+} from '@grocery-pos/contracts';
 import { parseIsoDate } from './utils/timezone';
 
 /** A value counts as provided unless it is undefined, null or ''. */
@@ -130,15 +136,39 @@ export function Trim() {
 }
 
 /**
- * Trims and lowercases a string field, as product names are stored, so a
- * name search matches regardless of the case typed.
+ * Trims and uppercases a string field, as product names are stored (#443),
+ * so a name search matches regardless of the case typed.
  */
-export function TrimLowercase() {
+export function TrimUppercase() {
     return Transform(({ value }) =>
         typeof value === 'string'
-            ? value.trim().toLowerCase()
+            ? normalizeProductName(value)
             : (value as unknown),
     );
+}
+
+/**
+ * A product name uses only the #483 characters (letters incl. accents,
+ * digits, spaces and `. , - & ' / ( ) %`). Non-strings are left to
+ * `@IsString`.
+ */
+export function IsProductName(validationOptions?: ValidationOptions) {
+    return function (target: object, propertyName: string) {
+        registerDecorator({
+            name: 'isProductName',
+            target: target.constructor,
+            propertyName,
+            options: {
+                message: PRODUCT_NAME_CHARACTERS_MESSAGE,
+                ...validationOptions,
+            },
+            validator: {
+                validate: (value: unknown) =>
+                    typeof value !== 'string' ||
+                    hasValidProductNameCharacters(value),
+            },
+        });
+    };
 }
 
 /** A real calendar date in strict `YYYY-MM-DD` form (no time, no offset). */

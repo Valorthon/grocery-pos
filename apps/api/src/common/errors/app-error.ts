@@ -61,6 +61,7 @@ export class AppError extends Error {
             case ErrorCode.USER_WRONG_PASSWORD:
             case ErrorCode.USER_SELF_DEACTIVATE:
             case ErrorCode.USER_REAUTH_REQUIRED:
+            case ErrorCode.USER_PASSWORD_CHANGE_REQUIRED:
             case ErrorCode.PRODUCT_PRICE_CHANGE_FORBIDDEN:
                 return HttpStatus.FORBIDDEN;
             case ErrorCode.VALIDATION_INVALID_INPUT:
@@ -68,6 +69,8 @@ export class AppError extends Error {
             case ErrorCode.PRODUCT_DUPLICATE:
             case ErrorCode.DB_DUPLICATE_KEY:
             case ErrorCode.DB_VALIDATION_ERROR:
+            case ErrorCode.USER_PASSWORD_UNCHANGED:
+            case ErrorCode.SHIFT_TERMINAL_REQUIRED:
                 return HttpStatus.BAD_REQUEST;
             case ErrorCode.PRODUCT_NOT_FOUND:
             case ErrorCode.NOT_FOUND:
@@ -83,10 +86,13 @@ export class AppError extends Error {
             case ErrorCode.SHIFT_CLOSED:
             case ErrorCode.SHIFT_PAYOUT_REQUIRED:
             case ErrorCode.SHIFT_PAYOUT_NO_OPEN_SHIFT:
+            case ErrorCode.SHIFT_DRAWER_IDEMPOTENCY_MISMATCH:
+            case ErrorCode.SHIFT_OTHER_TERMINAL:
             case ErrorCode.OFFLINE_INVALID:
             case ErrorCode.OFFLINE_RECONCILIATION_REQUIRED:
             case ErrorCode.OFFLINE_PENDING:
             case ErrorCode.CONFLICT:
+            case ErrorCode.CLIENT_OUTDATED:
                 return HttpStatus.CONFLICT;
             case ErrorCode.RATE_LIMITED:
                 return HttpStatus.TOO_MANY_REQUESTS;

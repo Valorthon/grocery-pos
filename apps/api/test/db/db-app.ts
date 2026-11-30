@@ -5,16 +5,21 @@
  * Mongoose models and indexes, the global guards, filter and
  * `createValidationPipe`) against a throwaway database on MONGO_URI_TEST,
  * serves it over HTTP on a random port, and drops the database on `close`.
- * Nothing is mocked. Requests are signed with a JWT cookie, like the access
- * harness, so no user or login is needed: the JWT strategy trusts a signed
- * token without reading the database.
+ * Requests are signed with a JWT cookie, like the access harness, so no
+ * login is needed. The one seam is `SuiteSessionLiveness` (#480): a caller
+ * with no user row, or the default `sid` (its own user id, which no real
+ * login produces), skips the per-request session check; a stored user's
+ * active flag and an explicit `sid` are checked as in production.
+ * `bootDbApp({ realSessions: true })` drops the seam entirely.
  */
+import { TERMINAL_ID_HEADER } from '@grocery-pos/contracts';
+import { DEFAULT_TEST_TERMINAL } from '../../src/common/testing/access-harness';
 import { createHmac, randomUUID } from 'node:crypto';
-import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { INestApplication, VersioningType } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { getConnectionToken, getModelToken } from '@nestjs/mongoose';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import cookieParser from 'cookie-parser';
 import mongoose, { Connection, Model, Types } from 'mongoose';
@@ -24,8 +29,11 @@ import {
     TenderType,
 } from '@grocery-pos/contracts';
 import { AppModule } from '../../src/app.module';
+import { SessionLivenessService } from '../../src/auth/session-liveness.service';
+import type { JWTPayload } from '../../src/auth/types';
 import { Role } from '../../src/auth/types';
 import { useBodyParsers } from '../../src/common/body-parsers';
+import { applyTrustProxy } from '../../src/common/http-topology';
 import { createValidationPipe } from '../../src/common/pipes/validation.pipe';
 import { DB_PREFIX, uriWithDb } from './db-uri';
 
@@ -37,6 +45,8 @@ export interface Caller {
     username: string;
     roles: Role[];
     sid?: string;
+    /** Signs the #361 temporary-password claim. */
+    mustChangePassword?: true;
 }
 
 export function caller(username: string, ...roles: Role[]): Caller {
@@ -99,23 +109,32 @@ export interface DbApp {
  * global ValidationPipe, signed cookies and URI versioning. Boot it once
  * per spec file: the env (and so the database) is fixed at import.
  */
-export async function bootDbApp(): Promise<DbApp> {
+export async function bootDbApp(
+    opts: { realSessions?: boolean } = {},
+): Promise<DbApp> {
     const name = dbName();
 
-    const moduleRef = await Test.createTestingModule({
+    const builder = Test.createTestingModule({
         imports: [AppModule],
-    }).compile();
-    const app = moduleRef.createNestApplication({
+    });
+    if (!opts.realSessions)
+        builder
+            .overrideProvider(SessionLivenessService)
+            .useClass(SuiteSessionLiveness);
+    const moduleRef = await builder.compile();
+    const app = moduleRef.createNestApplication<NestExpressApplication>({
         logger: ['error'],
         bodyParser: false,
     });
     useBodyParsers(app);
+    // As main.ts: single-pc, dev and test trust no proxy (#358).
+    applyTrustProxy(app, process.env.APP_ENV ?? '');
     app.useGlobalPipes(createValidationPipe());
     app.use(cookieParser(COOKIE_SECRET));
     app.enableVersioning({ defaultVersion: '1', type: VersioningType.URI });
     await app.listen(0, '127.0.0.1');
 
-    const server = app.getHttpServer() as Server;
+    const server = app.getHttpServer();
     const { port } = server.address() as AddressInfo;
     const base = `http://127.0.0.1:${port}/v1`;
     const jwt = app.get(JwtService);
@@ -139,6 +158,9 @@ export async function bootDbApp(): Promise<DbApp> {
                     username: who.username,
                     roles: who.roles,
                     sid: who.sid ?? who.userId,
+                    ...(who.mustChangePassword
+                        ? { mustChangePassword: true }
+                        : {}),
                 },
                 { secret: JWT_SECRET, expiresIn: 600 },
             );
@@ -147,6 +169,9 @@ export async function bootDbApp(): Promise<DbApp> {
                 headers: {
                     cookie: `jwt=${signCookie(token)}`,
                     'content-type': 'application/json',
+                    // One browser by default; pass another to act from a
+                    // second terminal, or '' to send none (#509).
+                    [TERMINAL_ID_HEADER]: DEFAULT_TEST_TERMINAL,
                     ...headers,
                 },
                 body: body === undefined ? undefined : JSON.stringify(body),
@@ -167,6 +192,20 @@ export async function bootDbApp(): Promise<DbApp> {
             }
         },
     };
+}
+
+/** See the file comment: production checks, minus the suite's shortcuts. */
+class SuiteSessionLiveness extends SessionLivenessService {
+    override async isLive(payload: JWTPayload): Promise<boolean> {
+        const row = await this.users
+            .findById(payload.userId)
+            .select('isActive')
+            .lean<{ isActive?: boolean }>();
+        if (!row) return true;
+        if (row.isActive === false) return false;
+        if (payload.sid === payload.userId) return true;
+        return super.isLive(payload);
+    }
 }
 
 let eanSeq = 0;
@@ -313,4 +352,15 @@ export async function grantStepUp(db: DbApp, who: Caller): Promise<void> {
             { $set: { expiresAt: new Date(Date.now() + 300_000) } },
             { upsert: true },
         );
+}
+
+/** Explicit retry identity for a new drawer movement in HTTP fixtures. */
+export async function drawerRequest(db: DbApp, who: Caller) {
+    const shift = await db
+        .model<{ _id: Types.ObjectId }>('Shift')
+        .findOne({ cashier: new Types.ObjectId(who.userId), status: 'OPEN' })
+        .lean();
+    if (!shift)
+        throw new Error('Open a test shift before creating a drawer request');
+    return { shiftId: String(shift._id), idempotencyKey: randomUUID() };
 }

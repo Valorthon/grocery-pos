@@ -100,12 +100,36 @@ describe('UserService', () => {
             expect(stepUp.assertLive).not.toHaveBeenCalled();
         });
 
-        it('reactivation needs no step-up', async () => {
+        it('a reactivation is refused without a step-up (#521)', async () => {
+            model.byId(cashier._id)!.isActive = false;
+            refuse();
+            const err = await rejection(
+                update(as(admin), [
+                    {
+                        user: manager._id.toString(),
+                        update: { name: 'm2' },
+                    },
+                    {
+                        user: cashier._id.toString(),
+                        update: { isActive: true },
+                    },
+                ]),
+            );
+            expect(err).toEqual({
+                status: 403,
+                code: ErrorCode.USER_REAUTH_REQUIRED,
+            });
+            expect(model.byId(cashier._id)?.isActive).toBe(false);
+            expect(model.byId(manager._id)?.name).toBe('manager');
+        });
+
+        it('a reactivation with a live step-up succeeds (#521)', async () => {
             model.byId(cashier._id)!.isActive = false;
             await update(as(admin), [
                 { user: cashier._id.toString(), update: { isActive: true } },
             ]);
-            expect(stepUp.assertLive).not.toHaveBeenCalled();
+            expect(stepUp.assertLive).toHaveBeenCalledTimes(1);
+            expect(model.byId(cashier._id)?.isActive).toBe(true);
         });
 
         it.each([
@@ -202,6 +226,8 @@ describe('UserService', () => {
 
             const row = model.byId(cashier._id)!;
             expect(row).not.toHaveProperty('password');
+            // #361 owner decision: a reset password must be changed at next login.
+            expect(row).toMatchObject({ mustChangePassword: true });
             await expect(
                 argon.verify(row.passwordHash, 'new-secret'),
             ).resolves.toBe(true);
@@ -542,6 +568,47 @@ describe('UserService', () => {
             await expect(
                 argon.verify(model.byId(cashier._id)!.passwordHash, 'old-pw'),
             ).resolves.toBe(true);
+        });
+
+        // #361: the bootstrap ADMIN's temporary password.
+        describe('while a change is required', () => {
+            beforeEach(() => {
+                Object.assign(model.byId(cashier._id)!, {
+                    mustChangePassword: true,
+                });
+            });
+
+            it('reports the flag at login', async () => {
+                await expect(
+                    service.checkCredentials('cashier', 'old-pw'),
+                ).resolves.toMatchObject({ mustChangePassword: true });
+            });
+
+            it('refuses reusing the temporary password with 400', async () => {
+                await expect(
+                    rejection(
+                        service.changeOwnPassword(as(cashier), {
+                            currentPassword: 'old-pw',
+                            newPassword: 'old-pw',
+                        }),
+                    ),
+                ).resolves.toEqual({
+                    status: 400,
+                    code: ErrorCode.USER_PASSWORD_UNCHANGED,
+                });
+            });
+
+            it('clears the flag with the change', async () => {
+                await service.changeOwnPassword(as(cashier), {
+                    currentPassword: 'old-pw',
+                    newPassword: 'new-pw',
+                });
+                const info = await service.checkCredentials(
+                    'cashier',
+                    'new-pw',
+                );
+                expect(info).not.toHaveProperty('mustChangePassword');
+            });
         });
     });
 });

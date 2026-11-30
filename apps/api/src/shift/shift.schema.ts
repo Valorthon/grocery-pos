@@ -16,6 +16,13 @@ const centavos = (field: string) => ({
 /** Cash in, a cash drop, or a void/refund payout, on one shift's drawer. */
 @Schema({ _id: false })
 export class DrawerMovement {
+    /** Internal retry evidence; explicit view mappers never expose it. */
+    @Prop({ type: String })
+    idempotencyKey?: string;
+
+    @Prop({ type: String })
+    requestHash?: string;
+
     @Prop({
         required: true,
         enum: Object.values(DrawerMovementType),
@@ -51,6 +58,14 @@ export class DrawerMovement {
     @Prop({ type: String, required: true })
     byName!: string;
 
+    /** For REVERSAL_PAYOUT: the manager who approved it (#458). */
+    @Prop({ type: mongoose.Schema.Types.ObjectId, ref: User.name })
+    approvedBy?: Types.ObjectId;
+
+    /** Username of `approvedBy` when it was recorded. */
+    @Prop({ type: String })
+    approvedByName?: string;
+
     /** For REVERSAL_PAYOUT: the voided or refunded sale. */
     @Prop({ type: mongoose.Schema.Types.ObjectId, ref: 'Sales' })
     sale?: Types.ObjectId;
@@ -85,6 +100,15 @@ export class Shift {
     /** A label until terminals get an identity (#47). */
     @Prop({ type: String, required: true })
     terminal!: string;
+
+    /**
+     * The stable id of the browser that opened the shift (#509); only it
+     * may sell, lease offline, move cash or close. Absent on a shift
+     * opened before #509 (or by a client that sent none): the first
+     * terminal that sells, leases or moves cash on it binds it.
+     */
+    @Prop({ type: String })
+    terminalId?: string;
 
     @Prop({
         type: String,

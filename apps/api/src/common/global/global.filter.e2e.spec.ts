@@ -1,3 +1,5 @@
+import { settingsMock } from '../testing/business-collaborators';
+import { SettingsService } from '../../settings/settings.service';
 import { AuditService } from '../../audit/audit.service';
 /**
  * Error responses over real HTTP (issue #8): the real GlobalFilter,
@@ -59,6 +61,11 @@ describe('Error responses (e2e, issue #8)', () => {
     let errorLog: jest.SpyInstance;
     let warnLog: jest.SpyInstance;
     const insertMany = jest.fn();
+    // The batch pre-check (#470) finds nothing, so the unique index is
+    // the guard that answers here.
+    const find = jest.fn(() => ({
+        session: () => ({ lean: () => Promise.resolve([]) }),
+    }));
     const findOne = jest.fn();
     const inventoryCreateMany = jest.fn().mockResolvedValue(undefined);
 
@@ -74,13 +81,17 @@ describe('Error responses (e2e, issue #8)', () => {
 
     const service = new ProductService(
         connection,
-        { insertMany, findOne } as unknown as Model<Product>,
-        { createMany: inventoryCreateMany } as unknown as InventoryService,
+        { insertMany, findOne, find } as unknown as Model<Product>,
+        {
+            createMany: inventoryCreateMany,
+            sellableStock: jest.fn().mockResolvedValue(undefined),
+        } as unknown as InventoryService,
         {} as EanCounterService,
         undefined,
         {
             record: jest.fn().mockResolvedValue(undefined),
         } as unknown as AuditService,
+        settingsMock() as unknown as SettingsService,
     );
 
     const restocker = caller(Role.Restocker);

@@ -3,21 +3,39 @@ import axios, {
     isAxiosError,
     type InternalAxiosRequestConfig,
 } from 'axios';
+import {
+    TERMINAL_ID_HEADER,
+    WIRE_VERSION,
+    WIRE_VERSION_HEADER,
+} from '@grocery-pos/contracts';
+import { terminalId } from './utils/terminal-id';
 import constant from '@/constant';
 import { useAuthStore } from './stores/auth';
 import { env } from './config/env';
 import { clearSessionMarker } from './utils/session-cookie';
+import { noteClientOutdated } from './utils/client-outdated';
 
 interface QueuePromise {
     resolve: (value?: unknown) => void;
     reject: (reason?: unknown) => void;
 }
 
+/**
+ * single-pc (#364): every request names this build's wire version; the API
+ * refuses another (or none) with 409 CLIENT_OUTDATED before reading the
+ * body. Cloud sends nothing new (its CORS allow-list is unchanged).
+ */
+const wireHeaders: Record<string, string> =
+    env.VITE_APP_ENV === 'single-pc'
+        ? { [WIRE_VERSION_HEADER]: String(WIRE_VERSION) }
+        : {};
+
 const api = axios.create({
     baseURL: env.VITE_API_URL,
     timeout: env.VITE_API_TIMEOUT,
     headers: {
         Accept: 'application/json',
+        ...wireHeaders,
     },
     withCredentials: true,
 });
@@ -50,7 +68,16 @@ export const isAuthEndpoint = (url?: string): boolean => {
     return !!path && AUTH_ENDPOINTS.some((endpoint) => path.endsWith(endpoint));
 };
 
+/**
+ * Routes that act on (or report) the cashier's shift and so name this
+ * browser's terminal (#509). Only these, so other cross-origin reads gain
+ * no custom header.
+ */
+const TERMINAL_ROUTES = /^\/?(shifts|sales|offline)(\/|\?|$)/;
+
 api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
+    if (config.url && TERMINAL_ROUTES.test(config.url))
+        config.headers[TERMINAL_ID_HEADER] = terminalId();
     if (config.data instanceof FormData) {
         delete config.headers['Content-Type'];
     } else {
@@ -89,6 +116,7 @@ export function refreshSession(): Promise<void> {
                 {
                     withCredentials: true, // Send cookies with refresh token
                     timeout: env.VITE_API_TIMEOUT,
+                    headers: wireHeaders,
                 },
             );
             processQueue(null);
@@ -153,7 +181,8 @@ api.interceptors.response.use(
             return api(originalRequest);
         }
 
-        // For other errors, just reject
+        // A tab older than the upgraded API: ask for a reload (#364).
+        noteClientOutdated(error);
         return Promise.reject(error);
     },
 );

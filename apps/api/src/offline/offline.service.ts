@@ -1,14 +1,14 @@
 import { SettingsService } from '../settings/settings.service';
-import {
-    Inject as InjectSettings,
-    Optional as OptionalSettings,
-} from '@nestjs/common';
+import { Inject as InjectSettings } from '@nestjs/common';
 import { StockMovementService } from '../stock-movement/stock-movement.service';
-import { StockMovementType, StockMovementSource } from '@grocery-pos/contracts';
+import {
+    offlineSaleNumber,
+    StockMovementType,
+    StockMovementSource,
+} from '@grocery-pos/contracts';
 import { receiptCost } from '../supplier/cost';
 import { OfflineCost } from './offline-cost.schema';
 import { InventoryBatchService } from '../inventory-man/batch/batch.service';
-import { Optional } from '@nestjs/common';
 import { Injectable } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { JwtService } from '@nestjs/jwt';
@@ -42,7 +42,12 @@ import { Sales } from '../sales/sales.schema';
 import { SalesDetails } from '../sales/sales-details.schema';
 import type { ReceiptDto } from '../sales/types/sales.dto';
 import { SalesService } from '../sales/sales.service';
-import { toCurrentView } from '../shift/shift.service';
+import {
+    otherTerminal,
+    terminalBinding,
+    toCurrentView,
+} from '../shift/shift.service';
+import { requireTerminalId } from '../shift/terminal-id';
 import {
     ConflictError,
     ForbiddenError,
@@ -123,11 +128,10 @@ export class OfflineService {
         private jwt: JwtService,
         private config: TypedConfigService,
         @InjectModel(OfflineCost.name) private costQuotes: Model<OfflineCost>,
-        @Optional() private batches?: InventoryBatchService,
-        @Optional() private ledger?: StockMovementService,
-        @OptionalSettings()
+        private batches: InventoryBatchService,
+        private ledger: StockMovementService,
         @InjectSettings(SettingsService)
-        private settings?: SettingsService,
+        private settings: SettingsService,
     ) {}
 
     private async currentSession(actor: AuthUser, session?: ClientSession) {
@@ -153,21 +157,41 @@ export class OfflineService {
     async lease(
         actor: AuthUser,
         dto: OfflineLeaseDto,
+        terminalId?: string,
     ): Promise<OfflineLeaseView> {
+        const terminal = terminalBinding(requireTerminalId(terminalId));
         return runInTransaction(async (session) => {
-            const store = await this.settings?.lockContext(session);
+            const store = await this.settings.lockContext(session);
             const user = await this.seller(actor, session);
             const auth = await this.currentSession(actor, session);
             if (!auth) throw reconcile();
             // A write serializes issuance against normal and forced close.
             const shift = await this.shifts
                 .findOneAndUpdate(
-                    { cashier: actor.userId, status: ShiftStatus.OPEN },
-                    { $inc: { offlineLeaseLock: 1 } },
+                    {
+                        cashier: actor.userId,
+                        status: ShiftStatus.OPEN,
+                        ...terminal.filter,
+                    },
+                    {
+                        $inc: { offlineLeaseLock: 1 },
+                        $set: terminal.set,
+                    },
                     { new: true, session },
                 )
                 .lean();
-            if (!shift) throw reconcile();
+            if (!shift) {
+                // New offline cash only from the shift's own terminal (#509).
+                const open = await this.shifts
+                    .findOne(
+                        { cashier: actor.userId, status: ShiftStatus.OPEN },
+                        { terminal: 1 },
+                    )
+                    .session(session)
+                    .lean();
+                if (open) throw otherTerminal(open.terminal);
+                throw reconcile();
+            }
             const filter = {
                 cashier: user._id,
                 shift: shift._id,
@@ -190,6 +214,17 @@ export class OfflineService {
                 .findOne(filter)
                 .session(session)
                 .lean<LeaseDoc>();
+            const terminalLabel = dto.terminalLabel;
+            // A request without a label clears a stored one, so a label
+            // removed on the device is no longer shown (#454).
+            if (existing && existing.terminalLabel !== terminalLabel)
+                await this.leases.updateOne(
+                    { _id: existing._id },
+                    terminalLabel
+                        ? { $set: { terminalLabel } }
+                        : { $unset: { terminalLabel: 1 } },
+                    { session },
+                );
             const doc =
                 existing ??
                 (
@@ -197,17 +232,14 @@ export class OfflineService {
                         [
                             {
                                 ...filter,
+                                ...(terminalLabel ? { terminalLabel } : {}),
                                 issuedAt: new Date(),
                                 expiresAt: auth.expiry,
                                 securityVersion: user.overridePinVersion,
-                                ...(store
-                                    ? {
-                                          storeIdentity: receiptStoreIdentity(
-                                              store,
-                                              shift.terminal,
-                                          ),
-                                      }
-                                    : {}),
+                                storeIdentity: receiptStoreIdentity(
+                                    store,
+                                    shift.terminal,
+                                ),
                             },
                         ],
                         { session },
@@ -223,7 +255,8 @@ export class OfflineService {
                 cashierName: user.name,
                 issuedAt: doc.issuedAt.toISOString(),
                 expiresAt: doc.expiresAt.toISOString(),
-                shift: toCurrentView(shift),
+                shift: toCurrentView(shift, terminalId),
+                serverTime: Date.now(),
             };
         }, this.connection);
     }
@@ -316,17 +349,14 @@ export class OfflineService {
                               EAN: product.EAN,
                               price: product.price,
                               unit,
+                              // JWT NumericDate has whole-second precision. Round
+                              // the absolute deadline up; sync still enforces the
+                              // exact, exclusive millisecond lease deadline.
+                              exp: Math.ceil(lease.expiresAt.getTime() / 1000),
                           },
                           {
                               secret: this.config.get('JWT_SECRET'),
                               audience: AUDIENCE,
-                              expiresIn: Math.max(
-                                  1,
-                                  Math.floor(
-                                      (lease.expiresAt.getTime() - Date.now()) /
-                                          1000,
-                                  ),
-                              ),
                           },
                       );
             products.push({
@@ -348,6 +378,7 @@ export class OfflineService {
                 rows.length === limit && last
                     ? `${last.updatedAt.toISOString()}|${String(last._id)}`
                     : null,
+            serverTime: Date.now(),
         };
     }
     async release(
@@ -397,6 +428,24 @@ export class OfflineService {
         } catch {
             throw invalid();
         }
+        // An immutable historical proof may expire early because its issuer
+        // used floor(iat) + max(1, floor(remaining lifetime)). Reconstruct the
+        // earliest result within that signed iat second. A signing pause may
+        // increase exp, so retain the historical upper cap (lease + 1000ms).
+        // A shorter-lived proof is still valid before its own signed expiry;
+        // only expired proofs need this compatibility check. New proofs use
+        // the absolute ceiling. Every proof keeps the exact lease deadline.
+        const deadline = lease.expiresAt.getTime();
+        const issuedSecond = p.iat * 1000;
+        const lastPossibleIssue = Math.min(issuedSecond + 999, deadline - 1);
+        const legacyMin =
+            p.iat +
+            Math.max(1, Math.floor((deadline - lastPossibleIssue) / 1000));
+        const legacyMax = Math.floor(deadline / 1000) + 1;
+        const matchesExpiry =
+            p.exp <= legacyMax &&
+            (soldAt.getTime() <= p.exp * 1000 ||
+                (issuedSecond < deadline && p.exp >= legacyMin));
         if (
             p.purpose !== 'offline-price-v1' ||
             p.lease !== String(lease._id) ||
@@ -407,11 +456,10 @@ export class OfflineService {
             !Number.isSafeInteger(p.price) ||
             p.price < 1 ||
             p.price > NUMERIC_LIMITS.AMOUNT_MAX ||
-            !Number.isFinite(p.iat) ||
-            !Number.isFinite(p.exp) ||
+            !Number.isSafeInteger(p.iat) ||
+            !Number.isSafeInteger(p.exp) ||
             soldAt.getTime() < p.iat * 1000 ||
-            soldAt.getTime() > p.exp * 1000 ||
-            p.exp * 1000 > lease.expiresAt.getTime() + 1000
+            !matchesExpiry
         )
             throw invalid();
         return p;
@@ -452,7 +500,7 @@ export class OfflineService {
         if (
             !Number.isFinite(soldAt.getTime()) ||
             soldAt.getTime() < lease.issuedAt.getTime() - 1000 ||
-            soldAt.getTime() > lease.expiresAt.getTime() ||
+            soldAt.getTime() >= lease.expiresAt.getTime() ||
             soldAt.getTime() > Date.now() + 120000
         )
             throw invalid();
@@ -610,7 +658,7 @@ export class OfflineService {
                         { session, upsert: true },
                     );
                     if (product.tracksExpiry)
-                        await this.batches!.reconcileOffline(
+                        await this.batches.reconcileOffline(
                             new Types.ObjectId(line.product),
                             line.quantity,
                             session,
@@ -639,6 +687,9 @@ export class OfflineService {
                             requestHash: hash,
                             soldAt,
                             offline: true,
+                            offlineNumber: offlineSaleNumber(
+                                dto.idempotencyKey,
+                            ),
                             stockShortfall: shortfall,
                             ...(admin
                                 ? {
@@ -689,7 +740,7 @@ export class OfflineService {
                     })),
                     { session },
                 );
-                await this.ledger?.record(
+                await this.ledger.record(
                     lines.map((line) => ({
                         product: line.product,
                         quantity: -line.quantity,

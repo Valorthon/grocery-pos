@@ -1,3 +1,5 @@
+import { settingsMock } from '../common/testing/business-collaborators';
+import { SettingsService } from '../settings/settings.service';
 import { AuditService } from '../audit/audit.service';
 import { MOCK_MANAGER_APPROVALS } from '../auth/override/testing/fake-override';
 import { Test } from '@nestjs/testing';
@@ -28,7 +30,7 @@ import {
     SellDto,
     TenderType,
 } from './types';
-import { AuthUser } from '../auth/types';
+import { AuthUser, JWTInvalidError } from '../auth/types';
 import {
     RECEIPT_DISCOUNT_SHAPE,
     RECEIPT_ITEM_SHAPE,
@@ -146,6 +148,7 @@ describe('SalesService.sell', () => {
 
         const moduleRef = await Test.createTestingModule({
             providers: [
+                { provide: SettingsService, useValue: settingsMock() },
                 {
                     provide: AuditService,
                     useValue: {
@@ -174,7 +177,13 @@ describe('SalesService.sell', () => {
                     provide: InventoryService,
                     useValue: { sell: inventorySell },
                 },
-                { provide: ShiftService, useValue: { chargeSale } },
+                {
+                    provide: ShiftService,
+                    useValue: {
+                        chargeSale,
+                        terminalOf: jest.fn().mockResolvedValue('Register'),
+                    },
+                },
                 STORE_CONFIG,
             ],
         }).compile();
@@ -361,7 +370,11 @@ describe('SalesService.sell', () => {
                 sellDto([{ product: 'p1', quantity: 1 }]),
             );
 
-            expect(chargeSale).toHaveBeenCalledWith('u1', expect.anything());
+            expect(chargeSale).toHaveBeenCalledWith(
+                'u1',
+                undefined,
+                expect.anything(),
+            );
             expect(create).toHaveBeenCalledWith(
                 [expect.objectContaining({ shift: SHIFT_ID })],
                 expect.anything(),
@@ -386,6 +399,30 @@ describe('SalesService.sell', () => {
                 statusCode: 409,
                 code: ErrorCode.SHIFT_NOT_OPEN,
             });
+            expect(getMany).not.toHaveBeenCalled();
+            expect(create).not.toHaveBeenCalled();
+            expect(inventorySell).not.toHaveBeenCalled();
+            expect(detailsBulkWrite).not.toHaveBeenCalled();
+        });
+
+        it('refuses a deactivated cashier inside the transaction and writes nothing (#480)', async () => {
+            MOCK_MANAGER_APPROVALS.useValue.assertActiveRequester.mockRejectedValueOnce(
+                new JWTInvalidError(),
+            );
+
+            const attempt = service.sell(
+                CASHIER,
+                sellDto([{ product: 'p1', quantity: 1 }]),
+            );
+
+            await expect(attempt).rejects.toMatchObject({
+                statusCode: 401,
+                code: ErrorCode.AUTH_INVALID_TOKEN,
+            });
+            expect(
+                MOCK_MANAGER_APPROVALS.useValue.assertActiveRequester,
+            ).toHaveBeenCalledWith(CASHIER, expect.anything());
+            expect(chargeSale).not.toHaveBeenCalled();
             expect(getMany).not.toHaveBeenCalled();
             expect(create).not.toHaveBeenCalled();
             expect(inventorySell).not.toHaveBeenCalled();
@@ -1088,6 +1125,7 @@ describe('SalesService.reverse', () => {
 
         const moduleRef = await Test.createTestingModule({
             providers: [
+                { provide: SettingsService, useValue: settingsMock() },
                 {
                     provide: AuditService,
                     useValue: {
@@ -1267,6 +1305,8 @@ describe('SalesService.reverse', () => {
                     payoutShiftId: undefined,
                     type: ReversalType.REFUND,
                     admin: ADMIN,
+                    approvedBy: ADMIN.userId,
+                    approvedByName: ADMIN.username,
                 }),
                 expect.anything(),
             );
@@ -1458,6 +1498,7 @@ describe('Sales history scoping (issues #13, #2)', () => {
 
         const moduleRef = await Test.createTestingModule({
             providers: [
+                { provide: SettingsService, useValue: settingsMock() },
                 {
                     provide: AuditService,
                     useValue: {
@@ -1683,6 +1724,66 @@ describe('Sales history scoping (issues #13, #2)', () => {
                     'Asia/Manila',
                 ),
             ).toEqual(OWN_SCOPE);
+        });
+
+        it('matches a suffix against the id or the offline number (#416)', () => {
+            expect(
+                salesListFilter({}, { saleNumber: 'bec8a876' }, 'Asia/Manila'),
+            ).toEqual({
+                $or: [
+                    {
+                        $expr: {
+                            $regexMatch: {
+                                input: { $toString: '$_id' },
+                                regex: 'bec8a876$',
+                            },
+                        },
+                    },
+                    { offlineNumber: 'BEC8A876' },
+                ],
+            });
+        });
+
+        it('keeps the number and date filters apart with $and (#416)', () => {
+            expect(
+                salesListFilter(
+                    OWN_SCOPE,
+                    { saleNumber: 'bec8a876', dateTo: '2026-09-24' },
+                    'Asia/Manila',
+                ),
+            ).toEqual({
+                ...OWN_SCOPE,
+                $and: [
+                    {
+                        $or: [
+                            {
+                                $expr: {
+                                    $regexMatch: {
+                                        input: { $toString: '$_id' },
+                                        regex: 'bec8a876$',
+                                    },
+                                },
+                            },
+                            { offlineNumber: 'BEC8A876' },
+                        ],
+                    },
+                    {
+                        $or: [
+                            {
+                                soldAt: {
+                                    $lt: new Date('2026-09-24T16:00:00.000Z'),
+                                },
+                            },
+                            {
+                                soldAt: { $exists: false },
+                                createdAt: {
+                                    $lt: new Date('2026-09-24T16:00:00.000Z'),
+                                },
+                            },
+                        ],
+                    },
+                ],
+            });
         });
 
         it('adds nothing when no filter is given', () => {

@@ -21,6 +21,7 @@ import {
     ShiftStatus,
 } from '@grocery-pos/contracts';
 import { Role } from '@grocery-pos/contracts';
+import { useOfflineStore } from '@/stores/offline';
 import { useShiftStore } from '@/stores/shift';
 import { useUIStore } from '@/stores/ui';
 import { stubMatchMedia } from '@/testing/match-media';
@@ -28,6 +29,7 @@ import { anyModalOpen } from '@/components/ui/modal-stack';
 import { clickLink, NEW_TAB_CLICKS } from '@/testing/link-click';
 import { useRegisterShortcuts } from '@/composables/useRegisterShortcuts';
 import { useStickyFocus } from '@/composables/useStickyFocus';
+import { refreshSavedTerminalLabel } from '@/settings/presentation';
 import SellerLayout from './SellerLayout.vue';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
@@ -56,6 +58,7 @@ const SHIFT: CurrentShiftView = {
     openedAt: '2026-09-25T00:00:00.000Z',
     openingFloat: 100_000,
     movements: [],
+    onThisTerminal: true,
 };
 
 const Stub = defineComponent({ render: () => h('div') });
@@ -119,6 +122,41 @@ describe('SellerLayout (shift from the server, issue #2)', () => {
         expect(api.get).toHaveBeenCalledWith('/shifts/current');
         expect(useShiftStore().activeShift).toEqual(SHIFT);
         expect(router.currentRoute.value.name).toBe('Sell');
+    });
+
+    it('does not renew the lease on focus; OfflineStatus re-measures the clock (#533)', async () => {
+        api.get.mockResolvedValue({ data: { shift: SHIFT } });
+        await mountAt('/seller/register');
+        const prepare = vi
+            .spyOn(useOfflineStore(), 'prepare')
+            .mockResolvedValue(undefined);
+        window.dispatchEvent(new Event('focus'));
+        expect(prepare).not.toHaveBeenCalled();
+    });
+
+    it('keeps the cashier off the register while the shift is open on another terminal (#509)', async () => {
+        api.get.mockResolvedValue({
+            data: { shift: { ...SHIFT, onThisTerminal: false } },
+        });
+
+        await mountAt('/seller/register');
+
+        expect(router.currentRoute.value.name).toBe('SellerDashboard');
+        expect(useShiftStore().shiftInOpen).toBe(false);
+        expect(useShiftStore().otherTerminalNotice).toContain(
+            `Your shift is open on ${DEFAULT_TERMINAL}.`,
+        );
+    });
+
+    it('leaves the register when the shift turns out to be bound to another terminal after load (#509)', async () => {
+        api.get.mockResolvedValue({ data: { shift: SHIFT } });
+        await mountAt('/seller/register');
+        expect(router.currentRoute.value.name).toBe('Sell');
+
+        useShiftStore().shiftOnOtherTerminal('Lane 2');
+        await flush();
+
+        expect(router.currentRoute.value.name).toBe('SellerDashboard');
     });
 
     it('sends the cashier to open a shift when the server has none', async () => {
@@ -680,5 +718,58 @@ describe('SellerLayout: one navigation on every seller page (#161)', () => {
         const links = sidebar.querySelectorAll<HTMLElement>('nav a');
         for (const a of links) expect(a.className).toContain('min-h-11');
         expect(sidebar.innerHTML).not.toMatch(/slate-/);
+    });
+});
+
+describe("SellerLayout sidebar names this PC's saved terminal label (#542)", () => {
+    const KEY = 'grocery_pos_terminal_label_v1';
+
+    function terminalText() {
+        return document
+            .querySelector('[data-testid="sidebar-terminal"]')!
+            .textContent!.trim();
+    }
+
+    beforeEach(() => {
+        localStorage.clear();
+        refreshSavedTerminalLabel();
+    });
+
+    afterEach(() => {
+        localStorage.clear();
+        refreshSavedTerminalLabel();
+    });
+
+    it('shows the saved label, not the shift terminal on another PC', async () => {
+        localStorage.setItem(KEY, 'Counter 1');
+        refreshSavedTerminalLabel();
+        api.get.mockResolvedValue({
+            data: {
+                shift: {
+                    ...SHIFT,
+                    terminal: 'Counter 2',
+                    onThisTerminal: false,
+                },
+            },
+        });
+        await mountAt('/seller');
+        expect(terminalText()).toBe('Counter 1 Terminal');
+    });
+
+    it('shows "Not set" without a saved label, never the Lane #1 fallback', async () => {
+        api.get.mockResolvedValue({ data: { shift: SHIFT } });
+        await mountAt('/seller');
+        expect(terminalText()).toBe('Terminal: Not set');
+        expect(terminalText()).not.toContain(DEFAULT_TERMINAL);
+    });
+
+    it('ignores the shift state and follows a label saved in another tab', async () => {
+        api.get.mockResolvedValue({ data: { shift: null } });
+        await mountAt('/seller');
+        expect(terminalText()).toBe('Terminal: Not set');
+        localStorage.setItem(KEY, 'Counter 3');
+        window.dispatchEvent(new StorageEvent('storage', { key: KEY }));
+        await nextTick();
+        expect(terminalText()).toBe('Counter 3 Terminal');
     });
 });

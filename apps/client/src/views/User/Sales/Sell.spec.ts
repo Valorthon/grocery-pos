@@ -9,7 +9,9 @@ import {
     type SaleRequest,
     SaleStatus,
     ShiftStatus,
+    type ProductView,
 } from '@grocery-pos/contracts';
+import { useOfflineStore } from '@/stores/offline';
 import { useShiftStore } from '@/stores/shift';
 import { type StoredAttempt, useCartStore } from '@/stores/cart';
 import { stubMatchMedia } from '@/testing/match-media';
@@ -23,6 +25,7 @@ const post = vi.hoisted(() =>
 );
 vi.mock('@/axios', () => ({ default: { get, post } }));
 
+const STOCK_LOOKUP = { params: { withStock: true } };
 const MILK = { product: 'p1', EAN: '2000000000015', name: 'milk' };
 const MINTS = { product: 'p2', EAN: '2000000000022', name: 'mints' };
 const PRODUCTS: Record<
@@ -43,6 +46,8 @@ beforeEach(() => {
     get.mockReset();
     post.mockReset();
     localStorage.clear();
+    // The authenticated layout binds a cashier before checkout can save its key.
+    useCartStore().setOwner('u-ana');
 });
 
 afterEach(() => {
@@ -164,7 +169,7 @@ describe('Sell register search', () => {
         await keyOnFocus('Enter');
 
         expect(cartNames()).toEqual(['1x mints']);
-        expect(get).not.toHaveBeenCalledWith('/products/mi');
+        expect(get).not.toHaveBeenCalledWith('/products/mi', STOCK_LOOKUP);
         expect(input().value).toBe('');
     });
 
@@ -276,7 +281,10 @@ describe('Sell register search', () => {
         await pressEnter();
 
         expect(cartNames()).toEqual([]);
-        expect(get).not.toHaveBeenCalledWith(`/products/${MILK.EAN}`);
+        expect(get).not.toHaveBeenCalledWith(
+            `/products/${MILK.EAN}`,
+            STOCK_LOOKUP,
+        );
     });
 
     it('reports a double Enter once, not as a failed search', async () => {
@@ -318,7 +326,7 @@ describe('Sell register search', () => {
         input().dispatchEvent(new Event('input'));
         await pressEnter();
 
-        expect(get).toHaveBeenCalledWith(`/products/${MILK.EAN}`);
+        expect(get).toHaveBeenCalledWith(`/products/${MILK.EAN}`, STOCK_LOOKUP);
         expect(cartNames()).toEqual(['1x milk']);
     });
 
@@ -332,7 +340,10 @@ describe('Sell register search', () => {
         await pressEnter();
 
         expect(cartNames()).toEqual([]);
-        expect(get).not.toHaveBeenCalledWith(`/products/${MILK.EAN}`);
+        expect(get).not.toHaveBeenCalledWith(
+            `/products/${MILK.EAN}`,
+            STOCK_LOOKUP,
+        );
     });
 });
 
@@ -618,7 +629,10 @@ describe('Sell receipt on screen (issue #22 review, decision 2026-09-25)', () =>
         await press('Enter');
         await settleTransitions();
         expect(dialog('Transaction Complete')).not.toBeNull();
-        expect(get).not.toHaveBeenCalledWith(`/products/${MILK.EAN}`);
+        expect(get).not.toHaveBeenCalledWith(
+            `/products/${MILK.EAN}`,
+            STOCK_LOOKUP,
+        );
     });
 
     it('starts the next sale with a scan typed on the receipt', async () => {
@@ -630,11 +644,11 @@ describe('Sell receipt on screen (issue #22 review, decision 2026-09-25)', () =>
 
         expect(enter.defaultPrevented).toBe(true);
         expect(dialog('Transaction Complete')).toBeNull();
-        expect(get).toHaveBeenCalledWith(`/products/${MILK.EAN}`);
+        expect(get).toHaveBeenCalledWith(`/products/${MILK.EAN}`, STOCK_LOOKUP);
         expect(cartNames()).toEqual(['1x milk']);
         expect(input().value).toBe('');
-        // The scanned item's quantity takes the focus (#323).
-        expect(document.activeElement).toBe(qtyInputs()[0]);
+        // The scan box keeps the focus (#421).
+        expect(document.activeElement).toBe(input());
     });
 
     it('keeps Next Sale and Escape closing it', async () => {
@@ -823,6 +837,8 @@ describe('Sell line removal with Undo (decision 2026-09-25)', () => {
         mount();
         await clickButton(buttonNamed('Remove milk'));
         expect(cartNames()).toEqual(['1x mints']);
+        // #460: the scan box takes the focus back, not the next line.
+        expect(document.activeElement).toBe(input());
 
         await clickButton(buttonNamed('Undo'));
         expect(cartNames()).toEqual(['2x milk', '1x mints']);
@@ -834,6 +850,11 @@ describe('Sell line removal with Undo (decision 2026-09-25)', () => {
         await clickButton(buttonNamed('One less mints'));
         expect(cartNames()).toEqual(['2x milk']);
         expect(undoBar()).not.toBeNull();
+        // #471: like the trash button, the scan box takes the focus back.
+        expect(document.activeElement).toBe(input());
+
+        await clickButton(buttonNamed('Undo'));
+        expect(cartNames()).toEqual(['2x milk', '1x mints']);
     });
 
     it('offers Undo for a few seconds only', async () => {
@@ -917,9 +938,7 @@ describe('Sell Delete from the empty scan box (#85)', () => {
         // The repeat scan merged into milk in place and highlighted it.
         expect(line(0).getAttribute('aria-current')).toBe('true');
         expect(input().value).toBe('');
-        // The repeat's quantity has the focus (#323); F2 goes back.
-        expect(document.activeElement).toBe(qtyInputs()[0]);
-        await press('F2');
+        // The scan box keeps the focus (#421).
         expect(document.activeElement).toBe(input());
 
         expect((await press('Delete')).defaultPrevented).toBe(true);
@@ -1109,6 +1128,8 @@ describe('Sell quantity multiplier (decision 2026-09-25)', () => {
         await pressEnter();
         expect(cartNames()).toEqual(['24x milk']);
         expect(badge()).toBeNull();
+        expect(document.activeElement).toBe(input());
+        expect(line(0).getAttribute('aria-current')).toBe('true');
 
         input().value = MINTS.EAN;
         input().dispatchEvent(new Event('input'));
@@ -1161,6 +1182,355 @@ describe('Sell scan feedback (#23)', () => {
         await pressEnter();
         expect(alert.textContent?.trim()).toBe('');
         expect(cartNames()).toEqual(['1x milk']);
+    });
+});
+
+describe('Sell stock warning (#422)', () => {
+    function warning() {
+        return document
+            .querySelector('[data-testid="stock-warning"]')
+            ?.textContent?.trim();
+    }
+    async function scanMilk() {
+        input().value = MILK.EAN;
+        input().dispatchEvent(new Event('input'));
+        await pressEnter();
+    }
+
+    it('adds an out-of-stock line and warns with the available stock', async () => {
+        serve(
+            () => Promise.resolve([]),
+            () => Promise.resolve({ ...PRODUCTS[MILK.EAN], stock: 0 }),
+        );
+        mount();
+        await scanMilk();
+        expect(cartNames()).toEqual(['1x milk']);
+        expect(warning()).toBe(
+            'Only 0 pc of milk in stock. Checkout may refuse this line.',
+        );
+    });
+
+    it('warns once a second scan passes the known stock', async () => {
+        serve(
+            () => Promise.resolve([]),
+            () => Promise.resolve({ ...PRODUCTS[MILK.EAN], stock: 1 }),
+        );
+        mount();
+        await scanMilk();
+        expect(warning()).toBeUndefined();
+        await scanMilk();
+        expect(cartNames()).toEqual(['2x milk']);
+        expect(warning()).toContain('Only 1 pc of milk in stock');
+    });
+
+    function button(label: string) {
+        return document.querySelector<HTMLButtonElement>(
+            `button[aria-label="${label}"]`,
+        )!;
+    }
+    function withStock(stock: number) {
+        serve(
+            () => Promise.resolve([]),
+            () => Promise.resolve({ ...PRODUCTS[MILK.EAN], stock }),
+        );
+    }
+
+    it('warns when a typed quantity passes the stock, and clears when it drops back', async () => {
+        withStock(2);
+        mount();
+        await scanMilk();
+        const qty = qtyInputs()[0];
+        qty.focus();
+        qty.value = '3';
+        qty.dispatchEvent(new Event('input'));
+        await press('Enter');
+        expect(cartNames()).toEqual(['3x milk']);
+        expect(warning()).toContain('Only 2 pc of milk in stock');
+        qty.focus();
+        qty.value = '2';
+        qty.dispatchEvent(new Event('input'));
+        await press('Enter');
+        expect(warning()).toBeUndefined();
+    });
+
+    it('+ crosses the stock and warns; − brings it back and clears', async () => {
+        withStock(1);
+        mount();
+        await scanMilk();
+        expect(warning()).toBeUndefined();
+        button('One more milk').click();
+        await flush();
+        expect(warning()).toContain('Only 1 pc of milk in stock');
+        button('One less milk').click();
+        await flush();
+        expect(warning()).toBeUndefined();
+    });
+
+    it('clears the warning when its line is removed', async () => {
+        withStock(0);
+        mount();
+        await scanMilk();
+        expect(warning()).toBeDefined();
+        button('Remove milk').click();
+        await flush();
+        expect(cartNames()).toEqual([]);
+        expect(warning()).toBeUndefined();
+    });
+
+    it('shows nothing for an offline add, even after an online one', async () => {
+        withStock(0);
+        mount();
+        await scanMilk();
+        expect(warning()).toBeDefined();
+        const offline = useOfflineStore();
+        offline.setConnection(false);
+        vi.spyOn(offline, 'product').mockResolvedValue({
+            ...PRODUCTS[MILK.EAN],
+            stock: 0,
+        } as unknown as ProductView);
+        await scanMilk();
+        expect(cartNames()).toEqual(['2x milk']);
+        expect(warning()).toBeUndefined();
+    });
+
+    it('shows nothing when the lookup names no stock', async () => {
+        serve(() => Promise.resolve([]));
+        mount();
+        await scanMilk();
+        expect(warning()).toBeUndefined();
+    });
+
+    function lineHint() {
+        return (
+            document
+                .querySelector('[data-testid="line-stock-hint"]')
+                ?.textContent?.trim() ?? null
+        );
+    }
+
+    it('hints low or out of stock on the ticket line (#482)', async () => {
+        withStock(0);
+        mount();
+        await scanMilk();
+        expect(lineHint()).toBe('Out of stock');
+        button('Remove milk').click();
+        await flush();
+        expect(lineHint()).toBeNull();
+    });
+
+    it('keeps the hint when Undo puts the line back (#482 review)', async () => {
+        withStock(0);
+        mount();
+        await scanMilk();
+        button('Remove milk').click();
+        await flush();
+        expect(lineHint()).toBeNull();
+        const undoButton = [
+            ...document.querySelectorAll<HTMLButtonElement>('button'),
+        ].find((b) => b.textContent?.trim() === 'Undo')!;
+        undoButton.click();
+        await flush();
+        expect(cartNames()).toEqual(['1x milk']);
+        expect(lineHint()).toBe('Out of stock');
+    });
+
+    it('hints at the low stock level and not above it (#482)', async () => {
+        serve(
+            () => Promise.resolve([]),
+            () =>
+                Promise.resolve({
+                    ...PRODUCTS[MILK.EAN],
+                    stock: 4,
+                    reorderLevel: 4,
+                }),
+        );
+        mount();
+        await scanMilk();
+        expect(lineHint()).toBe('Low stock (4 pc left)');
+    });
+
+    function shortStockRefusal(available: number, unit?: string) {
+        const config = { headers: new AxiosHeaders() };
+        return new AxiosError('Bad', 'ERR_BAD_REQUEST', config, null, {
+            status: 400,
+            statusText: '',
+            data: {
+                statusCode: 400,
+                error: ErrorCode.VALIDATION_INVALID_INPUT,
+                message: 'Insufficient stock for one or more products',
+                details: [
+                    {
+                        product: PRODUCTS[MILK.EAN]._id,
+                        name: 'milk',
+                        unit,
+                        requested: 2,
+                        available,
+                    },
+                ],
+            },
+            headers: {},
+            config,
+        });
+    }
+    async function chargeCash() {
+        await clickButton(buttonNamed('Tender & Charge'));
+        const amount = document.activeElement as HTMLInputElement;
+        amount.value = '500';
+        amount.dispatchEvent(new Event('input'));
+        amount.form!.dispatchEvent(
+            new Event('submit', { bubbles: true, cancelable: true }),
+        );
+        await settleTransitions();
+    }
+
+    it.each([
+        [0, 'Out of stock'],
+        [1, 'Low stock (1 pc left)'],
+    ])(
+        'updates the line hint after an insufficient-stock refusal (#504, available %i)',
+        async (available, hint) => {
+            serve(
+                () => Promise.resolve([]),
+                () =>
+                    Promise.resolve({
+                        ...PRODUCTS[MILK.EAN],
+                        stock: 2,
+                        reorderLevel: 4,
+                    }),
+            );
+            post.mockRejectedValue(shortStockRefusal(available));
+            mount();
+            await scanMilk();
+            await scanMilk();
+            expect(lineHint()).toBe('Low stock (2 pc left)');
+            await chargeCash();
+            expect(post).toHaveBeenCalled();
+            expect(lineHint()).toBe(hint);
+        },
+    );
+
+    it('keeps the ticket and marks the shift as elsewhere on SHIFT_OTHER_TERMINAL (#509)', async () => {
+        withStock(5);
+        const message =
+            'Your shift is open on Lane 2. Close it there, or ask an admin to force-close.';
+        const config = { headers: new AxiosHeaders() };
+        post.mockRejectedValue(
+            new AxiosError('409', 'ERR_BAD_REQUEST', config, null, {
+                status: 409,
+                statusText: '',
+                data: {
+                    statusCode: 409,
+                    error: ErrorCode.SHIFT_OTHER_TERMINAL,
+                    message,
+                    details: { terminal: 'Lane 2' },
+                },
+                headers: {},
+                config,
+            }),
+        );
+        const served = get.getMockImplementation() as (
+            url: string,
+            ...rest: unknown[]
+        ) => Promise<unknown>;
+        get.mockImplementation((url: string, ...rest: unknown[]) =>
+            url === '/shifts/current'
+                ? Promise.resolve({
+                      data: {
+                          shift: {
+                              ...useShiftStore().activeShift!,
+                              terminal: 'Lane 2',
+                              onThisTerminal: false,
+                          },
+                      },
+                  })
+                : served(url, ...rest),
+        );
+        mount();
+        await scanMilk();
+        await chargeCash();
+
+        expect(cartNames()).toEqual(['1x milk']);
+        expect(useShiftStore().activeShift?.onThisTerminal).toBe(false);
+        expect(useShiftStore().otherTerminalNotice).toBe(message);
+        expect(document.body.textContent).toContain(
+            'Your shift is open on Lane 2',
+        );
+        // Nothing was recorded: the attempt is released so it can be parked.
+        expect(useCartStore().attempt).toBeNull();
+    });
+
+    it('warns with the refused available stock after a refusal (#504)', async () => {
+        withStock(5);
+        post.mockRejectedValue(shortStockRefusal(1));
+        mount();
+        await scanMilk();
+        await scanMilk();
+        expect(warning()).toBeUndefined();
+        await chargeCash();
+        expect(warning()).toContain('Only 1 pc of milk in stock');
+    });
+
+    it('hints a measured line in its display unit after a refusal (#504)', async () => {
+        serve(
+            () => Promise.resolve([]),
+            () =>
+                Promise.resolve({
+                    ...PRODUCTS[MILK.EAN],
+                    unit: 'KG',
+                    stock: 5000,
+                    reorderLevel: 1000,
+                }),
+        );
+        post.mockRejectedValue(shortStockRefusal(450, 'KG'));
+        mount();
+        await scanMilk();
+        expect(lineHint()).toBeNull();
+        await chargeCash();
+        expect(lineHint()).toBe('Low stock (0.450 kg left)');
+    });
+
+    it.each([
+        [0, 'Out of stock'],
+        [1, null],
+    ])(
+        'a line restored from storage hints only out of stock after a refusal (#504, available %i)',
+        async (available, hint) => {
+            withMilkOnTicket();
+            serve(() => Promise.resolve([]));
+            post.mockRejectedValue(shortStockRefusal(available));
+            mount();
+            expect(lineHint()).toBeNull();
+            await chargeCash();
+            expect(post).toHaveBeenCalled();
+            expect(lineHint()).toBe(hint);
+        },
+    );
+
+    it('shows no line hint offline or without a stock (#482)', async () => {
+        serve(() => Promise.resolve([]));
+        mount();
+        await scanMilk();
+        expect(lineHint()).toBeNull();
+        const offline = useOfflineStore();
+        offline.setConnection(false);
+        vi.spyOn(offline, 'product').mockResolvedValue({
+            ...PRODUCTS[MILK.EAN],
+            stock: 0,
+        } as unknown as ProductView);
+        await scanMilk();
+        expect(lineHint()).toBeNull();
+    });
+
+    it('asks the online search for the stock hint (#482)', async () => {
+        serve(() => Promise.resolve([]));
+        mount();
+        input().value = 'milk';
+        input().dispatchEvent(new Event('input'));
+        await pressEnter();
+        const call = get.mock.calls.find(
+            ([url]) => url === '/products/matches',
+        ) as [string, { params: Record<string, unknown> }] | undefined;
+        expect(call?.[1].params).toEqual({ name: 'milk', withStock: true });
     });
 });
 
@@ -1485,14 +1855,23 @@ describe('Sell match grid keys (#322)', () => {
         expect(document.activeElement).toBe(input());
     });
 
-    it('Enter adds the focused match and its quantity takes the focus', async () => {
+    it('Enter adds the focused match and the scan box takes the focus (#421)', async () => {
         await listed(2);
         await keyOnFocus('ArrowRight');
         await keyOnFocus('Enter');
         expect(cartNames()).toEqual(['1x mints']);
-        // The added line's quantity takes the focus (#323).
-        expect(document.activeElement).toBe(qtyInputs()[0]);
+        expect(document.activeElement).toBe(input());
+        expect(line(0).getAttribute('aria-current')).toBe('true');
         expect(input().value).toBe('');
+    });
+
+    it('Space adds the focused match and the scan box takes the focus (#421)', async () => {
+        await listed(2);
+        await keyOnFocus('ArrowRight');
+        await keyOnFocus(' ');
+        expect(cartNames()).toEqual(['1x mints']);
+        expect(document.activeElement).toBe(input());
+        expect(line(0).getAttribute('aria-current')).toBe('true');
     });
 
     it('↓ does nothing while the search for the current text is pending', async () => {
@@ -1693,6 +2072,111 @@ describe('Sell discount (#23)', () => {
             'Manager approval cancelled',
         );
     });
+    function openShift() {
+        useShiftStore().activeShift = {
+            _id: 'shift1',
+            cashierName: 'cashier',
+            status: ShiftStatus.OPEN,
+            terminal: 'Lane 1',
+            openedAt: new Date().toISOString(),
+            openingFloat: 10000,
+            movements: [],
+            onThisTerminal: true,
+        };
+    }
+    async function approve() {
+        await typeText(
+            document.querySelector<HTMLInputElement>('#override-manager-name')!,
+            'boss',
+        );
+        await typeText(
+            document.querySelector<HTMLInputElement>('#override-manager-pin')!,
+            '012345',
+        );
+        await clickButton(buttonNamed('Approve action'));
+        await settleTransitions();
+    }
+    /** Closes the payment dialog, then parks through the Park dialog. */
+    async function parkByDialog(label: string) {
+        while (document.querySelector('[role="dialog"]')) {
+            await press('Escape');
+            await settleTransitions();
+        }
+        await clickButton(buttonNamed('Park Ticket'));
+        const note = document.querySelector<HTMLInputElement>('#park-note')!;
+        await typeText(note, label);
+        await clickButton(
+            [...dialog('Park ticket')!.querySelectorAll('button')].find(
+                (b) => b.textContent?.trim() === 'Park Ticket',
+            )!,
+        );
+        await settleTransitions();
+    }
+    it('parks a discounted ticket whose approval was cancelled (#420)', async () => {
+        openShift();
+        post.mockRejectedValue(approvalRequired());
+        await beginApprovedDiscount();
+        await clickButton(
+            [...document.querySelectorAll<HTMLButtonElement>('button')]
+                .reverse()
+                .find((b) => b.textContent?.trim() === 'Cancel')!,
+        );
+        await settleTransitions();
+        // The server refused the unapproved try: nothing can be recorded.
+        expect(useCartStore().attempt).toBeNull();
+        await parkByDialog('E2E discount sale');
+        expect(dialog('Park ticket')).toBeNull();
+        expect(useCartStore().parked).toHaveLength(1);
+        expect(useCartStore().parked[0]).toMatchObject({
+            label: 'E2E discount sale',
+            discount: { reason: 'Promotion' },
+        });
+        expect(useCartStore().items).toEqual([]);
+        expect(buttonNamed('Parked (1)')).toBeTruthy();
+    });
+    it('parks a discounted ticket whose approved sale was refused with a 400 (#420)', async () => {
+        openShift();
+        let sales = 0;
+        post.mockImplementation((url) => {
+            if (url === '/auth/override')
+                return Promise.resolve({ data: { token: 'approval-token' } });
+            if (++sales === 1) return Promise.reject(approvalRequired());
+            return Promise.reject(
+                new AxiosError('Bad', 'ERR_BAD_REQUEST', undefined, null, {
+                    status: 400,
+                    statusText: '',
+                    data: { statusCode: 400, message: 'Insufficient stock' },
+                    headers: {},
+                    config: { headers: new AxiosHeaders() },
+                }),
+            );
+        });
+        await beginApprovedDiscount();
+        await approve();
+        expect(useCartStore().attempt).toBeNull();
+        await parkByDialog('E2E discount sale');
+        expect(useCartStore().parked).toHaveLength(1);
+        expect(useCartStore().items).toEqual([]);
+    });
+    it('shows why it will not park when the approved sale got no answer', async () => {
+        openShift();
+        let sales = 0;
+        post.mockImplementation((url) => {
+            if (url === '/auth/override')
+                return Promise.resolve({ data: { token: 'approval-token' } });
+            if (++sales === 1) return Promise.reject(approvalRequired());
+            return Promise.reject(new AxiosError('Network Error'));
+        });
+        await beginApprovedDiscount();
+        await approve();
+        expect(useCartStore().attempt).not.toBeNull();
+        await parkByDialog('x');
+        expect(
+            dialog('Park ticket')?.querySelector('[role="alert"]')?.textContent,
+        ).toContain('may already be recorded');
+        expect(useCartStore().parked).toEqual([]);
+        expect(useCartStore().items).toHaveLength(2);
+    });
 
     it('refuses a fixed amount above the subtotal, as the server does', async () => {
         withTicket();
@@ -1819,6 +2303,59 @@ describe('Sell checkout across a reload (#23 review)', () => {
             localStorage.getItem('grocery_pos_cart_v1:u-ana')!,
         ) as { attempt: StoredAttempt | null };
     }
+
+    it.each(['quota', 'security'])(
+        'refuses checkout when the retry key cannot be saved (%s), then recovers safely',
+        async (failure) => {
+            useCartStore().setOwner('u-ana');
+            withTicket();
+            mount();
+            const basket = localStorage.getItem('grocery_pos_cart_v1:u-ana');
+            const storage = vi
+                .spyOn(Storage.prototype, 'setItem')
+                .mockImplementation(() => {
+                    throw new DOMException(
+                        failure,
+                        failure === 'quota'
+                            ? 'QuotaExceededError'
+                            : 'SecurityError',
+                    );
+                });
+
+            await payExactCash();
+            expect(post).not.toHaveBeenCalled();
+            expect(text('checkout-error')).toContain('could not be saved');
+            expect(text('checkout-error')).toContain('Nothing was charged');
+            expect(dialog('Complete Payment')).not.toBeNull();
+            expect(cartNames()).toEqual(['2x milk', '1x mints']);
+            expect(useCartStore().locked).toBe(false);
+            expect(useCartStore().attempt).toBeNull();
+            expect(localStorage.getItem('grocery_pos_cart_v1:u-ana')).toBe(
+                basket,
+            );
+
+            // A second click while storage is still unavailable must not bypass
+            // the failed durable write through an in-memory attempt.
+            await clickButton(buttonNamed('Retry'));
+            expect(post).not.toHaveBeenCalled();
+
+            storage.mockRestore();
+            post.mockRejectedValueOnce(networkError());
+            await clickButton(buttonNamed('Retry'));
+            const firstKey = post.mock.calls[0][1].idempotencyKey;
+            expect(saved().attempt?.idempotencyKey).toBe(firstKey);
+
+            // Storage recovered; this request committed but its answer was lost.
+            // Reloading must replay it with the durably saved key.
+            reload();
+            post.mockResolvedValueOnce({ data: RECEIPT });
+            await payExactCash();
+            expect(post).toHaveBeenCalledTimes(2);
+            expect(post.mock.calls[1][1].idempotencyKey).toBe(firstKey);
+            expect(cartNames()).toEqual([]);
+            expect(dialog('Transaction Complete')).not.toBeNull();
+        },
+    );
 
     it('saves the key with the basket before the sale is sent', async () => {
         useCartStore().setOwner('u-ana');
@@ -2548,6 +3085,7 @@ describe('park and resume register tickets (#35)', () => {
             openedAt: new Date().toISOString(),
             openingFloat: 10000,
             movements: [],
+            onThisTerminal: true,
         };
         serve(() => Promise.resolve([]));
     }
@@ -2685,7 +3223,7 @@ describe('weighed register quantities (#36)', () => {
     });
 });
 
-describe('Sell add focuses the quantity (#323)', () => {
+describe('Sell add keeps the scan box focus (#421); F4 edits the quantity (#323)', () => {
     beforeEach(() => {
         // The burst timing reads performance.now; follow the fake clock.
         vi.spyOn(performance, 'now').mockImplementation(() => Date.now());
@@ -2699,6 +3237,12 @@ describe('Sell add focuses the quantity (#323)', () => {
         input().value = code;
         input().dispatchEvent(new Event('input'));
         await pressEnter();
+    }
+
+    /** A scan, then F4 to edit the added line's quantity. */
+    async function scanAndEdit(code: string) {
+        await scanBox(code);
+        await press('F4');
     }
 
     /** Keys on the focused element, `gap` ms apart, as a wedge types. */
@@ -2721,18 +3265,33 @@ describe('Sell add focuses the quantity (#323)', () => {
         await flush();
     }
 
-    it('a scan focuses the line quantity with its value selected', async () => {
+    it('a scan keeps the scan box focused and selects the line', async () => {
         serve(() => Promise.resolve([]));
         mount();
         await scanBox(MILK.EAN);
+        expect(document.activeElement).toBe(input());
+        expect(line(0).getAttribute('aria-current')).toBe('true');
+
+        await press('F4');
         const qty = qtyInputs()[0];
         expect(document.activeElement).toBe(qty);
         expect(qty.value).toBe('1');
         expect(selectedAll(qty)).toBe(true);
-        expect(line(0).getAttribute('aria-current')).toBe('true');
     });
 
-    it('a clicked match focuses its quantity, selected', async () => {
+    it('letters typed right after a scan go to the scan box', async () => {
+        serve(() => Promise.resolve([]));
+        mount();
+        await scanBox(MILK.EAN);
+        await type('bread');
+        expect(input().value).toBe('bread');
+        expect(qtyInputs()[0].value).toBe('1');
+        expect(
+            document.querySelector('[data-testid="line-quantity-error"]'),
+        ).toBeNull();
+    });
+
+    it('a clicked match gives the focus back to the scan box, line selected', async () => {
         serve(() => Promise.resolve([MILK]));
         mount();
         await type('milk');
@@ -2741,22 +3300,22 @@ describe('Sell add focuses the quantity (#323)', () => {
                 '[data-testid="search-match"]',
             )!,
         );
-        const qty = qtyInputs()[0];
-        expect(document.activeElement).toBe(qty);
-        expect(selectedAll(qty)).toBe(true);
+        expect(cartNames()).toEqual(['1x milk']);
+        expect(document.activeElement).toBe(input());
+        expect(line(0).getAttribute('aria-current')).toBe('true');
     });
 
     it('3 then Enter sets 3 and goes back; Enter alone keeps 1', async () => {
         serve(() => Promise.resolve([]));
         mount();
-        await scanBox(MILK.EAN);
+        await scanAndEdit(MILK.EAN);
         await keys('3', 250);
         expect(qtyInputs()[0].value).toBe('3');
         await press('Enter');
         expect(cartNames()).toEqual(['3x milk']);
         expect(document.activeElement).toBe(input());
 
-        await scanBox(MINTS.EAN);
+        await scanAndEdit(MINTS.EAN);
         expect(document.activeElement).toBe(qtyInputs()[1]);
         await press('Enter');
         expect(cartNames()).toEqual(['3x milk', '1x mints']);
@@ -2766,46 +3325,45 @@ describe('Sell add focuses the quantity (#323)', () => {
     it('a burst of another code adds it; the field never shows it', async () => {
         serve(() => Promise.resolve([]));
         mount();
-        await scanBox(MILK.EAN);
+        await scanAndEdit(MILK.EAN);
         const seen: string[] = [];
         await burst(MINTS.EAN, seen);
 
         expect(seen.every((v) => v === '1')).toBe(true);
         expect(cartNames()).toEqual(['1x milk', '1x mints']);
         expect(qtyInputs()[0].value).toBe('1');
-        expect(document.activeElement).toBe(qtyInputs()[1]);
+        expect(document.activeElement).toBe(input());
         expect(input().value).toBe('');
     });
 
-    it('the same code three times gives 3, focus kept and selected', async () => {
+    it('the same code three times gives 3, scan box focused', async () => {
         serve(() => Promise.resolve([]));
         mount();
-        await scanBox(MILK.EAN);
+        await scanAndEdit(MILK.EAN);
         await burst(MILK.EAN);
+        await press('F4');
         await burst(MILK.EAN);
         expect(cartNames()).toEqual(['3x milk']);
-        const qty = qtyInputs()[0];
-        expect(document.activeElement).toBe(qty);
-        expect(qty.value).toBe('3');
-        expect(selectedAll(qty)).toBe(true);
+        expect(document.activeElement).toBe(input());
+        expect(qtyInputs()[0].value).toBe('3');
     });
 
     it('a typed 3 then a burst commits 3 before adding the scan', async () => {
         serve(() => Promise.resolve([]));
         mount();
-        await scanBox(MILK.EAN);
+        await scanAndEdit(MILK.EAN);
         await keys('3', 250);
         const seen: string[] = [];
         await burst(MINTS.EAN, seen);
         expect(seen.every((v) => v === '3')).toBe(true);
         expect(cartNames()).toEqual(['3x milk', '1x mints']);
-        expect(document.activeElement).toBe(qtyInputs()[1]);
+        expect(document.activeElement).toBe(input());
     });
 
     it('an invalid typed quantity keeps its error; the scan still adds', async () => {
         serve(() => Promise.resolve([]));
         mount();
-        await scanBox(MILK.EAN);
+        await scanAndEdit(MILK.EAN);
         const qty = qtyInputs()[0];
         qty.value = '0';
         qty.dispatchEvent(new Event('input'));
@@ -2820,7 +3378,7 @@ describe('Sell add focuses the quantity (#323)', () => {
     it('slow typing of a code is a quantity, not a scan', async () => {
         serve(() => Promise.resolve([]));
         mount();
-        await scanBox(MILK.EAN);
+        await scanAndEdit(MILK.EAN);
         get.mockClear();
         await keys(MINTS.EAN, 300);
         // The first key replaced the selected 1.
@@ -2836,7 +3394,7 @@ describe('Sell add focuses the quantity (#323)', () => {
     it('a fast run that is no valid barcode is typed as usual', async () => {
         serve(() => Promise.resolve([]));
         mount();
-        await scanBox(MILK.EAN);
+        await scanAndEdit(MILK.EAN);
         await keys('12', 20);
         await press('Enter');
         expect(cartNames()).toEqual(['12x milk']);
@@ -2845,12 +3403,12 @@ describe('Sell add focuses the quantity (#323)', () => {
     it('a digit typed just before a burst is the typed quantity', async () => {
         serve(() => Promise.resolve([]));
         mount();
-        await scanBox(MILK.EAN);
+        await scanAndEdit(MILK.EAN);
         const seen: string[] = [];
         await burst(`3${MINTS.EAN}`, seen);
         expect(seen.every((v) => v.length < 8)).toBe(true);
         expect(cartNames()).toEqual(['3x milk', '1x mints']);
-        expect(document.activeElement).toBe(qtyInputs()[1]);
+        expect(document.activeElement).toBe(input());
     });
 
     it.each(['Tab', 'F2', 'F4'])(
@@ -2858,7 +3416,7 @@ describe('Sell add focuses the quantity (#323)', () => {
         async (next) => {
             serve(() => Promise.resolve([]));
             mount();
-            await scanBox(MILK.EAN);
+            await scanAndEdit(MILK.EAN);
             await press('3');
             await press(next);
             if (next === 'Tab') qtyInputs()[0].blur();
@@ -2889,6 +3447,26 @@ describe('Sell add focuses the quantity (#323)', () => {
         expect(input().value).toBe('200');
     });
 
+    it('a slow scan does not take the focus from a field moved to meanwhile', async () => {
+        let resolve!: (p: unknown) => void;
+        serve(
+            () => Promise.resolve([]),
+            (EAN) =>
+                EAN === MINTS.EAN
+                    ? new Promise((r) => (resolve = r))
+                    : Promise.resolve(PRODUCTS[EAN]),
+        );
+        mount();
+        await scanBox(MILK.EAN);
+        await scanBox(MINTS.EAN);
+        const qty = qtyInputs()[0];
+        qty.focus();
+        resolve(PRODUCTS[MINTS.EAN]);
+        await flush();
+        expect(cartNames()).toEqual(['1x milk', '1x mints']);
+        expect(document.activeElement).toBe(qty);
+    });
+
     it('a failed add leaves the focus where it was', async () => {
         serve(() => Promise.resolve([]));
         mount();
@@ -2896,7 +3474,7 @@ describe('Sell add focuses the quantity (#323)', () => {
         expect(cartNames()).toEqual([]);
         expect(document.activeElement).toBe(input());
 
-        await scanBox(MILK.EAN);
+        await scanAndEdit(MILK.EAN);
         await burst('4006381333931');
         expect(cartNames()).toEqual(['1x milk']);
         expect(document.activeElement).toBe(qtyInputs()[0]);

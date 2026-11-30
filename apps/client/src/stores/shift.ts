@@ -1,11 +1,12 @@
 import { terminalLabel } from '@/settings/presentation';
-import { ref } from 'vue';
+import { computed, ref, watch } from 'vue';
+import { isAxiosError } from 'axios';
 import { defineStore } from 'pinia';
 import api from '@/axios';
 import { useOfflineStore } from './offline';
 import { useCartStore } from './cart';
 import { Color, useUIStore } from './ui';
-import { apiErrorCode, apiErrorText } from '@/utils/api-error';
+import { apiErrorBody, apiErrorCode, apiErrorText } from '@/utils/api-error';
 import {
     type BillCounts,
     type CashierDrawerMovement,
@@ -14,8 +15,11 @@ import {
     type CurrentShiftView,
     type DrawerMovementRequest,
     ErrorCode,
+    shiftOtherTerminalMessage,
+    type ShiftOtherTerminalDetails,
     type LastClosedResponse,
     type OpenShiftRequest,
+    ShiftStatus,
     type ZReadReport,
 } from '@grocery-pos/contracts';
 
@@ -59,6 +63,13 @@ export function apiErrorMessage(error: unknown, fallback: string): string {
     return apiErrorText(error, fallback);
 }
 
+/** `details.terminal` of a SHIFT_OTHER_TERMINAL refusal, if present. */
+function otherTerminalLabel(error: unknown): string | undefined {
+    const details = apiErrorBody(error)?.details as
+        Partial<ShiftOtherTerminalDetails> | null | undefined;
+    return typeof details?.terminal === 'string' ? details.terminal : undefined;
+}
+
 /**
  * The cashier's shift, as the server holds it (issue #2). Nothing here is
  * computed or stored locally: every figure comes from an API response.
@@ -75,6 +86,17 @@ export const useShiftStore = defineStore('shift', () => {
     /** True when the last shift check failed and nothing is known (#167). */
     const loadError = ref(false);
 
+    /**
+     * The open shift's refusal on this browser (#509): it is bound to the
+     * terminal that opened it, so here nothing may be sold, moved or
+     * closed. Null when the shift may be used here (or there is none).
+     */
+    const otherTerminalNotice = computed(() =>
+        activeShift.value && activeShift.value.onThisTerminal === false
+            ? shiftOtherTerminalMessage(activeShift.value.terminal)
+            : null,
+    );
+
     const shiftInOpen = ref(false);
     const drawerAction = ref<CashierDrawerMovement | null>(null);
     const shiftOutOpen = ref(false);
@@ -85,6 +107,17 @@ export const useShiftStore = defineStore('shift', () => {
     // not repopulate the store for the next user. Every request captures it
     // and drops its result if it changed.
     let generation = 0;
+    let drawerAttempt: {
+        signature: string;
+        request: DrawerMovementRequest;
+    } | null = null;
+    watch(
+        drawerAction,
+        () => {
+            drawerAttempt = null;
+        },
+        { flush: 'sync' },
+    );
 
     function setShift(shift: CurrentShiftView | null) {
         activeShift.value = shift;
@@ -121,6 +154,31 @@ export const useShiftStore = defineStore('shift', () => {
         shiftOutOpen.value = false;
     }
 
+    /**
+     * The server says the shift is open on another terminal (#509), e.g.
+     * bound there after this page loaded: mark it so, close the drawer and
+     * close dialogs, and re-read it. The layout then shows the notice.
+     */
+    function shiftOnOtherTerminal(terminal?: string) {
+        if (activeShift.value)
+            activeShift.value = {
+                ...activeShift.value,
+                ...(terminal ? { terminal } : {}),
+                onThisTerminal: false,
+            };
+        drawerAction.value = null;
+        shiftOutOpen.value = false;
+        void fetchCurrent().catch(() => undefined);
+    }
+
+    /** Handles a refusal that means this page's shift is not usable here. */
+    function onShiftRefusal(error: unknown) {
+        const code = apiErrorCode(error);
+        if (code === ErrorCode.SHIFT_NOT_OPEN) shiftClosedElsewhere();
+        else if (code === ErrorCode.SHIFT_OTHER_TERMINAL)
+            shiftOnOtherTerminal(otherTerminalLabel(error));
+    }
+
     /** Opens a shift with the counted float. The server adds it up. */
     async function openShift(counts: BillCounts): Promise<CurrentShiftView> {
         const gen = generation;
@@ -150,18 +208,49 @@ export const useShiftStore = defineStore('shift', () => {
         reason: string,
     ): Promise<void> {
         const gen = generation;
+        const shiftId = activeShift.value?._id;
+        if (!shiftId)
+            throw new Error('Open a shift before recording a drawer movement');
+        const signature = JSON.stringify([shiftId, type, amount, reason]);
+        if (drawerAttempt?.signature !== signature) {
+            drawerAttempt = {
+                signature,
+                request: {
+                    shiftId,
+                    type,
+                    amount,
+                    reason,
+                    idempotencyKey: crypto.randomUUID(),
+                },
+            };
+        }
+        const attempt = drawerAttempt;
         try {
             const res = await api.post<CurrentShiftView>(
                 '/shifts/current/drawer',
-                { type, amount, reason } satisfies DrawerMovementRequest,
+                attempt.request,
             );
             if (gen !== generation) throw new StaleResponseError();
-            setShift(res.data);
+            if (drawerAttempt === attempt) drawerAttempt = null;
+            // A successful replay may belong to a shift closed after the
+            // original movement. Never restore that shift as an open drawer.
+            if (res.data.status === ShiftStatus.OPEN) setShift(res.data);
+            else {
+                await fetchCurrent();
+                if (gen !== generation) throw new StaleResponseError();
+            }
         } catch (error) {
             if (gen !== generation) throw new StaleResponseError();
-            if (apiErrorCode(error) === ErrorCode.SHIFT_NOT_OPEN) {
-                shiftClosedElsewhere();
-            }
+            // Network failures and 5xx may have lost a committed answer.
+            // A definite 4xx refusal, or changed normalized body, starts anew.
+            if (
+                isAxiosError(error) &&
+                error.response &&
+                error.response.status < 500 &&
+                drawerAttempt === attempt
+            )
+                drawerAttempt = null;
+            onShiftRefusal(error);
             throw error;
         }
     }
@@ -200,9 +289,7 @@ export const useShiftStore = defineStore('shift', () => {
             ).data;
         } catch (error) {
             if (gen !== generation) throw new StaleResponseError();
-            if (apiErrorCode(error) === ErrorCode.SHIFT_NOT_OPEN) {
-                shiftClosedElsewhere();
-            }
+            onShiftRefusal(error);
             throw error;
         } finally {
             if (gen === generation && managingParked) cart.unlock();
@@ -242,6 +329,7 @@ export const useShiftStore = defineStore('shift', () => {
     /** Forgets everything, e.g. on logout. The server shift stays open. */
     function reset() {
         generation++;
+        drawerAttempt = null;
         activeShift.value = null;
         loaded.value = false;
         loadError.value = false;
@@ -262,6 +350,7 @@ export const useShiftStore = defineStore('shift', () => {
 
     return {
         activeShift,
+        otherTerminalNotice,
         loaded,
         loadError,
         shiftInOpen,
@@ -274,6 +363,8 @@ export const useShiftStore = defineStore('shift', () => {
         closeShift,
         showLastReport,
         shiftClosedElsewhere,
+        shiftOnOtherTerminal,
+        onShiftRefusal,
         reset,
         goToRegister,
     };

@@ -9,14 +9,20 @@ import {
     NUMERIC_LIMITS,
     type UnitOfMeasure,
 } from '@grocery-pos/contracts';
-import { Injectable, OnModuleInit, Optional } from '@nestjs/common';
+import { Inject, Injectable, OnModuleInit, Optional } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
+import { SettingsService } from '../../settings/settings.service';
+import {
+    occurredSince,
+    sellerReversalCutoff,
+} from '../../sales/reversal-window';
 import { JwtService } from '@nestjs/jwt';
 import { ClientSession, Connection, Model, Types } from 'mongoose';
 import { randomBytes, randomUUID } from 'node:crypto';
 import * as argon from 'argon2';
 import {
     discountAmount,
+    SELLER_REVERSAL_WINDOW_DAYS,
     OverrideAction,
     OVERRIDE_APPROVAL_TTL_S,
     Role,
@@ -41,6 +47,7 @@ import {
 } from '../../common/errors';
 import { runInTransaction } from '../../common/utils/db';
 import { StepUpService } from '../step-up/step-up.service';
+import { JWTInvalidError } from '../types';
 import { saleRequestHash } from '../../sales/idempotency';
 import {
     discountApprovalContext,
@@ -78,6 +85,8 @@ export class ManagerOverrideService implements OnModuleInit {
         private stockCounts: Model<StockCount> | undefined = undefined,
         private audit: AuditService,
         private stepUp: StepUpService,
+        @Inject(SettingsService)
+        private settings: SettingsService,
     ) {}
 
     onModuleInit(): void {
@@ -357,7 +366,7 @@ export class ManagerOverrideService implements OnModuleInit {
         if (!actor.roles.includes(Role.Admin) && payoutShiftId)
             throw new ForbiddenError(
                 ErrorCode.FORBIDDEN,
-                "A cashier may pay only from the sale's own open shift",
+                'A cashier pays only from their own open shift',
             );
         return this.reversalContext(action, sale, reason, payoutShiftId);
     }
@@ -396,6 +405,30 @@ export class ManagerOverrideService implements OnModuleInit {
         });
     }
 
+    /**
+     * Refuses with 401 AUTH_INVALID_TOKEN when the requester has been
+     * deactivated (#480). It writes the active row (`overrideApprovalLock`,
+     * as the approval path does) in `session`, so a concurrent deactivation
+     * conflicts with the sale instead of slipping past a plain read. A
+     * missing row is left to the per-request SessionLivenessService, which
+     * refuses unknown users (the DB suite signs callers without rows).
+     */
+    async assertActiveRequester(
+        actor: AuthUser,
+        session: ClientSession,
+    ): Promise<void> {
+        const locked = await this.users.updateOne(
+            { _id: actor.userId, isActive: true },
+            { $inc: { overrideApprovalLock: 1 } },
+            { session },
+        );
+        if (locked.matchedCount) return;
+        const exists = await this.users
+            .exists({ _id: actor.userId })
+            .session(session);
+        if (exists) throw new JWTInvalidError();
+    }
+
     async visibleReversalSale(
         actor: AuthUser,
         saleId: string,
@@ -416,23 +449,40 @@ export class ManagerOverrideService implements OnModuleInit {
                 ErrorCode.FORBIDDEN,
                 'Your account can no longer reverse sales',
             );
-        const filter: Record<string, unknown> = { _id: saleId };
-        if (!actor.roles.includes(Role.Admin)) {
+        const isAdmin = actor.roles.includes(Role.Admin);
+        if (!isAdmin) {
+            // Any cashier's sale (#526), but only with an open shift of
+            // one's own: that shift pays the cash back.
             const shift = await this.shifts
-                .findOne({ cashier: actor.userId, status: ShiftStatus.OPEN })
+                .findOne(
+                    { cashier: actor.userId, status: ShiftStatus.OPEN },
+                    { _id: 1 },
+                )
                 .session(session ?? null)
                 .lean();
             if (!shift)
-                throw new NotFoundError(ErrorCode.NOT_FOUND, 'Sale not found');
-            filter.cashier = new Types.ObjectId(actor.userId);
-            filter.shift = shift._id;
+                throw new ConflictError(
+                    ErrorCode.SHIFT_NOT_OPEN,
+                    'You have no open shift. Open a shift first.',
+                );
         }
         const sale = await this.sales
-            .findOne(filter)
+            .findOne({ _id: saleId })
             .session(session ?? null)
             .lean<SaleDoc>();
         if (!sale)
             throw new NotFoundError(ErrorCode.NOT_FOUND, 'Sale not found');
+        if (
+            !isAdmin &&
+            !occurredSince(
+                sale,
+                sellerReversalCutoff(await this.settings.timezone(session)),
+            )
+        )
+            throw new ForbiddenError(
+                ErrorCode.FORBIDDEN,
+                `Only an admin can void or refund a sale older than ${SELLER_REVERSAL_WINDOW_DAYS} days`,
+            );
         return sale;
     }
 
@@ -443,6 +493,24 @@ export class ManagerOverrideService implements OnModuleInit {
         contextHash: string,
         session: ClientSession,
     ): Promise<string> {
+        const { approvedBy } = await this.consumeApproval(
+            token,
+            actor,
+            action,
+            contextHash,
+            session,
+        );
+        return approvedBy;
+    }
+
+    /** As `consume`, also naming the approving manager (#458). */
+    async consumeApproval(
+        token: string | undefined,
+        actor: AuthUser,
+        action: OverrideAction,
+        contextHash: string,
+        session: ClientSession,
+    ): Promise<{ approvedBy: string; approvedByName: string }> {
         if (!token)
             throw new ForbiddenError(
                 ErrorCode.OVERRIDE_REQUIRED,
@@ -480,23 +548,26 @@ export class ManagerOverrideService implements OnModuleInit {
             )
             .lean();
         if (!grant) throw invalidApproval();
-        const manager = await this.users.updateOne(
-            {
-                _id: grant.approver,
-                isActive: true,
-                roles: {
-                    $in:
-                        action === OverrideAction.DISCOUNT
-                            ? [Role.Admin]
-                            : [Role.Admin, Role.Supervisor],
+        // Returns the pre-update document; only its `name` is read.
+        const manager = await this.users
+            .findOneAndUpdate(
+                {
+                    _id: grant.approver,
+                    isActive: true,
+                    roles: {
+                        $in:
+                            action === OverrideAction.DISCOUNT
+                                ? [Role.Admin]
+                                : [Role.Admin, Role.Supervisor],
+                    },
+                    overridePinVersion: grant.approverPinVersion,
+                    overridePinHash: { $type: 'string' },
                 },
-                overridePinVersion: grant.approverPinVersion,
-                overridePinHash: { $type: 'string' },
-            },
-            { $inc: { overrideApprovalLock: 1 } },
-            { session },
-        );
-        if (!manager.matchedCount) throw invalidApproval();
+                { $inc: { overrideApprovalLock: 1 } },
+                { session, projection: { name: 1 } },
+            )
+            .lean<{ name: string }>();
+        if (!manager) throw invalidApproval();
         // The requester's account is also checked at the monetary operation,
         // so an old signed access token cannot bypass a deactivation.
         const requester = await this.users.updateOne(
@@ -518,6 +589,9 @@ export class ManagerOverrideService implements OnModuleInit {
             { session },
         );
         if (!requester.matchedCount) throw invalidApproval();
-        return String(grant.approver);
+        return {
+            approvedBy: String(grant.approver),
+            approvedByName: manager.name,
+        };
     }
 }

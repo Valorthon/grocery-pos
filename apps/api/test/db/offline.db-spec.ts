@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Types } from 'mongoose';
+import { JwtService } from '@nestjs/jwt';
 import {
     wireShapeDiff,
     OFFLINE_LEASE_SHAPE,
@@ -8,9 +9,15 @@ import {
     OFFLINE_PRODUCT_SHAPE,
     CURRENT_SHIFT_VIEW_SHAPE,
     RECEIPT_SHAPE,
+    SALE_ROW_SHAPE,
+    offlineSaleNumber,
+    type Paginated,
+    type SaleRow,
     ErrorCode,
     Role,
     UnitOfMeasure,
+    offlineClockOffset,
+    offlineSoldAtMs,
     type OfflineCatalogPage,
     type OfflineLeaseView,
     type OfflineSaleRequest,
@@ -123,6 +130,51 @@ beforeEach(async () => {
         lines: [{ product, quantity: 450, proof: item.proof }],
     };
 });
+it.each([
+    ['5 min slow', -300_000],
+    ['5 min fast', 300_000],
+])(
+    'accepts a clock-corrected soldAt from a terminal %s (#398)',
+    async (_, skew) => {
+        // The terminal measures its offset around a fresh lease answer.
+        const sentAt = Date.now() + skew;
+        const again = await read<OfflineLeaseView>(
+            await db.call(seller, 'POST', '/offline/lease', { terminalId }),
+        );
+        const offset = offlineClockOffset(
+            sentAt,
+            Date.now() + skew,
+            again.body.serverTime,
+        );
+        expect(Math.abs(offset + skew)).toBeLessThan(2000);
+        const iat = (
+            JSON.parse(
+                Buffer.from(
+                    body.lines[0].proof.split('.')[1],
+                    'base64url',
+                ).toString(),
+            ) as { iat: number }
+        ).iat;
+        const raw = new Date(Date.now() + skew).toISOString();
+        const refused = await db.call(seller, 'POST', '/offline/sync', {
+            ...body,
+            soldAt: raw,
+        });
+        expect(refused.status).toBe(409);
+        const soldAt = new Date(
+            offlineSoldAtMs(Date.now() + skew + offset, lease.issuedAt, [iat]),
+        ).toISOString();
+        const result = await read<Receipt>(
+            await db.call(seller, 'POST', '/offline/sync', {
+                ...body,
+                idempotencyKey: randomUUID(),
+                soldAt,
+            }),
+        );
+        expect(result.status).toBe(201);
+        expect(result.body.createdAt).toBe(soldAt);
+    },
+);
 it('preserves signed cached price after an online price edit, original time and exact weighed stock', async () => {
     await db
         .model('Product')
@@ -145,6 +197,27 @@ it('preserves signed cached price after an online price edit, original time and 
         .lean();
     expect(stored?.soldAt?.toISOString()).toBe(body.soldAt);
     expect(stored?.offline).toBe(true);
+});
+
+it('finds a synced sale by its offline summary number (#416)', async () => {
+    const result = await read<Receipt>(
+        await db.call(seller, 'POST', '/offline/sync', body),
+    );
+    expect(result.status).toBe(201);
+    const number = offlineSaleNumber(body.idempotencyKey);
+    const list = await read<Paginated<SaleRow>>(
+        await db.call(
+            seller,
+            'GET',
+            `/sales?page=1&limit=10&saleNumber=${number}`,
+        ),
+    );
+    expect(list.status).toBe(200);
+    expect(list.body.data.map((s) => s._id)).toEqual([result.body._id]);
+    const row = list.body.data[0];
+    expect(row.offlineNumber).toBe(number);
+    expect(wireShapeDiff(row, SALE_ROW_SHAPE).unexpected).toEqual([]);
+    expect(JSON.stringify(list.body)).not.toContain(body.idempotencyKey);
 });
 
 it('preserves the server lease identity for delayed uploads after store identity changes', async () => {
@@ -242,8 +315,14 @@ it('blocks own close while a terminal lease is active and permits close after sy
     );
     expect(blocked.body.error).toBe(ErrorCode.OFFLINE_PENDING);
     expect(blocked.body.message).toMatch(/ask an admin to force-close/);
-    // A count only (#143): the one terminal holding a lease, no ids.
-    expect(blocked.body.details).toEqual({ terminals: 1 });
+    // The one terminal holding a lease (#143), by short id only (#454).
+    const pending = blocked.body.details as {
+        terminals: number;
+        blocking: { terminal: string; leasedAt: string }[];
+    };
+    expect(pending.terminals).toBe(1);
+    expect(pending.blocking).toHaveLength(1);
+    expect(pending.blocking[0].terminal).toMatch(/^[0-9A-F-]{8}$/);
     expect(
         wireShapeDiff(blocked.body.details, OFFLINE_PENDING_DETAILS_SHAPE),
     ).toEqual({ missing: [], unexpected: [] });
@@ -283,6 +362,12 @@ it('requires admin reconciliation after force close and keeps the original Z-rea
             })
         ).status,
     ).toBe(201);
+    // The force-close ended the shift's lease in its transaction (#453).
+    const ended = await db
+        .model<{ active: boolean }>('OfflineLease')
+        .findById(lease._id)
+        .lean();
+    expect(ended?.active).toBe(false);
     const original = await db
         .model<Shift>('Shift')
         .findById(lease.shift._id)
@@ -315,14 +400,43 @@ it('requires reconciliation after cashier deactivation or session revocation', a
     await db
         .model<User>('User')
         .updateOne({ _id: seller.userId }, { $set: { isActive: false } });
+    // The deactivated cashier's session ends at once (#480); the queued
+    // cash stays on the terminal for an ADMIN to reconcile.
     expect((await db.call(seller, 'POST', '/offline/sync', body)).status).toBe(
-        409,
+        401,
     );
     expect(
         (
             await db.call(admin, 'POST', '/offline/reconcile', {
                 ...body,
                 reason: 'Cash verified from inactive cashier',
+            })
+        ).status,
+    ).toBe(201);
+});
+it('requires admin reconciliation for a queued sale after a single-PC restore revokes sessions (#363)', async () => {
+    // restore.mjs keeps offline leases but empties these collections
+    // (SESSION_COLLECTIONS), so the lease's session family is gone.
+    for (const name of ['refreshtokens', 'stepups', 'overridegrants'])
+        await db
+            .model<RefreshToken>('RefreshToken')
+            .db.collection(name)
+            .deleteMany({});
+    expect(
+        await db
+            .model<OfflineLease>('OfflineLease')
+            .countDocuments({ _id: lease._id, active: true }),
+    ).toBe(1);
+    const blocked = await read<AppErrorResponse>(
+        await db.call(seller, 'POST', '/offline/sync', body),
+    );
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.error).toBe(ErrorCode.OFFLINE_RECONCILIATION_REQUIRED);
+    expect(
+        (
+            await db.call(admin, 'POST', '/offline/reconcile', {
+                ...body,
+                reason: 'Collected before the database restore',
             })
         ).status,
     ).toBe(201);
@@ -558,4 +672,137 @@ it('sends archived product tombstones without new proofs and accepts already-col
     expect(result.status).toBe(201);
     expect(result.body.totalAmount).toBe(8100);
     expect(await stockOf(db, product)).toBe(0);
+});
+
+describe('sub-second proof and lease deadlines', () => {
+    afterEach(() => jest.restoreAllMocks());
+    it.each([
+        { admin: false, legacy: false },
+        { admin: true, legacy: false },
+        { admin: false, legacy: true },
+        { admin: true, legacy: true },
+    ])(
+        'records boundary cash once (admin=$admin legacy=$legacy)',
+        async ({ admin: reconcile, legacy }) => {
+            const base = Math.floor(Date.now() / 1000) * 1000;
+            const issued = base + 900;
+            // Keep real-clock catalogue queries comfortably inside the lease,
+            // and the clock offset below MongoDB heartbeat staleness limits.
+            const deadline = base + 8500;
+            const clock = jest.spyOn(Date, 'now').mockReturnValue(issued);
+            await db
+                .model<OfflineLease>('OfflineLease')
+                .updateOne(
+                    { _id: lease._id },
+                    { $set: { expiresAt: new Date(deadline) } },
+                );
+            let after: string | null = null;
+            let item: OfflineCatalogPage['products'][number] | undefined;
+            do {
+                const page: { status: number; body: OfflineCatalogPage } =
+                    await read<OfflineCatalogPage>(
+                        await db.call(
+                            seller,
+                            'GET',
+                            `/offline/catalog?lease=${lease._id}${after ? `&after=${encodeURIComponent(after)}` : ''}`,
+                        ),
+                    );
+                expect(page.status).toBe(200);
+                item = page.body.products.find((row) => row._id === product);
+                after = page.body.next;
+            } while (!item && after);
+            expect(item).toBeDefined();
+            const signer = new JwtService();
+            const payload = signer.decode<
+                Record<string, unknown> & { exp: number; iat: number }
+            >(item!.proof);
+            expect(payload.iat).toBe(Math.floor(issued / 1000));
+            expect(payload.exp).toBe(Math.ceil(deadline / 1000));
+            const proof = legacy
+                ? signer.sign(
+                      {
+                          ...payload,
+                          exp:
+                              Math.floor(issued / 1000) +
+                              Math.floor((deadline - issued) / 1000),
+                      },
+                      { secret: process.env.JWT_SECRET! },
+                  )
+                : item!.proof;
+            const request = {
+                ...body,
+                soldAt: new Date(deadline - 1).toISOString(),
+                lines: [{ ...body.lines[0], proof }],
+            };
+            if (reconcile) {
+                expect(
+                    (
+                        await db.call(
+                            admin,
+                            'POST',
+                            `/shifts/${lease.shift._id}/close`,
+                            { counts: {} },
+                        )
+                    ).status,
+                ).toBe(201);
+            }
+            clock.mockReturnValue(reconcile ? deadline + 500 : deadline - 1);
+            const path = reconcile ? '/offline/reconcile' : '/offline/sync';
+            const actor = reconcile ? admin : seller;
+            const submitted = reconcile
+                ? { ...request, reason: 'Counted boundary cash' }
+                : request;
+            const response = await read<Receipt>(
+                await db.call(
+                    actor,
+                    'POST',
+                    path,
+                    reconcile ? submitted : request,
+                ),
+            );
+            expect(response.status).toBe(201);
+            expect(response.body.totalAmount).toBe(8100);
+            expect(response.body.createdAt).toBe(request.soldAt);
+            const replay = await read<Receipt>(
+                await db.call(
+                    actor,
+                    'POST',
+                    path,
+                    reconcile ? submitted : request,
+                ),
+            );
+            expect(replay.body._id).toBe(response.body._id);
+            expect(await stockOf(db, product)).toBe(0);
+            expect(
+                await db
+                    .model<Sales>('Sales')
+                    .countDocuments({ idempotencyKey: body.idempotencyKey }),
+            ).toBe(1);
+            expect(request.lines[0].proof).toBe(proof);
+            // Neither a rounded-up JWT nor the legacy recovery band extends the lease.
+            const expired = await read<AppErrorResponse>(
+                await db.call(actor, 'POST', path, {
+                    ...submitted,
+                    idempotencyKey: randomUUID(),
+                    soldAt: new Date(deadline).toISOString(),
+                }),
+            );
+            expect(expired.status).toBe(409);
+            expect(expired.body.error).toBe(ErrorCode.OFFLINE_INVALID);
+            const unrelatedExpiry = signer.sign(
+                { ...payload, exp: Math.floor(deadline / 1000) - 2 },
+                { secret: process.env.JWT_SECRET! },
+            );
+            const invalid = await read<AppErrorResponse>(
+                await db.call(actor, 'POST', path, {
+                    ...submitted,
+                    idempotencyKey: randomUUID(),
+                    lines: [{ ...request.lines[0], proof: unrelatedExpiry }],
+                }),
+            );
+            expect(invalid.status).toBe(409);
+            expect(invalid.body.error).toBe(ErrorCode.OFFLINE_INVALID);
+            expect(await stockOf(db, product)).toBe(0);
+        },
+    );
 });

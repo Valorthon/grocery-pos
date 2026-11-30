@@ -33,6 +33,7 @@ import { User } from './user.schema';
 import { JWTAuthGuard } from '../auth/guards/jwt.guard';
 import { RoleGuard } from '../auth/guards/role.guard';
 import { JWTStrategy } from '../auth/jwt.strategy';
+import { SessionLivenessService } from '../auth/session-liveness.service';
 import { Role } from '../auth/types';
 import { TypedConfigService } from '../common/typed-config/typed-config.service';
 import { GlobalFilter } from '../common/global/global.filter';
@@ -158,6 +159,7 @@ describe('Users (e2e)', () => {
                 StepUpService,
                 { provide: getModelToken(StepUp.name), useValue: stepUps },
                 JWTStrategy,
+                SessionLivenessService,
                 { provide: getModelToken(User.name), useValue: model },
                 {
                     provide: getConnectionToken(),
@@ -307,6 +309,34 @@ describe('Users (e2e)', () => {
         expect(model.byId(cashier._id)).toMatchObject({
             roles: [Role.Restocker],
             isActive: false,
+        });
+    });
+
+    it("a deactivated user's unexpired access token -> 401 on the next request (#480)", async () => {
+        expect((await call(cashier, 'GET', '/users/profile')).status).toBe(200);
+        const res = await patchUsers(admin, [
+            { user: id(cashier), update: { isActive: false } },
+        ]);
+        expect(res.status).toBe(200);
+
+        const after = await call(cashier, 'GET', '/users/profile');
+        expect(after.status).toBe(401);
+        expect(after.body).toMatchObject({
+            error: ErrorCode.AUTH_INVALID_TOKEN,
+        });
+    });
+
+    it('an access token whose session was revoked -> 401 (#480)', async () => {
+        const res = await call(
+            cashier,
+            'GET',
+            '/users/profile',
+            undefined,
+            new Types.ObjectId().toString(),
+        );
+        expect(res.status).toBe(401);
+        expect(res.body).toMatchObject({
+            error: ErrorCode.AUTH_INVALID_TOKEN,
         });
     });
 
@@ -844,21 +874,66 @@ describe('Users (e2e)', () => {
             expect(res.status).toBe(200);
         });
 
-        it('reactivation needs no step-up', async () => {
-            model.byId(cashier._id)!.isActive = false;
-            const res = await call(
-                admin,
-                'PATCH',
-                '/users',
-                {
+        describe('reactivation (#521)', () => {
+            const reactivate = (session: ReturnType<typeof bare>) =>
+                call(
+                    admin,
+                    'PATCH',
+                    '/users',
+                    {
+                        updates: [
+                            { user: id(manager), update: { name: 'boss' } },
+                            { user: id(cashier), update: { isActive: true } },
+                        ],
+                    },
+                    session,
+                );
+            beforeEach(() => {
+                model.byId(cashier._id)!.isActive = false;
+            });
+
+            it('without a step-up -> 403, nothing changed or audited', async () => {
+                const res = await reactivate(bare(admin));
+                expect(res.status).toBe(403);
+                expect(res.body.error).toBe(ErrorCode.USER_REAUTH_REQUIRED);
+                expect(model.byId(cashier._id)?.isActive).toBe(false);
+                expect(model.byId(manager._id)?.name).toBe('manager');
+                expect(audit.record).not.toHaveBeenCalled();
+            });
+
+            it('with a step-up succeeds', async () => {
+                const res = await reactivate(openSession(admin, later()));
+                expect(res.status).toBe(200);
+                expect(model.byId(cashier._id)?.isActive).toBe(true);
+            });
+
+            it('a USER_MANAGER reactivating a managed user needs one too', async () => {
+                const body = {
                     updates: [
                         { user: id(cashier), update: { isActive: true } },
                     ],
-                },
-                bare(admin),
-            );
-            expect(res.status).toBe(200);
-            expect(model.byId(cashier._id)?.isActive).toBe(true);
+                };
+                const refused = await call(
+                    manager,
+                    'PATCH',
+                    '/users',
+                    body,
+                    bare(manager),
+                );
+                expect(refused.status).toBe(403);
+                expect(refused.body.error).toBe(ErrorCode.USER_REAUTH_REQUIRED);
+                expect(model.byId(cashier._id)?.isActive).toBe(false);
+
+                const ok = await call(
+                    manager,
+                    'PATCH',
+                    '/users',
+                    body,
+                    openSession(manager, later()),
+                );
+                expect(ok.status).toBe(200);
+                expect(model.byId(cashier._id)?.isActive).toBe(true);
+            });
         });
 
         it('a bulk PATCH with one guarded entry needs one; the rename is rolled back', async () => {
@@ -960,8 +1035,10 @@ describe('Users (e2e)', () => {
                 },
                 sid,
             );
-            expect(res.status).toBe(403);
-            expect(res.body.error).toBe(ErrorCode.USER_REAUTH_REQUIRED);
+            // The ended session's access token is itself refused (#480).
+            expect(res.status).toBe(401);
+            expect(res.body.error).toBe(ErrorCode.AUTH_INVALID_TOKEN);
+            expect(model.byId(cashier._id)?.isActive).toBe(true);
         });
 
         it('a legacy token without sid is refused', async () => {

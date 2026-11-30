@@ -1,3 +1,4 @@
+import { drawerRequest } from './db-app';
 import { grantStepUp, seedSupplier } from './db-app';
 import { approvalHeaders, discountApprovalHeaders } from './approval-fixtures';
 import {
@@ -73,6 +74,8 @@ import {
     SHIFT_LIST_ITEM_SHAPE,
     STORE_SETTINGS_SHAPE,
     STORE_TODAY_SHAPE,
+    TERMINAL_SEEN_SHAPE,
+    TERMINALS_SEEN_RESPONSE_SHAPE,
     TENDER_SHAPE,
     TenderType,
     USER_REF_SHAPE,
@@ -173,6 +176,7 @@ const DATE_KEYS = new Set([
     'updatedAt',
     'at',
     'openedAt',
+    'lastSeenAt',
     'closedAt',
     'timestamp',
 ]);
@@ -180,6 +184,8 @@ const DATE_KEYS = new Set([
 const INTEGER_KEYS = new Set([
     'amount',
     'totalAmount',
+    'shifts',
+    'offlineLeases',
     'subtotal',
     'price',
     'unitPrice',
@@ -205,6 +211,7 @@ const INTEGER_KEYS = new Set([
     'change',
     'totalItems',
     'statusCode',
+    'serverTime',
 ]);
 
 /**
@@ -346,6 +353,7 @@ beforeAll(async () => {
     // (one voided, one refunded). The shift stays open.
     seed.opened = await post(seller, '/shifts', { counts: FLOAT_COUNTS });
     seed.drawer = await post(seller, '/shifts/current/drawer', {
+        ...(await drawerRequest(db, seller)),
         type: DrawerMovementType.CASH_IN,
         amount: 5_000,
         reason: 'Change',
@@ -392,6 +400,7 @@ beforeAll(async () => {
         reason: 'Mis-rung',
     });
     await post(closer, '/shifts/current/drawer', {
+        ...(await drawerRequest(db, closer)),
         type: DrawerMovementType.CASH_DROP,
         amount: 10_000,
         reason: 'Safe',
@@ -583,6 +592,16 @@ describe('shifts', () => {
         }
         const one = await get(admin, `/shifts/${String(rows[0]._id)}`);
         expectShape('GET /shifts/:id', one, SHIFT_LIST_ITEM_SHAPE);
+        const seen = await get(admin, '/shifts/terminals');
+        expectShape(
+            'GET /shifts/terminals',
+            seen,
+            TERMINALS_SEEN_RESPONSE_SHAPE,
+        );
+        const terminals = seen.terminals as Body[];
+        expect(terminals.length).toBeGreaterThan(0);
+        for (const row of terminals)
+            expectShape('GET /shifts/terminals row', row, TERMINAL_SEEN_SHAPE);
     });
 });
 
@@ -727,6 +746,17 @@ describe('products, stock and history', () => {
                 seller,
                 'GET',
                 '/products/matches?name=item',
+                undefined,
+                200,
+            ),
+            PRODUCT_MATCH_SHAPE,
+        );
+        expectEach(
+            'GET /products/matches?withStock=true',
+            await send(
+                seller,
+                'GET',
+                '/products/matches?name=item&withStock=true',
                 undefined,
                 200,
             ),
@@ -925,6 +955,15 @@ describe('users and auth', () => {
             await get(seller, '/users/profile'),
             PROFILE_VIEW_SHAPE,
         );
+    });
+
+    it('GET /users/profile with a temporary password answers ProfileView (#361)', async () => {
+        const body = await get(
+            { ...seller, mustChangePassword: true },
+            '/users/profile',
+        );
+        expect(body).toMatchObject({ mustChangePassword: true });
+        expectShape('GET /users/profile (flagged)', body, PROFILE_VIEW_SHAPE);
     });
 
     it('POST /auth/login answers LoginResponse', () => {

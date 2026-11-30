@@ -23,7 +23,7 @@ The build emits CommonJS and ES modules; relative imports in `src` end in
 
 ## Setup
 
-Requires Node `^20.19.0 || >=22.12.0` (the `engines` range; CI and the
+Requires Node `^20.19.0 || ^22.13.0 || >=24` (the `engines` range; CI and the
 Docker images use Node 22) and pnpm 10.
 
 ```bash
@@ -102,6 +102,26 @@ variable of each service, which client variables are build arguments, `APP_ENV`
 versus `NODE_ENV` (and the client's `VITE_APP_ENV`), the security headers,
 healthchecks and running the images locally.
 
+### Single-PC edition: local access (#358)
+
+The single-PC edition ([packaging/single-pc/ARCHITECTURE.md](packaging/single-pc/ARCHITECTURE.md))
+runs the same code with `APP_ENV=single-pc`. Chrome opens
+`https://localhost:1443`, served by Caddy
+([packaging/single-pc/caddy/Caddyfile](packaging/single-pc/caddy/Caddyfile))
+on `127.0.0.1` and `::1` with its internal CA; it serves the client and
+forwards `/v1/*` to the API.
+
+- API: `APP_ENV=single-pc`, `PORT=13000`, `FRONTEND_URL=https://localhost:1443`,
+  `DOMAIN` blank. It listens on `127.0.0.1` (`HOST` may be `::1`, nothing
+  else), trusts X-Forwarded-For only from loopback Caddy (#395: `req.ip` is each LAN terminal's address, the main PC 127.0.0.1), uses prod's strict secret rules and
+  sets Secure, host-only, `SameSite=Lax` cookies. Every request must carry
+  `Host: localhost:1443`, and an `Origin` must be `https://localhost:1443`,
+  or it gets a 403 before its body is read. GET/HEAD `/v1/health*` are
+  exempt, so diagnostics may call `127.0.0.1:13000` directly.
+- Client build: `VITE_APP_ENV=single-pc VITE_API_URL=/v1` (same-origin,
+  relative) and no `VITE_DOMAIN`.
+- Cloud and staging (`prod`/`stage`) are unchanged.
+
 ## Deploy notes (operator)
 
 The client Docker build fetches the login photo itself, best effort (see
@@ -134,6 +154,26 @@ db.sales.dropIndex('shift_1');
 
 Before the new index exists, `shift_1` is still what closing a shift reads
 sales through, so don't drop it earlier.
+
+### Replace the history actor indexes (#339), once
+
+Restock and adjustment history add `createdAt_-1` indexes for newest-first
+history and dashboard activity. The compound indexes
+`restockedBy_1_createdAt_-1` and `adjustedBy_1_createdAt_-1` replace their
+single-field actor indexes; restocks also add `purchaseOrder_1_createdAt_-1`
+for purchase-order receipt links. Existing filters and exact totals are unchanged.
+
+Mongoose adds the declared indexes but does not remove old ones. After the new
+compound indexes exist (check `db.restocks.getIndexes()` and
+`db.adjustments.getIndexes()`), remove the redundant old indexes in `mongosh`:
+
+```js
+db.restocks.dropIndex('restockedBy_1');
+db.adjustments.dropIndex('adjustedBy_1');
+```
+
+Do not drop the old actor indexes before their replacements have finished building.
+This is an operator rollout step; the application does not drop indexes at startup.
 
 ### Decode HTML entities in stored text (#15), once
 
@@ -235,6 +275,41 @@ Passwords must be at least 8 characters when set (new users, admin resets,
 self-service changes). Login does not check the length, so older, shorter
 passwords still work until they are changed.
 
+### First administrator of a new installation (#361)
+
+A fresh installation gets its first account from the operator's bootstrap
+command, never from `seed.ts` (which drops collections and creates demo
+users) and never over HTTP. It ships compiled in the API build and runs with
+plain Node, no ts-node or source checkout:
+
+```bash
+cd apps/api
+DATABASE_URL="mongodb://…" node dist/bootstrap/initial-admin.cli.js \
+  --username owner --generate-password-file /secure/dir/owner-temporary.txt
+```
+
+- It creates one active account with the ADMIN role only, plus a
+  `SYSTEM.INITIAL_ADMIN_CREATED` audit entry (no actor), in one transaction.
+  No other users, products or demo data. Initial store settings are created
+  by the API at its first start, as before.
+- The password is never an argument and never printed. Use exactly one of
+  `--generate-password-file <new path>` (a unique random temporary password,
+  written to a new file, mode 600), `--password-file <path>` (first line;
+  refused on POSIX unless owner-only) or `--password-stdin` (a pipe or
+  redirected file; a terminal is refused). On Windows the mode has no
+  effect: the command warns, and the file must live in a directory the
+  installer restricts to the operator/owner (#362). Hand the temporary password over
+  securely and delete the file.
+- At first login the account must change that password: until then the API
+  answers every route except `GET /users/profile` and
+  `PATCH /users/me/password` with 403 `USER_PASSWORD_CHANGE_REQUIRED`, and
+  the login page asks for the change (a new password, not the temporary
+  one). Manager PIN and step-up rules are unchanged afterwards. An ADMIN
+  resetting another user's password sets the same requirement for them.
+- It refuses (exit 3, nothing changed) a database that is already
+  initialized or has any user; concurrent runs cannot both succeed. Exit 0
+  is created, 2 a usage/input error, 1 any other failure.
+
 ## Manager approvals
 
 Every nonzero sale discount requires an admin's approval. Voids and refunds
@@ -253,8 +328,8 @@ logging the cashier out. Each approval expires after 60 seconds and can approve
 only the action shown. Changing the ticket, prices, reversal reason or payout
 drawer requires approval again. A checkout retry of an already recorded sale
 remains safe and needs no new approval. Unsold ticket edits remain ordinary
-register actions; partial refunds and the sensitive-action audit-log screen
-remain future work.
+register actions; partial refunds remain deferred. Admins can inspect approved
+discounts and reversals in **Audit Log** (#46).
 
 ## Parked tickets
 
@@ -327,6 +402,23 @@ New assignments require an active category. A category referenced by **any** pro
 including an archived product, cannot be deleted: archive it instead. This preserves
 history and avoids dangling references. An unreferenced category may be deleted.
 
+### Uppercase product names before deploying (#443)
+
+Product names are stored and shown in UPPERCASE. Stop the API, back up, build
+contracts and point `DATABASE_URL` at the intended database:
+
+```bash
+pnpm migrate:uppercase-product-names           # dry run; counts names to change
+pnpm migrate:uppercase-product-names --apply   # one transaction; requires replica set
+```
+
+The plan reads every product first. Two names that only differ by case (or a
+name longer than 50 characters once uppercased) are listed with their ids and
+refused before any write: rename one and rerun. Reruns change nothing. Sale,
+restock and other historical records that copied a name are not rewritten.
+Deploy the matching API/client afterwards. Single-PC installations run the
+same change as the `uppercase-product-names` upgrade migration (data version 2).
+
 ### Migrate legacy category enum values before deploying
 
 The new product category is an ObjectId reference instead of an enum string.
@@ -351,8 +443,8 @@ run the old and new API together against this database. `pnpm seed` creates the
 same category documents and ObjectId references for development.
 
 Category data does not change signed offline price/unit proofs or completed cash
-receipts; pending offline receipts still sync/reconcile. Category reporting will
-use these references in #44.
+receipts; pending offline receipts still sync/reconcile. Sales reports use current
+category assignments through these references (#44).
 
 ## Suppliers and cost basis (#41)
 
@@ -367,7 +459,10 @@ stock and receipt details. Costs remain centavos per displayed unit (for example
 per kg); each sale captures that basis. Product-list/editor margin estimates are
 admin-only and based on the latest receipt, not FIFO or weighted average. Unknown
 cost remains unknown and historical margins are not invented. Only an explicit
-zero-cost receipt means free stock. Report coverage for unknown-cost sales is #44.
+zero-cost receipt means free stock. Sales reports show known/unknown cost coverage
+(#44). ADMIN sales details may include the original latest-receipt unit-cost
+snapshot; unknown costs remain absent. Cashier sale summaries, non-admin sales
+details and catalogues do not expose these costs.
 
 Restock drafts created from low stock load procurement-cost defaults, preserve
 user edits, and still require review of actual receipt costs. Unknown costs keep
@@ -379,8 +474,9 @@ Later sync uses that basis even if another receipt changed current cost; old
 proofs without cost evidence stay unknown. Cost evidence must not be removed
 while corresponding queued receipts could still be reconciled.
 
-Purchase orders are a separate owner-approved follow-up: #123. No user database
-migration or historical cost/supplier backfill is required by this first phase.
+Purchase orders were the owner-approved follow-up to #41 and are implemented in
+#123. Restockers and admins can manage them from **Purchase Orders**. Supplier and
+cost tracking requires no historical cost/supplier backfill.
 
 ## Sales reports and CSV (#44)
 
@@ -468,6 +564,11 @@ jest src/sales`, `pnpm --filter grocery-pos-client exec vitest run src/stores`).
 `git push` runs a pre-push hook (`.husky/pre-push`): the contracts build,
 lint and typecheck. Tests and the build run in CI.
 
+The private `@grocery-pos/infrastructure` workspace owns `.railway/*.ts`.
+The recursive lint/typecheck commands above and CI validate it against the pinned
+Railway SDK; formatting includes `.railway` too. These checks are static and do
+not run Railway plan/apply or manage deployed variables.
+
 ### Real-database tests
 
 `pnpm test` mocks the Mongoose models, so it cannot show what only MongoDB
@@ -534,7 +635,8 @@ A product's unit cannot be changed after creation.
 Archiving stops fresh online sales and register lookups without deleting stock or
 historical records. The next offline catalogue sync removes archived products
 from cached availability; cash already collected offline remains recoverable.
-Reorder levels are editable in the same dialog (#40); audit-log presentation remains #46.
+Reorder levels are editable in the same dialog (#40). Admins can inspect price
+changes in **Audit Log** (#46).
 
 ## Reorder planning (#40)
 
@@ -647,6 +749,10 @@ timezone. Existing closed Z-reads and new receipt identity snapshots keep their
 original identity/timezone; legacy receipts without snapshots show the current
 last-known identity. Offline leases retain their server-issued identity snapshot
 for delayed uploads. Receipt printing and BIR compliance remain deferred to #48.
+
+Totals are non-VAT; this app computes no tax. VAT, SC/PWD discounts and BIR
+receipts are handled outside this app (#418).
+Store settings, the sale summary and Sales reports say so.
 
 The terminal/lane label is stored on the device and used for its next shift. It
 has no authorization significance. Clients retain validated last-known store

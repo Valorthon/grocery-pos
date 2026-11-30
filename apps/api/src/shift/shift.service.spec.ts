@@ -1,3 +1,6 @@
+import { settingsMock } from '../common/testing/business-collaborators';
+import { SettingsService } from '../settings/settings.service';
+import { randomUUID } from 'node:crypto';
 import { AuditService } from '../audit/audit.service';
 import { Test } from '@nestjs/testing';
 import { getConnectionToken, getModelToken } from '@nestjs/mongoose';
@@ -8,6 +11,10 @@ import {
     ErrorCode,
     NUMERIC_LIMITS,
     OFFLINE_PENDING_DETAILS_SHAPE,
+    OFFLINE_PENDING_TERMINAL_SHAPE,
+    TERMINAL_SEEN_SHAPE,
+    TERMINALS_SEEN_LIMIT,
+    TERMINALS_SEEN_RESPONSE_SHAPE,
     PaymentType,
     ReversalType,
     Role,
@@ -32,6 +39,8 @@ import {
     fakeConnection,
     fakeShiftModel,
 } from './testing/fake-shift-model';
+
+const TERMINAL = 'terminal-test-0001';
 
 const ANA: AuthUser = {
     userId: new Types.ObjectId().toString(),
@@ -67,6 +76,7 @@ beforeEach(async () => {
 
     const moduleRef = await Test.createTestingModule({
         providers: [
+            { provide: SettingsService, useValue: settingsMock() },
             {
                 provide: AuditService,
                 useValue: { record: jest.fn().mockResolvedValue(undefined) },
@@ -93,7 +103,7 @@ function inTransaction<T>(fn: (session: ClientSession) => Promise<T>) {
 /** Rings a sale into `user`'s open shift the way SalesService does. */
 async function ring(user: AuthUser, sale: Record<string, unknown>) {
     return inTransaction(async (session) => {
-        const shift = await service.chargeSale(user.userId, session);
+        const shift = await service.chargeSale(user.userId, TERMINAL, session);
         return sales.seed({
             cashier: new Types.ObjectId(user.userId),
             status: SaleStatus.COMPLETED,
@@ -187,7 +197,7 @@ describe('ShiftService.open', () => {
 
     it('lets a cashier open a new shift once the last one closed', async () => {
         await service.open(ANA, FLOAT_COUNTS);
-        await service.closeOwn(ANA, FLOAT_COUNTS);
+        await service.closeOwn(ANA, FLOAT_COUNTS, TERMINAL);
 
         await expect(service.open(ANA, FLOAT_COUNTS)).resolves.toMatchObject({
             status: ShiftStatus.OPEN,
@@ -209,11 +219,19 @@ describe('ShiftService.current (blind)', () => {
     it('shows the cashier their shift, their float and their own movements only', async () => {
         const { _id } = await service.open(ANA, FLOAT_COUNTS);
         await ring(ANA, cashSale(45_000, 50_000));
-        await service.recordDrawer(ANA, {
-            type: DrawerMovementType.CASH_DROP,
-            amount: 20_000,
-            reason: 'to safe',
-        });
+        await service.recordDrawer(
+            ANA,
+            {
+                shiftId:
+                    (await service.current(ANA))?._id ??
+                    new Types.ObjectId().toString(),
+                idempotencyKey: randomUUID(),
+                type: DrawerMovementType.CASH_DROP,
+                amount: 20_000,
+                reason: 'to safe',
+            },
+            TERMINAL,
+        );
         await inTransaction((session) =>
             service.payOutReversal(
                 {
@@ -223,6 +241,8 @@ describe('ShiftService.current (blind)', () => {
                     type: ReversalType.REFUND,
                     reason: 'return',
                     admin: BOSS,
+                    approvedBy: BOSS.userId,
+                    approvedByName: 'boss',
                 },
                 session,
             ),
@@ -236,6 +256,7 @@ describe('ShiftService.current (blind)', () => {
                 '_id',
                 'cashierName',
                 'movements',
+                'onThisTerminal',
                 'openedAt',
                 'openingFloat',
                 'status',
@@ -257,11 +278,19 @@ describe('ShiftService.recordDrawer', () => {
     it('records a cash in on the caller’s open shift', async () => {
         await service.open(ANA, FLOAT_COUNTS);
 
-        const view = await service.recordDrawer(ANA, {
-            type: DrawerMovementType.CASH_IN,
-            amount: 10_000,
-            reason: 'coins',
-        });
+        const view = await service.recordDrawer(
+            ANA,
+            {
+                shiftId:
+                    (await service.current(ANA))?._id ??
+                    new Types.ObjectId().toString(),
+                idempotencyKey: randomUUID(),
+                type: DrawerMovementType.CASH_IN,
+                amount: 10_000,
+                reason: 'coins',
+            },
+            TERMINAL,
+        );
 
         expect(view.movements).toEqual([
             expect.objectContaining({
@@ -276,21 +305,37 @@ describe('ShiftService.recordDrawer', () => {
         await service.open(ANA, FLOAT_COUNTS);
 
         await expect(
-            service.recordDrawer(ANA, {
-                type: DrawerMovementType.CASH_DROP,
-                amount: FLOAT * 10,
-                reason: 'safe',
-            }),
+            service.recordDrawer(
+                ANA,
+                {
+                    shiftId:
+                        (await service.current(ANA))?._id ??
+                        new Types.ObjectId().toString(),
+                    idempotencyKey: randomUUID(),
+                    type: DrawerMovementType.CASH_DROP,
+                    amount: FLOAT * 10,
+                    reason: 'safe',
+                },
+                TERMINAL,
+            ),
         ).resolves.toBeDefined();
     });
 
     it('refuses without an open shift', async () => {
         await expect(
-            service.recordDrawer(ANA, {
-                type: DrawerMovementType.CASH_IN,
-                amount: 100,
-                reason: 'x',
-            }),
+            service.recordDrawer(
+                ANA,
+                {
+                    shiftId:
+                        (await service.current(ANA))?._id ??
+                        new Types.ObjectId().toString(),
+                    idempotencyKey: randomUUID(),
+                    type: DrawerMovementType.CASH_IN,
+                    amount: 100,
+                    reason: 'x',
+                },
+                TERMINAL,
+            ),
         ).rejects.toMatchObject({
             statusCode: 409,
             code: ErrorCode.SHIFT_NOT_OPEN,
@@ -303,7 +348,7 @@ describe('ShiftService.chargeSale', () => {
         const { _id } = await service.open(ANA, FLOAT_COUNTS);
 
         const id = await inTransaction((s) =>
-            service.chargeSale(ANA.userId, s),
+            service.chargeSale(ANA.userId, TERMINAL, s),
         );
 
         expect(String(id)).toBe(_id);
@@ -314,19 +359,53 @@ describe('ShiftService.chargeSale', () => {
         await service.open(ANA, FLOAT_COUNTS);
         const spy = jest.spyOn(shifts, 'findOneAndUpdate');
 
-        await inTransaction((s) => service.chargeSale(ANA.userId, s));
+        await inTransaction((s) => service.chargeSale(ANA.userId, TERMINAL, s));
 
         expect(spy.mock.calls[0][0]).toEqual({
             cashier: new Types.ObjectId(ANA.userId),
             status: ShiftStatus.OPEN,
+            $or: [{ terminalId: TERMINAL }, { terminalId: { $exists: false } }],
         });
+    });
+
+    it('refuses a sale from another terminal and binds an unbound shift on first use (#509)', async () => {
+        const { _id } = await service.open(
+            ANA,
+            FLOAT_COUNTS,
+            'Lane 1',
+            TERMINAL,
+        );
+
+        await expect(
+            inTransaction((s) =>
+                service.chargeSale(ANA.userId, 'terminal-other-02', s),
+            ),
+        ).rejects.toMatchObject({
+            statusCode: 409,
+            code: ErrorCode.SHIFT_OTHER_TERMINAL,
+            details: { terminal: 'Lane 1' },
+        });
+        expect(shifts.byId(_id)!.saleCount).toBe(0);
+        await expect(
+            inTransaction((s) => service.chargeSale(ANA.userId, undefined, s)),
+        ).rejects.toMatchObject({ code: ErrorCode.SHIFT_TERMINAL_REQUIRED });
+
+        // Opened before #509: no stored id, so the first terminal binds it.
+        delete shifts.byId(_id)!.terminalId;
+        await inTransaction((s) =>
+            service.chargeSale(ANA.userId, 'terminal-other-02', s),
+        );
+        expect(shifts.byId(_id)!.terminalId).toBe('terminal-other-02');
+        await expect(
+            service.closeOwn(ANA, FLOAT_COUNTS, TERMINAL),
+        ).rejects.toMatchObject({ code: ErrorCode.SHIFT_OTHER_TERMINAL });
     });
 
     it('refuses a sale for a cashier with no open shift', async () => {
         await service.open(BEN, FLOAT_COUNTS);
 
         await expect(
-            inTransaction((s) => service.chargeSale(ANA.userId, s)),
+            inTransaction((s) => service.chargeSale(ANA.userId, TERMINAL, s)),
         ).rejects.toMatchObject({
             statusCode: 409,
             code: ErrorCode.SHIFT_NOT_OPEN,
@@ -335,10 +414,10 @@ describe('ShiftService.chargeSale', () => {
 
     it('refuses a sale once the shift is closed', async () => {
         await service.open(ANA, FLOAT_COUNTS);
-        await service.closeOwn(ANA, FLOAT_COUNTS);
+        await service.closeOwn(ANA, FLOAT_COUNTS, TERMINAL);
 
         await expect(
-            inTransaction((s) => service.chargeSale(ANA.userId, s)),
+            inTransaction((s) => service.chargeSale(ANA.userId, TERMINAL, s)),
         ).rejects.toMatchObject({ code: ErrorCode.SHIFT_NOT_OPEN });
     });
 });
@@ -347,7 +426,7 @@ describe('ShiftService.closeOwn (Z-read)', () => {
     it('returns exactly the keys of the contracts ZReadReport, section by section (#27)', async () => {
         await service.open(ANA, FLOAT_COUNTS);
         await ring(ANA, cashSale(45_000, 50_000));
-        const report = await service.closeOwn(ANA, FLOAT_COUNTS);
+        const report = await service.closeOwn(ANA, FLOAT_COUNTS, TERMINAL);
 
         const none = { missing: [], unexpected: [] };
         expect(wireShapeDiff(report, Z_READ_REPORT_SHAPE)).toEqual(none);
@@ -394,23 +473,41 @@ describe('ShiftService.closeOwn (Z-read)', () => {
                     type: ReversalType.VOID,
                     reason: 'mis-ring',
                     admin: BOSS,
+                    approvedBy: BOSS.userId,
+                    approvedByName: 'boss',
                 },
                 session,
             ),
         );
-        await service.recordDrawer(ANA, {
-            type: DrawerMovementType.CASH_IN,
-            amount: 20_000,
-            reason: 'coins',
-        });
-        await service.recordDrawer(ANA, {
-            type: DrawerMovementType.CASH_DROP,
-            amount: 50_000,
-            reason: 'safe',
-        });
+        await service.recordDrawer(
+            ANA,
+            {
+                shiftId:
+                    (await service.current(ANA))?._id ??
+                    new Types.ObjectId().toString(),
+                idempotencyKey: randomUUID(),
+                type: DrawerMovementType.CASH_IN,
+                amount: 20_000,
+                reason: 'coins',
+            },
+            TERMINAL,
+        );
+        await service.recordDrawer(
+            ANA,
+            {
+                shiftId:
+                    (await service.current(ANA))?._id ??
+                    new Types.ObjectId().toString(),
+                idempotencyKey: randomUUID(),
+                type: DrawerMovementType.CASH_DROP,
+                amount: 50_000,
+                reason: 'safe',
+            },
+            TERMINAL,
+        );
 
         // 1,000 + 200 - 500 + (450 + 300 + 0 + 200) - 200 = 1,450; ₱10 short.
-        const report = await service.closeOwn(ANA, countsOf(144_000));
+        const report = await service.closeOwn(ANA, countsOf(144_000), TERMINAL);
 
         expect(report.drawer).toEqual({
             openingFloat: FLOAT,
@@ -452,7 +549,11 @@ describe('ShiftService.closeOwn (Z-read)', () => {
         await service.open(ANA, FLOAT_COUNTS);
         await ring(ANA, cashSale(12_525));
 
-        const report = await service.closeOwn(ANA, countsOf(FLOAT + 12_525));
+        const report = await service.closeOwn(
+            ANA,
+            countsOf(FLOAT + 12_525),
+            TERMINAL,
+        );
 
         expect(report.drawer.expectedCash).toBe(112_525);
         expect(report.drawer.overShort).toBe(0);
@@ -463,7 +564,7 @@ describe('ShiftService.closeOwn (Z-read)', () => {
         await service.open(BEN, FLOAT_COUNTS);
         await ring(BEN, cashSale(99_900));
 
-        const report = await service.closeOwn(ANA, FLOAT_COUNTS);
+        const report = await service.closeOwn(ANA, FLOAT_COUNTS, TERMINAL);
 
         expect(report.sales.count).toBe(0);
         expect(report.drawer.expectedCash).toBe(FLOAT);
@@ -473,7 +574,7 @@ describe('ShiftService.closeOwn (Z-read)', () => {
         const { _id } = await service.open(ANA, FLOAT_COUNTS);
         await ring(ANA, cashSale(5_000));
 
-        const report = await service.closeOwn(ANA, FLOAT_COUNTS);
+        const report = await service.closeOwn(ANA, FLOAT_COUNTS, TERMINAL);
 
         const row = shifts.byId(_id)!;
         expect(row.status).toBe(ShiftStatus.CLOSED);
@@ -490,75 +591,123 @@ describe('ShiftService.closeOwn (Z-read)', () => {
     });
 
     it('refuses without an open shift', async () => {
-        await expect(service.closeOwn(ANA, FLOAT_COUNTS)).rejects.toMatchObject(
-            {
-                statusCode: 409,
-                code: ErrorCode.SHIFT_NOT_OPEN,
-            },
-        );
+        await expect(
+            service.closeOwn(ANA, FLOAT_COUNTS, TERMINAL),
+        ).rejects.toMatchObject({
+            statusCode: 409,
+            code: ErrorCode.SHIFT_NOT_OPEN,
+        });
     });
 
-    it('refuses while a terminal lease is open, naming the admin force-close and the terminal count', async () => {
+    it('refuses while a terminal lease is open, naming the admin force-close and each terminal', async () => {
         const { _id } = await service.open(ANA, FLOAT_COUNTS);
         const shift = new Types.ObjectId(_id);
-        // Terminal A holds two leases (two login sessions): one terminal.
-        leaseModel.seed({ shift, terminalId: 'A', sid: 's1', active: true });
-        leaseModel.seed({ shift, terminalId: 'A', sid: 's2', active: true });
-        leaseModel.seed({ shift, terminalId: 'B', sid: 's1', active: true });
+        const A = '11111111-1111-4111-8111-aaaaaaaa0001';
+        const B = '22222222-2222-4222-8222-bbbbbbbb0002';
+        // Terminal A holds two leases (two login sessions): one terminal,
+        // shown with its latest lease and the label it sent.
+        leaseModel.seed({
+            shift,
+            terminalId: A,
+            sid: 's1',
+            active: true,
+            terminalLabel: 'Counter 2',
+            issuedAt: new Date('2026-11-23T01:00:00Z'),
+        });
+        leaseModel.seed({
+            shift,
+            terminalId: A,
+            sid: 's2',
+            active: true,
+            issuedAt: new Date('2026-11-23T03:00:00Z'),
+        });
+        leaseModel.seed({
+            shift,
+            terminalId: B,
+            sid: 's1',
+            active: true,
+            issuedAt: new Date('2026-11-23T02:00:00Z'),
+        });
         // Released leases and other shifts' leases do not block.
-        leaseModel.seed({ shift, terminalId: 'C', sid: 's1', active: false });
+        leaseModel.seed({
+            shift,
+            terminalId: 'C',
+            sid: 's1',
+            active: false,
+            issuedAt: new Date(),
+        });
         leaseModel.seed({
             shift: new Types.ObjectId(),
             terminalId: 'D',
             sid: 's1',
             active: true,
+            issuedAt: new Date(),
         });
 
-        const refused = service.closeOwn(ANA, FLOAT_COUNTS);
+        const details = {
+            terminals: 2,
+            blocking: [
+                {
+                    terminal: 'AAAA0001',
+                    label: 'Counter 2',
+                    leasedAt: '2026-11-23T03:00:00.000Z',
+                },
+                { terminal: 'BBBB0002', leasedAt: '2026-11-23T02:00:00.000Z' },
+            ],
+        };
+        const refused = service.closeOwn(ANA, FLOAT_COUNTS, TERMINAL);
         await expect(refused).rejects.toMatchObject({
             statusCode: 409,
             code: ErrorCode.OFFLINE_PENDING,
             message: OFFLINE_PENDING_MESSAGE,
-            details: { terminals: 2 },
+            details,
         });
         const body = (await refused.catch((err: AppError) => err)) as AppError;
-        expect(body.toResponse('/p', 'r').details).toEqual({ terminals: 2 });
-        expect(
-            wireShapeDiff(body.details, OFFLINE_PENDING_DETAILS_SHAPE),
-        ).toEqual({ missing: [], unexpected: [] });
+        const wire = body.toResponse('/p', 'r').details as typeof details;
+        expect(wire).toEqual(details);
+        expect(wireShapeDiff(wire, OFFLINE_PENDING_DETAILS_SHAPE)).toEqual({
+            missing: [],
+            unexpected: [],
+        });
+        for (const entry of wire.blocking)
+            expect(
+                wireShapeDiff(entry, OFFLINE_PENDING_TERMINAL_SHAPE),
+            ).toEqual({ missing: [], unexpected: [] });
+        expect(JSON.stringify(wire)).not.toContain(A);
         expect(OFFLINE_PENDING_MESSAGE).toMatch(/admin to force-close/);
         expect(shifts.byId(_id)!.status).toBe(ShiftStatus.OPEN);
     });
 
-    it('counts a single blocking terminal as one', async () => {
-        const { _id } = await service.open(ANA, FLOAT_COUNTS);
-        leaseModel.seed({
-            shift: new Types.ObjectId(_id),
-            terminalId: 'A',
-            sid: 's1',
-            active: true,
-        });
-
-        await expect(service.closeOwn(ANA, FLOAT_COUNTS)).rejects.toMatchObject(
-            { code: ErrorCode.OFFLINE_PENDING, details: { terminals: 1 } },
-        );
-    });
-
-    it('counts the blocking terminals inside the close transaction', async () => {
+    it('lists the blocking terminals inside the close transaction', async () => {
         const { _id } = await service.open(ANA, FLOAT_COUNTS);
         const session = { id: 'close-tx' } as unknown as ClientSession;
-        const inSession = jest.fn().mockResolvedValue(['A']);
-        const distinct = jest
-            .spyOn(leaseModel, 'distinct')
-            .mockReturnValue({ session: inSession } as never);
+        const lean = jest.fn().mockResolvedValue([
+            {
+                terminalId: 'abcd-ef123456',
+                issuedAt: new Date('2026-11-23T00:00:00Z'),
+            },
+        ]);
+        const inSession = jest.fn().mockReturnValue({ lean });
+        const sort = jest.fn().mockReturnValue({ session: inSession });
+        const find = jest
+            .spyOn(leaseModel, 'find')
+            .mockReturnValue({ sort } as never);
 
         await expect(
-            service.closeOwn(ANA, FLOAT_COUNTS, session),
+            service.closeOwn(ANA, FLOAT_COUNTS, TERMINAL, session),
         ).rejects.toMatchObject({
             code: ErrorCode.OFFLINE_PENDING,
-            details: { terminals: 1 },
+            details: {
+                terminals: 1,
+                blocking: [
+                    {
+                        terminal: 'EF123456',
+                        leasedAt: '2026-11-23T00:00:00.000Z',
+                    },
+                ],
+            },
         });
-        expect(distinct).toHaveBeenCalledWith('terminalId', {
+        expect(find).toHaveBeenCalledWith({
             shift: new Types.ObjectId(_id),
             active: true,
         });
@@ -575,7 +724,7 @@ describe('ShiftService.closeOwn (Z-read)', () => {
         });
 
         await expect(
-            service.closeOwn(ANA, FLOAT_COUNTS),
+            service.closeOwn(ANA, FLOAT_COUNTS, TERMINAL),
         ).resolves.toBeDefined();
         expect(shifts.byId(_id)!.status).toBe(ShiftStatus.CLOSED);
     });
@@ -587,9 +736,9 @@ describe('ShiftService.closeOwn (Z-read)', () => {
             new FakeModel().findOneAndUpdate({}, {}),
         );
 
-        await expect(service.closeOwn(ANA, FLOAT_COUNTS)).rejects.toMatchObject(
-            { code: ErrorCode.SHIFT_NOT_OPEN },
-        );
+        await expect(
+            service.closeOwn(ANA, FLOAT_COUNTS, TERMINAL),
+        ).rejects.toMatchObject({ code: ErrorCode.SHIFT_NOT_OPEN });
         expect(shifts.byId(_id)!.status).toBe(ShiftStatus.OPEN);
     });
 
@@ -597,7 +746,7 @@ describe('ShiftService.closeOwn (Z-read)', () => {
         const { _id } = await service.open(ANA, FLOAT_COUNTS);
         const spy = jest.spyOn(shifts, 'findOneAndUpdate');
 
-        await service.closeOwn(ANA, FLOAT_COUNTS);
+        await service.closeOwn(ANA, FLOAT_COUNTS, TERMINAL);
 
         expect(spy.mock.calls[0][0]).toEqual({
             _id: new Types.ObjectId(_id),
@@ -615,11 +764,11 @@ describe('ShiftService.lastClosed', () => {
 
     it('returns the cashier’s most recently closed shift only', async () => {
         await service.open(ANA, FLOAT_COUNTS);
-        await service.closeOwn(ANA, FLOAT_COUNTS);
+        await service.closeOwn(ANA, FLOAT_COUNTS, TERMINAL);
         const { _id: second } = await service.open(ANA, FLOAT_COUNTS);
-        await service.closeOwn(ANA, countsOf(1_000));
+        await service.closeOwn(ANA, countsOf(1_000), TERMINAL);
         await service.open(BEN, FLOAT_COUNTS);
-        await service.closeOwn(BEN, FLOAT_COUNTS);
+        await service.closeOwn(BEN, FLOAT_COUNTS, TERMINAL);
         // Make the order unambiguous.
         shifts.byId(second)!.closedAt = new Date(Date.now() + 60_000);
 
@@ -653,6 +802,33 @@ describe('ShiftService.closeById (admin force-close)', () => {
         });
     });
 
+    it('ends the shift’s active offline leases and leaves other shifts’ leases alone (#453)', async () => {
+        const { _id } = await service.open(ANA, FLOAT_COUNTS);
+        const shift = new Types.ObjectId(_id);
+        const a = leaseModel.seed({ shift, terminalId: 'A', active: true });
+        const b = leaseModel.seed({ shift, terminalId: 'B', active: true });
+        const other = leaseModel.seed({
+            shift: new Types.ObjectId(),
+            terminalId: 'C',
+            active: true,
+        });
+
+        const updateMany = jest.spyOn(leaseModel, 'updateMany');
+
+        await service.closeById(BOSS, _id, FLOAT_COUNTS);
+
+        // In the close transaction: the session is passed through.
+        expect(updateMany).toHaveBeenCalledWith(
+            { shift, active: true },
+            { $set: { active: false }, $inc: { syncLock: 1 } },
+            { session: expect.anything() },
+        );
+        expect(leaseModel.byId(a._id)!.syncLock).toBe(1);
+        expect(leaseModel.byId(a._id)!.active).toBe(false);
+        expect(leaseModel.byId(b._id)!.active).toBe(false);
+        expect(leaseModel.byId(other._id)!.active).toBe(true);
+    });
+
     it('does not mark an admin closing their own shift as a force-close', async () => {
         const { _id } = await service.open(BOSS, FLOAT_COUNTS);
 
@@ -663,7 +839,7 @@ describe('ShiftService.closeById (admin force-close)', () => {
 
     it('refuses a closed shift with 409 SHIFT_CLOSED', async () => {
         const { _id } = await service.open(ANA, FLOAT_COUNTS);
-        await service.closeOwn(ANA, FLOAT_COUNTS);
+        await service.closeOwn(ANA, FLOAT_COUNTS, TERMINAL);
 
         await expect(
             service.closeById(BOSS, _id, FLOAT_COUNTS),
@@ -689,6 +865,8 @@ describe('ShiftService.payOutReversal', () => {
         saleShift: Types.ObjectId | null,
         amount: number,
         payoutShiftId?: string,
+        cashierTerminal?: { id: string | undefined },
+        requester: AuthUser = BOSS,
     ) {
         return inTransaction((session) =>
             service.payOutReversal(
@@ -699,7 +877,10 @@ describe('ShiftService.payOutReversal', () => {
                     payoutShiftId,
                     type: ReversalType.REFUND,
                     reason: 'return',
-                    admin: BOSS,
+                    admin: requester,
+                    approvedBy: BOSS.userId,
+                    approvedByName: 'boss',
+                    ...(cashierTerminal ? { cashierTerminal } : {}),
                 },
                 session,
             ),
@@ -711,6 +892,80 @@ describe('ShiftService.payOutReversal', () => {
             shifts.byId(id)!.movements as { type: DrawerMovementType }[]
         ).filter((m) => m.type === DrawerMovementType.REVERSAL_PAYOUT);
     }
+
+    it('pays a cashier’s reversal only from their own shift on its terminal (#509, #526)', async () => {
+        const { _id } = await service.open(
+            ANA,
+            FLOAT_COUNTS,
+            'Lane 1',
+            TERMINAL,
+        );
+        const shift = new Types.ObjectId(_id);
+
+        await expect(
+            payOut(shift, 500, undefined, { id: 'terminal-other-02' }, ANA),
+        ).rejects.toMatchObject({
+            code: ErrorCode.SHIFT_OTHER_TERMINAL,
+            details: { terminal: 'Lane 1' },
+        });
+        await expect(
+            payOut(shift, 500, undefined, { id: undefined }, ANA),
+        ).rejects.toMatchObject({ code: ErrorCode.SHIFT_TERMINAL_REQUIRED });
+        // GCash only touches no drawer but still needs the shift here (#526).
+        await expect(
+            payOut(shift, 0, undefined, { id: 'terminal-other-02' }, ANA),
+        ).rejects.toMatchObject({ code: ErrorCode.SHIFT_OTHER_TERMINAL });
+        expect(payouts(_id)).toHaveLength(0);
+
+        await expect(
+            payOut(shift, 0, undefined, { id: TERMINAL }, ANA),
+        ).resolves.toBeNull();
+        // The same terminal pays; an ADMIN (no cashierTerminal) still does.
+        await expect(
+            payOut(shift, 500, undefined, { id: TERMINAL }, ANA),
+        ).resolves.toEqual(shift);
+        await expect(payOut(shift, 500)).resolves.toEqual(shift);
+        expect(payouts(_id)).toHaveLength(2);
+
+        // Opened before #509: the reversal binds it.
+        delete shifts.byId(_id)!.terminalId;
+        await payOut(shift, 500, undefined, { id: 'terminal-other-02' }, ANA);
+        expect(shifts.byId(_id)!.terminalId).toBe('terminal-other-02');
+    });
+
+    it('charges another cashier’s sale to the refunding cashier’s shift (#526)', async () => {
+        const ana = await service.open(ANA, FLOAT_COUNTS, 'Lane 1', TERMINAL);
+        const ben = await service.open(
+            BEN,
+            FLOAT_COUNTS,
+            'Lane 2',
+            'terminal-other-02',
+        );
+
+        await expect(
+            payOut(
+                new Types.ObjectId(ana._id),
+                700,
+                undefined,
+                { id: 'terminal-other-02' },
+                BEN,
+            ),
+        ).resolves.toEqual(new Types.ObjectId(ben._id));
+        expect(payouts(ben._id)).toEqual([
+            expect.objectContaining({ amount: 700 }),
+        ]);
+        expect(payouts(ana._id)).toHaveLength(0);
+        // The sale's still-open shift is written so its close conflicts.
+        expect(shifts.byId(ana._id)!.reversalCount).toBe(1);
+
+        // A closed sale shift, or none, is fine too; no shift of one's own is not.
+        await expect(
+            payOut(null, 300, undefined, { id: 'terminal-other-02' }, BEN),
+        ).resolves.toEqual(new Types.ObjectId(ben._id));
+        await expect(
+            payOut(null, 300, undefined, { id: TERMINAL }, BOSS),
+        ).rejects.toMatchObject({ code: ErrorCode.SHIFT_NOT_OPEN });
+    });
 
     it('touches no drawer when there is no cash to pay back', async () => {
         const { _id } = await service.open(ANA, FLOAT_COUNTS);
@@ -732,6 +987,8 @@ describe('ShiftService.payOutReversal', () => {
                 type: ReversalType.VOID,
                 reason: 'x',
                 admin: BOSS,
+                approvedBy: BOSS.userId,
+                approvedByName: 'boss',
             },
             session,
         );
@@ -747,7 +1004,7 @@ describe('ShiftService.payOutReversal', () => {
 
     it('leaves a closed sale shift alone for a cash-free reversal', async () => {
         const { _id } = await service.open(ANA, FLOAT_COUNTS);
-        await service.closeOwn(ANA, FLOAT_COUNTS);
+        await service.closeOwn(ANA, FLOAT_COUNTS, TERMINAL);
         const before = { ...shifts.byId(_id)! };
 
         await expect(payOut(new Types.ObjectId(_id), 0)).resolves.toBeNull();
@@ -769,6 +1026,71 @@ describe('ShiftService.payOutReversal', () => {
         ]);
     });
 
+    it('records the approving manager on the payout and in the Z-read (#458)', async () => {
+        const { _id } = await service.open(ANA, FLOAT_COUNTS);
+        const approver = new Types.ObjectId();
+
+        await inTransaction((session) =>
+            service.payOutReversal(
+                {
+                    saleId: String(new Types.ObjectId()),
+                    saleShift: new Types.ObjectId(_id),
+                    amount: 10_000,
+                    type: ReversalType.REFUND,
+                    reason: 'damaged',
+                    admin: ANA,
+                    approvedBy: String(approver),
+                    approvedByName: 'owner',
+                },
+                session,
+            ),
+        );
+
+        expect(payouts(_id)).toEqual([
+            expect.objectContaining({
+                byName: 'ana',
+                approvedBy: approver,
+                approvedByName: 'owner',
+            }),
+        ]);
+        const report = await service.closeOwn(ANA, FLOAT_COUNTS, TERMINAL);
+        expect(report.movements).toEqual([
+            expect.objectContaining({
+                byName: 'ana',
+                approvedByName: 'owner',
+            }),
+        ]);
+    });
+
+    it('decides the same person by id, not by a stale token name (#458)', async () => {
+        const { _id } = await service.open(ANA, FLOAT_COUNTS);
+
+        await inTransaction((session) =>
+            service.payOutReversal(
+                {
+                    saleId: String(new Types.ObjectId()),
+                    saleShift: new Types.ObjectId(_id),
+                    amount: 10_000,
+                    type: ReversalType.VOID,
+                    reason: 'x',
+                    admin: ANA,
+                    approvedBy: ANA.userId,
+                    approvedByName: 'ana-renamed',
+                },
+                session,
+            ),
+        );
+
+        expect(payouts(_id)).toEqual([
+            expect.objectContaining({
+                approvedBy: new Types.ObjectId(ANA.userId),
+            }),
+        ]);
+        expect('approvedByName' in payouts(_id)[0]).toBe(false);
+        const report = await service.closeOwn(ANA, FLOAT_COUNTS, TERMINAL);
+        expect('approvedByName' in report.movements[0]).toBe(false);
+    });
+
     it('refuses a different payout shift while the sale’s own is open, and rolls back', async () => {
         const { _id } = await service.open(ANA, FLOAT_COUNTS);
         const { _id: other } = await service.open(BEN, FLOAT_COUNTS);
@@ -782,7 +1104,7 @@ describe('ShiftService.payOutReversal', () => {
 
     it('asks for a payout shift when the sale’s shift is closed', async () => {
         const { _id } = await service.open(ANA, FLOAT_COUNTS);
-        await service.closeOwn(ANA, FLOAT_COUNTS);
+        await service.closeOwn(ANA, FLOAT_COUNTS, TERMINAL);
         await service.open(BEN, FLOAT_COUNTS);
 
         await expect(
@@ -804,7 +1126,7 @@ describe('ShiftService.payOutReversal', () => {
 
     it('refuses when no shift at all is open', async () => {
         const { _id } = await service.open(ANA, FLOAT_COUNTS);
-        await service.closeOwn(ANA, FLOAT_COUNTS);
+        await service.closeOwn(ANA, FLOAT_COUNTS, TERMINAL);
 
         await expect(
             payOut(new Types.ObjectId(_id), 30_000),
@@ -818,7 +1140,11 @@ describe('ShiftService.payOutReversal', () => {
         // Ana rings ₱300 cash and closes; the refund comes during Ben's shift.
         const { _id: anaShift } = await service.open(ANA, FLOAT_COUNTS);
         const sale = await ring(ANA, cashSale(30_000));
-        const anaReport = await service.closeOwn(ANA, countsOf(130_000));
+        const anaReport = await service.closeOwn(
+            ANA,
+            countsOf(130_000),
+            TERMINAL,
+        );
         const { _id: benShift } = await service.open(BEN, FLOAT_COUNTS);
 
         const charged = await payOut(
@@ -831,7 +1157,11 @@ describe('ShiftService.payOutReversal', () => {
         expect(String(charged)).toBe(benShift);
         expect(payouts(anaShift)).toHaveLength(0);
         // Ben's drawer handed back ₱300: ₱1,000 - ₱300 is expected.
-        const benReport = await service.closeOwn(BEN, countsOf(70_000));
+        const benReport = await service.closeOwn(
+            BEN,
+            countsOf(70_000),
+            TERMINAL,
+        );
         expect(benReport.drawer).toMatchObject({
             reversalPayouts: { count: 1, amount: 30_000 },
             expectedCash: 70_000,
@@ -854,7 +1184,7 @@ describe('ShiftService.payOutReversal', () => {
 
     it('refuses a chosen shift that is closed', async () => {
         const { _id } = await service.open(BEN, FLOAT_COUNTS);
-        await service.closeOwn(BEN, FLOAT_COUNTS);
+        await service.closeOwn(BEN, FLOAT_COUNTS, TERMINAL);
         await service.open(ANA, FLOAT_COUNTS);
 
         await expect(payOut(null, 5_000, _id)).rejects.toMatchObject({
@@ -875,7 +1205,7 @@ describe('ShiftService.payOutReversal', () => {
 describe('ShiftService.list and getById', () => {
     it('lists shifts newest first, paginated, open and closed', async () => {
         await service.open(ANA, FLOAT_COUNTS);
-        await service.closeOwn(ANA, FLOAT_COUNTS);
+        await service.closeOwn(ANA, FLOAT_COUNTS, TERMINAL);
         const { _id: newest } = await service.open(BEN, FLOAT_COUNTS);
         shifts.byId(newest)!.openedAt = new Date(Date.now() + 60_000);
 
@@ -897,7 +1227,7 @@ describe('ShiftService.list and getById', () => {
 
     it('filters by status', async () => {
         await service.open(ANA, FLOAT_COUNTS);
-        await service.closeOwn(ANA, FLOAT_COUNTS);
+        await service.closeOwn(ANA, FLOAT_COUNTS, TERMINAL);
         await service.open(BEN, FLOAT_COUNTS);
 
         const open = await service.list({
@@ -914,5 +1244,153 @@ describe('ShiftService.list and getById', () => {
         await expect(
             service.getById(new Types.ObjectId().toString()),
         ).rejects.toMatchObject({ statusCode: 404 });
+    });
+});
+
+describe('ShiftService.terminalsSeen (#502)', () => {
+    type Group = { _id: string; lastSeenAt: Date; count: number };
+    /** Answers like the real pipeline: `$in` filter, newest first, `$limit`. */
+    function stub(model: FakeModel, rows: Group[]) {
+        const aggregate = jest.fn((pipeline: Record<string, unknown>[]) => {
+            const match = Object.values(
+                pipeline[0].$match as Record<string, { $in?: string[] }>,
+            )[0];
+            const limit = pipeline.find((stage) => '$limit' in stage)
+                ?.$limit as number;
+            const sorted = [...rows]
+                .filter((row) => !match.$in || match.$in.includes(row._id))
+                .sort(
+                    (a, b) => b.lastSeenAt.getTime() - a.lastSeenAt.getTime(),
+                );
+            return Promise.resolve(sorted.slice(0, limit));
+        });
+        Object.assign(model, { aggregate });
+        return aggregate;
+    }
+    const at = (minutes: number) =>
+        new Date(Date.UTC(2026, 10, 27, 0, minutes));
+
+    it('merges shift and lease labels, newest first, in the wire shape', async () => {
+        stub(shifts, [
+            { _id: 'Lane 2', lastSeenAt: at(5), count: 3 },
+            { _id: 'Lane 1', lastSeenAt: at(1), count: 1 },
+        ]);
+        stub(leaseModel, [
+            { _id: 'Lane 1', lastSeenAt: at(9), count: 2 },
+            { _id: 'Back office', lastSeenAt: at(2), count: 1 },
+        ]);
+
+        const body = await service.terminalsSeen();
+
+        expect(wireShapeDiff(body, TERMINALS_SEEN_RESPONSE_SHAPE)).toEqual({
+            missing: [],
+            unexpected: [],
+        });
+        for (const row of body.terminals)
+            expect(wireShapeDiff(row, TERMINAL_SEEN_SHAPE)).toEqual({
+                missing: [],
+                unexpected: [],
+            });
+        expect(body.terminals).toEqual([
+            {
+                label: 'Lane 1',
+                lastSeenAt: at(9).toISOString(),
+                shifts: 1,
+                offlineLeases: 2,
+            },
+            {
+                label: 'Lane 2',
+                lastSeenAt: at(5).toISOString(),
+                shifts: 3,
+                offlineLeases: 0,
+            },
+            {
+                label: 'Back office',
+                lastSeenAt: at(2).toISOString(),
+                shifts: 0,
+                offlineLeases: 1,
+            },
+        ]);
+    });
+
+    it('bounds each query and the merged list to the limit', async () => {
+        const many = (prefix: string) =>
+            Array.from({ length: TERMINALS_SEEN_LIMIT }, (_, i) => ({
+                _id: `${prefix} ${i}`,
+                lastSeenAt: at(i),
+                count: 1,
+            }));
+        const shiftAgg = stub(shifts, many('Shift'));
+        const leaseAgg = stub(leaseModel, many('Lease'));
+
+        const body = await service.terminalsSeen();
+
+        expect(body.terminals).toHaveLength(TERMINALS_SEEN_LIMIT);
+        for (const agg of [shiftAgg, leaseAgg])
+            for (const [pipeline] of agg.mock.calls)
+                expect(pipeline).toContainEqual({
+                    $limit: TERMINALS_SEEN_LIMIT * 2,
+                });
+    });
+
+    it('keeps full counts for a recent shift label whose leases are old', async () => {
+        stub(shifts, [{ _id: 'Lane A', lastSeenAt: at(500), count: 2 }]);
+        stub(leaseModel, [
+            ...Array.from({ length: TERMINALS_SEEN_LIMIT }, (_, i) => ({
+                _id: `Lease ${i}`,
+                lastSeenAt: at(100 + i),
+                count: 1,
+            })),
+            { _id: 'Lane A', lastSeenAt: at(1), count: 4 },
+        ]);
+
+        const body = await service.terminalsSeen();
+
+        expect(body.terminals).toHaveLength(TERMINALS_SEEN_LIMIT);
+        expect(body.terminals[0]).toEqual({
+            label: 'Lane A',
+            lastSeenAt: at(500).toISOString(),
+            shifts: 2,
+            offlineLeases: 4,
+        });
+    });
+});
+
+describe('drawer retry evidence (#333)', () => {
+    it('replays once while open and closed, rejects mismatched context, and never leaks retry evidence', async () => {
+        const { _id: shiftId } = await service.open(ANA, FLOAT_COUNTS);
+        const request = {
+            shiftId,
+            idempotencyKey: randomUUID(),
+            type: DrawerMovementType.CASH_IN,
+            amount: 100,
+            reason: 'coins',
+        } as const;
+        const first = await service.recordDrawer(ANA, request, TERMINAL);
+        expect(await service.recordDrawer(ANA, request, TERMINAL)).toEqual(
+            first,
+        );
+        expect(shifts.byId(shiftId)!.movements).toHaveLength(1);
+        expect(JSON.stringify(first)).not.toMatch(/idempotencyKey|requestHash/);
+        await expect(
+            service.recordDrawer(ANA, { ...request, amount: 200 }, TERMINAL),
+        ).rejects.toMatchObject({
+            code: ErrorCode.SHIFT_DRAWER_IDEMPOTENCY_MISMATCH,
+            statusCode: 409,
+        });
+        await service.closeOwn(ANA, FLOAT_COUNTS, TERMINAL);
+        const replay = await service.recordDrawer(ANA, request, TERMINAL);
+        expect(replay.status).toBe(ShiftStatus.CLOSED);
+        expect(replay.movements).toEqual(first.movements);
+        await expect(
+            service.recordDrawer(
+                ANA,
+                {
+                    ...request,
+                    idempotencyKey: randomUUID(),
+                },
+                TERMINAL,
+            ),
+        ).rejects.toMatchObject({ code: ErrorCode.SHIFT_NOT_OPEN });
     });
 });

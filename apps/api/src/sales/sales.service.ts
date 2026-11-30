@@ -3,10 +3,7 @@ import {
     type ReceiptStoreIdentity,
 } from '@grocery-pos/contracts';
 import { SettingsService } from '../settings/settings.service';
-import {
-    Inject as InjectSettings,
-    Optional as OptionalSettings,
-} from '@nestjs/common';
+import { Inject as InjectSettings } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service';
 import { AuditAction } from '@grocery-pos/contracts';
 import { StockMovementType, StockMovementSource } from '@grocery-pos/contracts';
@@ -61,8 +58,8 @@ import {
 import { Settlement, settleTenders } from './tender';
 import { isDuplicateKey, saleRequestHash } from './idempotency';
 import { ShiftService } from '../shift/shift.service';
-import { TypedConfigService } from '../common/typed-config/typed-config.service';
 import { dateRangeFilter } from '../common/utils/timezone';
+import { occurredSinceFilter, sellerReversalCutoff } from './reversal-window';
 import { ManagerOverrideService } from '../auth/override/override.service';
 
 /**
@@ -140,19 +137,32 @@ export function salesListFilter(
     if (dto.paymentType) filter.paymentType = dto.paymentType;
     if (dto.saleNumber?.length === 24)
         filter._id = new Types.ObjectId(dto.saleNumber);
-    else if (dto.saleNumber)
-        filter.$expr = {
-            $regexMatch: {
-                input: { $toString: '$_id' },
-                regex: `${dto.saleNumber}$`,
-            },
-        };
+    const and: Record<string, unknown>[] = [];
+    if (dto.saleNumber && dto.saleNumber.length !== 24)
+        // The server number (id suffix) or an offline summary's number (#416).
+        and.push({
+            $or: [
+                {
+                    $expr: {
+                        $regexMatch: {
+                            input: { $toString: '$_id' },
+                            regex: `${dto.saleNumber}$`,
+                        },
+                    },
+                },
+                { offlineNumber: dto.saleNumber.toUpperCase() },
+            ],
+        });
     const createdAt = dateRangeFilter(dto.dateFrom, dto.dateTo, timeZone);
     if (createdAt)
-        filter.$or = [
-            { soldAt: createdAt },
-            { soldAt: { $exists: false }, createdAt },
-        ];
+        and.push({
+            $or: [
+                { soldAt: createdAt },
+                { soldAt: { $exists: false }, createdAt },
+            ],
+        });
+    if (and.length === 1) Object.assign(filter, and[0]);
+    else if (and.length) filter.$and = and;
 
     return filter;
 }
@@ -167,12 +177,10 @@ export class SalesService {
         private productService: ProductService,
         private inventoryService: InventoryService,
         private shiftService: ShiftService,
-        private config: TypedConfigService,
         private overrides: ManagerOverrideService,
         private audit: AuditService,
-        @OptionalSettings()
         @InjectSettings(SettingsService)
-        private settings?: SettingsService,
+        private settings: SettingsService,
     ) {}
 
     /** `saleScope` for the caller, looking up their open shift if needed. */
@@ -188,7 +196,10 @@ export class SalesService {
      * A page of sales, newest first. An ADMIN sees every cashier's sales;
      * anyone else only the sales they rang up in their current open shift
      * (`saleScope`), and nothing without one. The `cashier` and date
-     * filters narrow that scope (`salesListFilter`) and never widen it.
+     * filters narrow that scope (`salesListFilter`) and never widen it,
+     * except a non-admin `saleNumber` lookup (#526): it searches every
+     * cashier's sales in the reversal window, so `cashier` then names any
+     * cashier.
      */
     async getAll(
         user: AuthUser,
@@ -197,19 +208,26 @@ export class SalesService {
         const { page, limit } = dto;
 
         const skip = (page - 1) * limit;
+        const isAdmin = user.roles.includes(Role.Admin);
         const scope = await this.scopeFor(user);
         if (!scope) return { data: [], totalItems: 0 };
 
-        const filter = salesListFilter(
-            scope,
-            dto,
-            this.settings
-                ? await this.settings.timezone()
-                : this.config.get('STORE_TIMEZONE'),
-        );
-        if (!filter) return { data: [], totalItems: 0 };
+        const timeZone = await this.settings.timezone();
+        // A cashier with an open shift may look up any cashier's sale by
+        // its number to void or refund it (#526): only by number, only
+        // within the reversal window, with the cashier projection.
+        const lookup = !isAdmin && !!dto.saleNumber;
+        const listed = salesListFilter(lookup ? {} : scope, dto, timeZone);
+        if (!listed) return { data: [], totalItems: 0 };
+        const filter = lookup
+            ? {
+                  $and: [
+                      listed,
+                      occurredSinceFilter(sellerReversalCutoff(timeZone)),
+                  ],
+              }
+            : listed;
 
-        const isAdmin = user.roles.includes(Role.Admin);
         const projection = isAdmin
             ? INTERNAL_SALE_FIELDS
             : { ...INTERNAL_SALE_FIELDS, ...CASHIER_HIDDEN_SALE_FIELDS };
@@ -362,8 +380,20 @@ export class SalesService {
         const { sales } = dto;
 
         const scope = await this.scopeFor(user);
+        // A cashier with an open shift also reads any cashier's sale within
+        // the reversal window, which a sale-number lookup finds (#526).
         const visible =
-            scope && (await this.model.exists({ _id: sales, ...scope }));
+            scope &&
+            ((await this.model.exists({ _id: sales, ...scope })) ||
+                (!user.roles.includes(Role.Admin) &&
+                    (await this.model.exists({
+                        _id: sales,
+                        ...occurredSinceFilter(
+                            sellerReversalCutoff(
+                                await this.settings.timezone(),
+                            ),
+                        ),
+                    }))));
         if (!visible) {
             throw new NotFoundError(ErrorCode.NOT_FOUND, 'Sale not found', {
                 sale: sales,
@@ -404,6 +434,7 @@ export class SalesService {
         dto: SellDto,
         session?: ClientSession,
         approvalToken?: string,
+        terminalId?: string,
     ): Promise<ReceiptDto> {
         const requestHash = saleRequestHash(user.userId, dto);
 
@@ -422,6 +453,7 @@ export class SalesService {
                 requestHash,
                 session,
                 approvalToken,
+                terminalId,
             );
         } catch (err) {
             // Inside a caller's transaction the committed state cannot be
@@ -545,6 +577,7 @@ export class SalesService {
         requestHash: string,
         session?: ClientSession,
         approvalToken?: string,
+        terminalId?: string,
     ): Promise<ReceiptDto> {
         const { paymentType, referenceNumber, idempotencyKey } = dto;
 
@@ -559,19 +592,21 @@ export class SalesService {
             storeIdentity,
         } = await runInTransaction(
             async (session) => {
+                // A deactivated cashier is refused even with a still
+                // unexpired access token (#480).
+                await this.overrides.assertActiveRequester(user, session);
                 // First, so a cashier with no open shift is refused before
                 // anything else is read or written.
                 const shift = await this.shiftService.chargeSale(
                     user.userId,
+                    terminalId,
                     session,
                 );
 
-                const storeIdentity = this.settings
-                    ? receiptStoreIdentity(
-                          await this.settings.read(session),
-                          await this.shiftService.terminalOf(shift, session),
-                      )
-                    : undefined;
+                const storeIdentity = receiptStoreIdentity(
+                    await this.settings.read(session),
+                    await this.shiftService.terminalOf(shift, session),
+                );
                 const { subtotal, fullSellDetails } = await this.prepareSell(
                     dto,
                     session,
@@ -770,6 +805,7 @@ export class SalesService {
         { type, reason, payoutShiftId }: ReverseSaleInput,
         session?: ClientSession,
         approvalToken?: string,
+        terminalId?: string,
     ) {
         return runInTransaction(
             async (session) => {
@@ -781,25 +817,26 @@ export class SalesService {
                 if (!user.roles.includes(Role.Admin) && payoutShiftId) {
                     throw new ForbiddenError(
                         ErrorCode.FORBIDDEN,
-                        "A cashier may pay only from the sale's own open shift",
+                        'A cashier pays only from their own open shift',
                     );
                 }
                 const action =
                     type === ReversalType.VOID
                         ? OverrideAction.VOID
                         : OverrideAction.REFUND;
-                const approvedBy = await this.overrides.consume(
-                    approvalToken,
-                    user,
-                    action,
-                    this.overrides.reversalContext(
+                const { approvedBy, approvedByName } =
+                    await this.overrides.consumeApproval(
+                        approvalToken,
+                        user,
                         action,
-                        visibleSale,
-                        reason,
-                        payoutShiftId,
-                    ),
-                    session,
-                );
+                        this.overrides.reversalContext(
+                            action,
+                            visibleSale,
+                            reason,
+                            payoutShiftId,
+                        ),
+                        session,
+                    );
                 // The status filter makes the reversal a single atomic claim:
                 // of two concurrent voids, only one can match.
                 const sale = await this.model
@@ -860,6 +897,11 @@ export class SalesService {
                         type,
                         reason,
                         admin: user,
+                        approvedBy,
+                        approvedByName,
+                        ...(user.roles.includes(Role.Admin)
+                            ? {}
+                            : { cashierTerminal: { id: terminalId } }),
                     },
                     session,
                 );

@@ -1,15 +1,23 @@
-import { receiptStoreIdentity } from '@grocery-pos/contracts';
-import { SettingsService } from '../settings/settings.service';
+import { createHash } from 'node:crypto';
 import {
-    Inject as InjectSettings,
-    Optional as OptionalSettings,
-} from '@nestjs/common';
+    receiptStoreIdentity,
+    shiftOtherTerminalMessage,
+    type ShiftOtherTerminalDetails,
+} from '@grocery-pos/contracts';
+import { SettingsService } from '../settings/settings.service';
+import { Inject as InjectSettings } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service';
 import { AuditAction } from '@grocery-pos/contracts';
 import { OfflineLease } from '../offline/offline-lease.schema';
 import { Injectable } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
-import { ClientSession, Connection, Model, Types } from 'mongoose';
+import {
+    ClientSession,
+    Connection,
+    Model,
+    PipelineStage,
+    Types,
+} from 'mongoose';
 import {
     saleNetCash,
     type BillCounts,
@@ -19,10 +27,14 @@ import {
     type DrawerMovementView,
     DrawerMovementType,
     type OfflinePendingDetails,
+    type OfflinePendingTerminal,
+    offlineTerminalSuffix,
     type Paginated,
     ReversalType,
     SHIFT_LIMITS,
     type ShiftListItem,
+    TERMINALS_SEEN_LIMIT,
+    type TerminalsSeenResponse,
     ShiftStatus,
     type ZReadReport,
 } from '@grocery-pos/contracts';
@@ -34,6 +46,7 @@ import {
     ValidationError,
 } from '../common/errors';
 import { runInTransaction } from '../common/utils/db';
+import { requireTerminalId } from './terminal-id';
 import { NUMERIC_LIMITS, STRING_LIMITS } from '../constants';
 import { isDuplicateKey } from '../sales/idempotency';
 import { Sales } from '../sales/sales.schema';
@@ -72,6 +85,7 @@ function toMovementView(m: DrawerMovement): DrawerMovementView {
         reason: m.reason,
         at: new Date(m.at).toISOString(),
         byName: m.byName,
+        ...(m.approvedByName ? { approvedByName: m.approvedByName } : {}),
         sale: m.sale ? String(m.sale) : null,
     };
 }
@@ -80,7 +94,10 @@ function toMovementView(m: DrawerMovement): DrawerMovementView {
  * The cashier's view of their open shift: blind, so no expected cash, no
  * sales totals, and no payouts an ADMIN charged to it.
  */
-export function toCurrentView(shift: ShiftDoc): CurrentShiftView {
+export function toCurrentView(
+    shift: ShiftDoc,
+    terminalId: string | undefined,
+): CurrentShiftView {
     return {
         _id: String(shift._id),
         status: shift.status,
@@ -91,7 +108,44 @@ export function toCurrentView(shift: ShiftDoc): CurrentShiftView {
         movements: (shift.movements ?? [])
             .filter((m) => CASHIER_MOVEMENTS.includes(m.type))
             .map(toMovementView),
+        onThisTerminal: onTerminal(shift, terminalId),
     };
+}
+
+/**
+ * Whether `terminalId` may sell and move cash on the shift (#509): the
+ * shift is bound to it, or not bound yet (opened before #509).
+ */
+export function onTerminal(
+    shift: { terminalId?: string },
+    terminalId: string | undefined,
+): boolean {
+    return shift.terminalId === undefined || shift.terminalId === terminalId;
+}
+
+/**
+ * The filter and update that write a shift only from its own terminal and
+ * bind an unbound (pre-#509) shift to the first terminal that writes it.
+ * In a transaction, a concurrent first use by two terminals write-conflicts
+ * and the retry sees the winner's binding.
+ */
+export function terminalBinding(terminalId: string) {
+    return {
+        filter: {
+            $or: [{ terminalId }, { terminalId: { $exists: false } }],
+        },
+        set: { terminalId },
+    };
+}
+
+/** 409 SHIFT_OTHER_TERMINAL naming the shift's terminal label (#509). */
+export function otherTerminal(terminal: string): ConflictError {
+    const details: ShiftOtherTerminalDetails = { terminal };
+    return new ConflictError(
+        ErrorCode.SHIFT_OTHER_TERMINAL,
+        shiftOtherTerminalMessage(terminal),
+        details,
+    );
 }
 
 /** The stored Z-read of a closed shift, with its movements. */
@@ -153,9 +207,8 @@ export class ShiftService {
         @InjectModel(OfflineLease.name)
         private offlineLeases: Model<OfflineLease>,
         private audit: AuditService,
-        @OptionalSettings()
         @InjectSettings(SettingsService)
-        private settings?: SettingsService,
+        private settings: SettingsService,
     ) {}
 
     private openFilter(cashier: string) {
@@ -170,6 +223,7 @@ export class ShiftService {
         user: AuthUser,
         counts: BillCounts,
         terminal = DEFAULT_TERMINAL,
+        terminalId?: string,
     ): Promise<CurrentShiftView> {
         const openingFloat = countedTotal(counts);
         if (openingFloat < SHIFT_LIMITS.OPENING_FLOAT_MIN) {
@@ -187,7 +241,7 @@ export class ShiftService {
 
         try {
             return await runInTransaction(async (session) => {
-                const store = await this.settings?.lockContext(session);
+                const store = await this.settings.lockContext(session);
                 const [created] = await this.model
                     .create(
                         [
@@ -195,7 +249,8 @@ export class ShiftService {
                                 cashier: new Types.ObjectId(user.userId),
                                 cashierName: user.username,
                                 terminal,
-                                ...(store && { storeSettings: store }),
+                                ...(terminalId ? { terminalId } : {}),
+                                storeSettings: store,
                                 status: ShiftStatus.OPEN,
                                 openedAt: new Date(),
                                 openingFloat,
@@ -224,7 +279,7 @@ export class ShiftService {
                     },
                     session,
                 );
-                return toCurrentView(created.toObject());
+                return toCurrentView(created.toObject(), terminalId);
             }, this.connection);
         } catch (err) {
             // A concurrent open by the same cashier won the unique index.
@@ -263,11 +318,30 @@ export class ShiftService {
     }
 
     /** The caller's open shift, blind, or null. */
-    async current(user: AuthUser): Promise<CurrentShiftView | null> {
+    async current(
+        user: AuthUser,
+        terminalId?: string,
+    ): Promise<CurrentShiftView | null> {
         const shift = await this.model
             .findOne(this.openFilter(user.userId))
             .lean<ShiftDoc>();
-        return shift ? toCurrentView(shift) : null;
+        return shift ? toCurrentView(shift, terminalId) : null;
+    }
+
+    /**
+     * Why a terminal-bound write on `cashier`'s open shift matched nothing:
+     * the shift is open on another terminal (409 SHIFT_OTHER_TERMINAL), or
+     * there is none (409 SHIFT_NOT_OPEN).
+     */
+    private async refusal(
+        cashier: string,
+        session: ClientSession,
+    ): Promise<ConflictError> {
+        const open = await this.model
+            .findOne(this.openFilter(cashier), { terminal: 1 })
+            .session(session)
+            .lean<{ terminal: string }>();
+        return open ? otherTerminal(open.terminal) : this.notOpen();
     }
 
     /** The id of `cashier`'s open shift, or null. */
@@ -286,8 +360,22 @@ export class ShiftService {
     async recordDrawer(
         user: AuthUser,
         dto: DrawerMovementDto,
+        terminalId?: string,
     ): Promise<CurrentShiftView> {
+        const requestHash = createHash('sha256')
+            .update(
+                JSON.stringify([
+                    user.userId,
+                    dto.shiftId,
+                    dto.type,
+                    dto.amount,
+                    dto.reason,
+                ]),
+            )
+            .digest('hex');
         const movement: DrawerMovement = {
+            idempotencyKey: dto.idempotencyKey,
+            requestHash,
             type: dto.type,
             amount: dto.amount,
             reason: dto.reason,
@@ -297,15 +385,45 @@ export class ShiftService {
         };
 
         return runInTransaction(async (session) => {
+            const filter = {
+                _id: new Types.ObjectId(dto.shiftId),
+                cashier: new Types.ObjectId(user.userId),
+            };
+            const original = await this.model
+                .findOne(filter)
+                .session(session)
+                .lean<ShiftDoc>();
+            if (!original) throw this.notOpen();
+            const recorded = original.movements.find(
+                (m) => m.idempotencyKey === dto.idempotencyKey,
+            );
+            if (recorded) {
+                if (recorded.requestHash !== requestHash) {
+                    throw new ConflictError(
+                        ErrorCode.SHIFT_DRAWER_IDEMPOTENCY_MISMATCH,
+                        'This drawer retry key was already used for different movement details',
+                    );
+                }
+                return toCurrentView(original, terminalId);
+            }
+            const terminal = terminalBinding(requireTerminalId(terminalId));
+            // The write conflicts with other drawer writes and close. Driver
+            // transaction retries reread the committed movement before appending.
             const shift = await this.model
                 .findOneAndUpdate(
-                    this.openFilter(user.userId),
-                    { $push: { movements: movement } },
+                    { ...filter, status: ShiftStatus.OPEN, ...terminal.filter },
+                    { $push: { movements: movement }, $set: terminal.set },
                     { new: true, runValidators: true, session },
                 )
                 .lean<ShiftDoc>();
 
-            if (!shift) throw this.notOpen();
+            if (!shift) {
+                // Only this shift: another open shift of the caller's
+                // is not the one named.
+                if (original.status === ShiftStatus.OPEN)
+                    throw otherTerminal(original.terminal);
+                throw this.notOpen();
+            }
             await this.audit.record(
                 {
                     actor: user,
@@ -319,7 +437,7 @@ export class ShiftService {
                 },
                 session,
             );
-            return toCurrentView(shift);
+            return toCurrentView(shift, terminalId);
         }, this.connection);
     }
 
@@ -334,17 +452,19 @@ export class ShiftService {
      */
     async chargeSale(
         cashier: string,
+        terminalId: string | undefined,
         session: ClientSession,
     ): Promise<Types.ObjectId> {
+        const terminal = terminalBinding(requireTerminalId(terminalId));
         const shift = await this.model
             .findOneAndUpdate(
-                this.openFilter(cashier),
-                { $inc: { saleCount: 1 } },
+                { ...this.openFilter(cashier), ...terminal.filter },
+                { $inc: { saleCount: 1 }, $set: terminal.set },
                 { session, new: true, projection: { _id: 1 } },
             )
             .lean<{ _id: Types.ObjectId }>();
 
-        if (!shift) throw this.notOpen();
+        if (!shift) throw await this.refusal(cashier, session);
         return shift._id;
     }
 
@@ -353,7 +473,12 @@ export class ShiftService {
      * transaction. Returns the shift charged, or null when there was no cash
      * to pay back (GCash only), in which case no drawer is touched.
      *
-     * The sale's own shift pays while it is open. Once it is closed (or for
+     * A cashier's reversal (`cashierTerminal` set, #526) is always paid by
+     * the requester's own open shift on this terminal, whichever cashier
+     * rang the sale; without one it is SHIFT_NOT_OPEN or
+     * SHIFT_OTHER_TERMINAL, GCash-only included.
+     *
+     * For an ADMIN, the sale's own shift pays while it is open. Once it is closed (or for
      * a sale from before shifts), the ADMIN names an open shift with
      * `payoutShiftId`; without one this refuses with SHIFT_PAYOUT_REQUIRED,
      * or SHIFT_PAYOUT_NO_OPEN_SHIFT when none is open. Refusing throws, so
@@ -368,6 +493,9 @@ export class ShiftService {
             type,
             reason,
             admin,
+            approvedBy,
+            approvedByName,
+            cashierTerminal,
         }: {
             saleId: string;
             saleShift: Types.ObjectId | null;
@@ -377,24 +505,21 @@ export class ShiftService {
             type: ReversalType;
             reason: string;
             admin: AuthUser;
+            /**
+             * The manager who approved the reversal (#458). Every void and
+             * refund is approved, so this is always given.
+             */
+            approvedBy: string;
+            approvedByName: string;
+            /**
+             * Set for a cashier's reversal (#509, #526): the requester's
+             * own open shift pays, only from the terminal it is bound to.
+             * ADMIN reversals leave it unset.
+             */
+            cashierTerminal?: { id: string | undefined };
         },
         session: ClientSession,
     ): Promise<Types.ObjectId | null> {
-        if (amount <= 0) {
-            // No drawer is touched, but the reversal still changes the
-            // sale's status, which that shift's Z-read reports. Write the
-            // shift (only while OPEN) so a concurrent close conflicts with
-            // this transaction instead of storing a Z-read that misses it.
-            if (saleShift) {
-                await this.model.updateOne(
-                    { _id: saleShift, status: ShiftStatus.OPEN },
-                    { $inc: { reversalCount: 1 } },
-                    { session },
-                );
-            }
-            return null;
-        }
-
         const movement: DrawerMovement = {
             type: DrawerMovementType.REVERSAL_PAYOUT,
             amount,
@@ -402,8 +527,45 @@ export class ShiftService {
             at: new Date(),
             by: new Types.ObjectId(admin.userId),
             byName: admin.username,
+            approvedBy: new Types.ObjectId(approvedBy),
+            // The same person is decided by id, not name: `byName` is the
+            // token's username, which may be stale after a rename.
+            ...(approvedBy === admin.userId ? {} : { approvedByName }),
             sale: new Types.ObjectId(saleId),
         };
+
+        if (cashierTerminal) {
+            // A cashier's reversal of any cashier's sale (#526): the cash
+            // leaves the requester's own open shift, from the terminal it
+            // is bound to. A GCash-only reversal still needs that shift
+            // (the write proves it is open here) but pays nothing.
+            const terminal = terminalBinding(
+                requireTerminalId(cashierTerminal.id),
+            );
+            const own = await this.model
+                .findOneAndUpdate(
+                    { ...this.openFilter(admin.userId), ...terminal.filter },
+                    amount > 0
+                        ? { $push: { movements: movement }, $set: terminal.set }
+                        : { $set: terminal.set },
+                    {
+                        session,
+                        new: true,
+                        runValidators: true,
+                        projection: { _id: 1 },
+                    },
+                )
+                .lean<{ _id: Types.ObjectId }>();
+            if (!own) throw await this.refusal(admin.userId, session);
+            if (saleShift && (amount <= 0 || !saleShift.equals(own._id)))
+                await this.touchIfOpen(saleShift, session);
+            return amount > 0 ? own._id : null;
+        }
+
+        if (amount <= 0) {
+            if (saleShift) await this.touchIfOpen(saleShift, session);
+            return null;
+        }
 
         if (
             saleShift &&
@@ -463,6 +625,22 @@ export class ShiftService {
         );
     }
 
+    /**
+     * The reversal changes the sale's status, which its shift's Z-read
+     * reports. Write that shift (only while OPEN) so a concurrent close
+     * conflicts with the reversal instead of storing a Z-read that misses it.
+     */
+    private async touchIfOpen(
+        shift: Types.ObjectId,
+        session: ClientSession,
+    ): Promise<void> {
+        await this.model.updateOne(
+            { _id: shift, status: ShiftStatus.OPEN },
+            { $inc: { reversalCount: 1 } },
+            { session },
+        );
+    }
+
     /** Pushes `movement` onto the shift only while it is OPEN. */
     private async pushIfOpen(
         shift: Types.ObjectId,
@@ -481,9 +659,11 @@ export class ShiftService {
     async closeOwn(
         user: AuthUser,
         counts: BillCounts,
+        terminalId: string | undefined,
         session?: ClientSession,
     ): Promise<ZReadReport> {
         const countedCash = countedTotal(counts);
+        const id = requireTerminalId(terminalId);
         return runInTransaction(
             async (session) => {
                 const shift = await this.model
@@ -491,14 +671,41 @@ export class ShiftService {
                     .session(session)
                     .lean<ShiftDoc>();
                 if (!shift) throw this.notOpen();
+                // An unbound (pre-#509) shift closes from any terminal; the
+                // close's own write conflicts with a concurrent first bind.
+                if (!onTerminal(shift, id)) throw otherTerminal(shift.terminal);
                 // One terminal may hold several leases (one per login
-                // session): count terminals, never name them.
-                const terminalIds: unknown[] = await this.offlineLeases
-                    .distinct('terminalId', { shift: shift._id, active: true })
-                    .session(session);
+                // session): one entry per terminal, with its latest lease
+                // and the label it last sent (#454).
+                const leases = await this.offlineLeases
+                    .find({ shift: shift._id, active: true })
+                    .sort({ issuedAt: 1 })
+                    .session(session)
+                    .lean<
+                        {
+                            terminalId: string;
+                            terminalLabel?: string;
+                            issuedAt: Date;
+                        }[]
+                    >();
+                const byTerminal = new Map<string, OfflinePendingTerminal>();
+                for (const lease of leases) {
+                    const label =
+                        lease.terminalLabel ??
+                        byTerminal.get(lease.terminalId)?.label;
+                    byTerminal.set(lease.terminalId, {
+                        terminal: offlineTerminalSuffix(lease.terminalId),
+                        ...(label ? { label } : {}),
+                        leasedAt: new Date(lease.issuedAt).toISOString(),
+                    });
+                }
+                const terminalIds = [...byTerminal.keys()];
                 if (terminalIds.length > 0) {
                     const details: OfflinePendingDetails = {
                         terminals: terminalIds.length,
+                        blocking: [...byTerminal.values()].sort((a, b) =>
+                            b.leasedAt.localeCompare(a.leasedAt),
+                        ),
                     };
                     throw new ConflictError(
                         ErrorCode.OFFLINE_PENDING,
@@ -538,7 +745,7 @@ export class ShiftService {
                     );
                 }
                 if (shift.status !== ShiftStatus.OPEN) throw this.closed(id);
-                return this.close(
+                const report = await this.close(
                     shift,
                     admin,
                     counts,
@@ -546,6 +753,17 @@ export class ShiftService {
                     session,
                     true,
                 );
+                // A force-close ends the shift's offline leases (#453), so no
+                // terminal keeps a lease on a closed shift. Queued cash on
+                // those terminals still needs ADMIN reconciliation (#37).
+                await this.offlineLeases.updateMany(
+                    { shift: shift._id, active: true },
+                    // As releaseLease does: bumps syncLock so an upload
+                    // racing the close write-conflicts.
+                    { $set: { active: false }, $inc: { syncLock: 1 } },
+                    { session },
+                );
+                return report;
             },
             this.connection,
             session,
@@ -581,11 +799,9 @@ export class ShiftService {
             .lean<ShiftSale[]>();
 
         const closedAt = new Date();
-        const store = await this.settings?.read(session);
+        const store = await this.settings.read(session);
         const zRead: StoredZRead = {
-            ...(store && {
-                storeIdentity: receiptStoreIdentity(store, shift.terminal),
-            }),
+            storeIdentity: receiptStoreIdentity(store, shift.terminal),
             shiftId: String(shift._id),
             cashierName: shift.cashierName,
             terminal: shift.terminal,
@@ -648,6 +864,92 @@ export class ShiftService {
             .sort({ closedAt: -1 })
             .lean<ShiftDoc>();
         return shift ? this.withOfflineAddendum(toReport(shift), shift) : null;
+    }
+
+    /**
+     * The terminal labels seen in shifts and offline leases (#502), newest
+     * first, at most `TERMINALS_SEEN_LIMIT`. Read-only, for Store settings.
+     *
+     * Each source's newest `limit` labels hold the overall newest `limit`;
+     * those candidates are then counted again over both sources with `$in`,
+     * so a label cut from one source's top list keeps its full counts.
+     */
+    async terminalsSeen(): Promise<TerminalsSeenResponse> {
+        type Group = { _id: string; lastSeenAt: Date; count: number };
+        const limit = TERMINALS_SEEN_LIMIT;
+        const pipeline = (
+            field: string,
+            at: string,
+            labels?: string[],
+        ): PipelineStage[] => [
+            {
+                $match: {
+                    [field]: labels
+                        ? { $in: labels }
+                        : { $type: 'string', $ne: '' },
+                },
+            },
+            {
+                $group: {
+                    _id: '$' + field,
+                    lastSeenAt: { $max: '$' + at },
+                    count: { $sum: 1 },
+                },
+            },
+            { $sort: { lastSeenAt: -1, _id: 1 } },
+            { $limit: limit * 2 },
+        ];
+        const read = (labels?: string[]) =>
+            Promise.all([
+                this.model.aggregate<Group>(
+                    pipeline('terminal', 'openedAt', labels),
+                ),
+                this.offlineLeases.aggregate<Group>(
+                    pipeline('terminalLabel', 'issuedAt', labels),
+                ),
+            ]);
+        const [shiftTop, leaseTop] = await read();
+        const candidates = [
+            ...new Set(
+                [...shiftTop.slice(0, limit), ...leaseTop.slice(0, limit)].map(
+                    (row) => row._id,
+                ),
+            ),
+        ];
+        if (candidates.length === 0) return { terminals: [] };
+        const [shifts, leases] = await read(candidates);
+        const byLabel = new Map<
+            string,
+            { lastSeenAt: number; shifts: number; offlineLeases: number }
+        >();
+        const add = (rows: Group[], key: 'shifts' | 'offlineLeases') => {
+            for (const row of rows) {
+                const at = new Date(row.lastSeenAt).getTime();
+                const entry = byLabel.get(row._id) ?? {
+                    lastSeenAt: at,
+                    shifts: 0,
+                    offlineLeases: 0,
+                };
+                entry.lastSeenAt = Math.max(entry.lastSeenAt, at);
+                entry[key] += row.count;
+                byLabel.set(row._id, entry);
+            }
+        };
+        add(shifts, 'shifts');
+        add(leases, 'offlineLeases');
+        const terminals = [...byLabel.entries()]
+            .sort(
+                ([a, x], [b, y]) =>
+                    y.lastSeenAt - x.lastSeenAt || a.localeCompare(b),
+            )
+            .slice(0, limit)
+            .map(([label, entry]) => ({
+                label,
+                lastSeenAt: new Date(entry.lastSeenAt).toISOString(),
+                shifts: entry.shifts,
+                offlineLeases: entry.offlineLeases,
+            }));
+        return { terminals };
     }
 
     /** Every shift, newest first; ADMIN only. */

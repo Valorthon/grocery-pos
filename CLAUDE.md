@@ -130,10 +130,14 @@ Rules:
   manager username + six-digit PIN dialog (#34, product decision 2026-11-03).
   A configurable cashier allowance is deferred until the owner revisits it.
 - Void and refund cover the whole sale only and require an ADMIN or SUPERVISOR
-  manager approval. ADMIN may reverse any sale; a SELLER may reverse only their
-  own sale in their current open shift, paying from that shift only (#34).
-  They put stock back, pay cash out of a shift's drawer (see Shifts), and record
-  the manager in `reversal.approvedBy`. Revenue excludes reversed sales.
+  manager approval. ADMIN may reverse any sale (#34); a SELLER may reverse any
+  cashier's sale from the last `SELLER_REVERSAL_WINDOW_DAYS` (30) store days
+  by occurrence (`soldAt`, else `createdAt`; older is 403 FORBIDDEN), from any
+  terminal, with an open shift of their own on this terminal, which pays the
+  cash (GCash-only included: still needs that shift; #526, owner decision
+  2026-11-27, amending #34). They put stock back, pay cash out of a shift's
+  drawer (see Shifts), and record the manager in `reversal.approvedBy`.
+  Revenue excludes reversed sales.
 - SPLIT tender stores `tenders`, `amountTendered` and `changeGiven`. A GCash
   `referenceNumber` is 13 digits, unique, and required for non-cash tenders.
 - `POST /sales` is idempotent through `idempotencyKey` plus a `requestHash`. A
@@ -239,8 +243,10 @@ Rules:
 - Sales snapshot the server's latest-receipt unit cost. Unknown stays absent;
   only explicit integer zero means free. Do not backfill historical COGS or
   report incomplete-cost margins as complete. Reversals keep the original basis.
-- Cost snapshots are hidden from cashier receipts, sales detail responses and
-  catalogues. Procurement default endpoints require RESTOCKER/ADMIN; margin
+- Cost snapshots are hidden from cashier receipts, non-ADMIN sales detail
+  responses and catalogues. ADMIN sales detail responses may include the
+  original latest-receipt `unitCost` snapshot (`SaleLine.unitCost`); absence
+  means unknown. Procurement default endpoints require RESTOCKER/ADMIN; margin
   estimates in product list/editor are ADMIN-only and labeled latest receipt.
 - Offline cost evidence is stored server-side with an opaque signed reference.
   JWT/IndexedDB catalogue data never contains readable costs. Sync/reconciliation
@@ -248,8 +254,8 @@ Rules:
   without evidence remain unknown. Retain evidence for delayed cash uploads.
 - Low-stock restock drafts receive known latest costs asynchronously without
   overwriting user edits; unknown defaults retain the normal zero-cost review.
-- Purchase orders are the owner-deferred second phase in #123. Reporting of
-  revenue/COGS/margin and missing-cost coverage belongs to #44.
+- Purchase orders, originally deferred from #41, are implemented in #123.
+  Revenue/COGS/margin reports and missing-cost coverage are implemented in #44.
 
 **Shifts** (#2)
 
@@ -270,15 +276,49 @@ Rules:
   voids/refunds, drawer movements, expected, counted, over/short).
 - Expected cash = float + cash in − drops + net cash of the shift's sales
   (cash tender − change, `saleNetCash`) − reversal payouts charged to it.
-- Void/refund pays the sale's net cash out of its own shift while open,
-  else out of the open shift the ADMIN passes as `payoutShiftId`;
-  otherwise it is refused and nothing changes. GCash-only touches no
-  drawer. `reversal.payoutShift` records which shift paid.
+- A SELLER's void/refund pays the sale's net cash out of the requester's
+  own open shift on this terminal (`cashierTerminal`, #509/#526), whoever
+  rang the sale; none is 409 `SHIFT_NOT_OPEN`/`SHIFT_OTHER_TERMINAL`, and a
+  seller's `payoutShiftId` is 403. An ADMIN's (unchanged) pays out of the
+  sale's own shift while open, else out of the open shift passed as
+  `payoutShiftId`; otherwise it is refused and nothing changes. GCash-only
+  touches no drawer. The sale's still-open shift is written either way so
+  its close conflicts. `reversal.payoutShift` records which shift paid.
 - An ADMIN can force-close an open shift with a count; the Z-read records
   the admin. Cashiers reopen their last Z-read from the seller dashboard;
   admins see every shift on `/admin/shifts`. CSV and reports are #44.
 - A non-admin reads only their own sales in their current open shift
-  (none without one; others 404).
+  (none without one; others 404), except that, with an open shift, a
+  `saleNumber` search on `GET /sales` and `GET /sales/details/:id` also
+  reach any cashier's sale within the 30-day reversal window (#526), with
+  the usual cashier projection (lines, totals, tender, cashier name; never
+  costs, payouts or approvers).
+- Terminal binding (#509, owner decision 2026-11-27): a shift is bound to
+  the browser that opened it. The client sends a stable per-browser id
+  (`utils/terminal-id.ts`, localStorage `grocery_pos_terminal_v1`, shared
+  by every cashier of that browser, kept on logout; not the offline
+  per-cashier `terminalId` nor the label) in `TERMINAL_ID_HEADER`
+  (`x-terminal-id`) on `/shifts`, `/sales` and `/offline` requests only.
+  The server stores it as `Shift.terminalId` (never on the wire) and
+  writes `POST /sales`, offline lease issuance and drawer movements with
+  a `$or: [{terminalId}, {terminalId: {$exists: false}}]` filter plus
+  `$set`, so a shift without one (opened before #509) binds to the first
+  terminal that sells, leases or moves cash on it; concurrent first uses
+  write-conflict and exactly one wins. Own close checks it in its
+  transaction (an unbound shift closes anywhere). Another terminal gets
+  409 `SHIFT_OTHER_TERMINAL` (`details.terminal` = label, message
+  `shiftOtherTerminalMessage`); a missing/malformed id on those writes is
+  400 `SHIFT_TERMINAL_REQUIRED` (reload). Idempotent sale and drawer
+  replays, offline uploads of already-collected cash, reads, ADMIN
+  force-close, ADMIN reversals (with or without `payoutShiftId`) and
+  GCash-only reversals are unaffected; a SELLER's own cash-paying
+  void/refund is bound like a drawer movement (owner decision
+  2026-11-27; cross-terminal refunds are #526). The view field
+  `onThisTerminal` drives the seller dashboard notice (owner wording) and
+  hides Go to register/End shift; the register redirects to the dashboard
+  and no offline lease is prepared there. Clearing site data, a Guest/Incognito window or
+  another Chrome profile gives the PC a new id, so a shift open there then
+  needs an ADMIN force-close (RECOVERY.md, terminal README.txt).
 
 **Errors** (#8)
 
@@ -368,6 +408,30 @@ requestId}`. A 5xx never carries details or internals.
   matching line. Never mounted on the register.
 - Name search is "contains" and barcode search is prefix, via
   `common/utils/regex.ts` and `product/product-search.ts`.
+- Product names are stored and shown in UPPERCASE (#443, owner decision
+  2026-11-22, replacing `lowercase: true`): contracts `normalizeProductName`
+  (trim + uppercase) in the schema (`uppercase: true`), the DTOs'
+  `TrimUppercase` and the client dialogs, so uniqueness and search key on
+  it and a search is case-insensitive. Existing names: cloud
+  `migrate:uppercase-product-names` (dry run/`--apply`), single-PC data
+  version 2 `uppercase-product-names` (preflight `check`); both refuse
+  case collisions before any write. Historical snapshots aren't rewritten.
+- Product name characters (#483, owner decision 2026-11-24): letters (any
+  script, ñ/accents, combining marks), digits 0-9, spaces and
+  `. , - & ' / ( ) %`; no emoji or other symbols. Contracts
+  `PRODUCT_NAME_PATTERN` backs `@IsProductName` (create, restock
+  `newProduct`, edit) and the client's `productNameError`; message
+  `PRODUCT_NAME_CHARACTERS_MESSAGE`. Search DTOs are unchanged. Existing
+  names are never rewritten and still display. `normalizeProductName`
+  also turns curly ‘ ’ into `'` and U+00A0 into a space (schema setter,
+  DTOs, client), and stored names are judged in that normalized form, so a
+  legacy `Mama’s` isn't reported (any edit stores `MAMA'S`): Edit Product sends the name
+  only when changed, so a legacy one saves, and a rename must pass. Cloud
+  `check:product-name-characters` lists offenders as `EAN – NAME
+(archived)` with fix steps (read-only, exit 1 only for active ones);
+  single-PC upgrades run the always-run `DATA_CHECKS` preflight (no
+  data-version bump): active offenders refuse, archived ones only warn
+  (owner decision 2026-11-24).
 - `Inventory.updatedBy` means the last writer.
 
 **Reporting** (#16)
@@ -384,7 +448,8 @@ requestId}`. A 5xx never carries details or internals.
   sees stock counts; only inventory roles can follow the list link.
 - `GET /sales` takes `cashier` and `dateFrom`/`dateTo`. For ADMIN they filter
   everything. For anyone else they only narrow the own-open-shift scope, and
-  naming another cashier returns nothing. Sales are indexed on `{createdAt}`,
+  naming another cashier returns nothing, except in a `saleNumber`
+  lookup within the 30-day reversal window (#526). Sales are indexed on `{createdAt}`,
   `{cashier, createdAt}` and `{shift, createdAt}`.
 - `startOfDayInZone` returns the first of two repeated midnights on a
   fall-back day (Amman 2021-10-29), searching back up to 3h.
@@ -466,15 +531,15 @@ requestId}`. A 5xx never carries details or internals.
   adjustments and product lookup (#83).
 - Step-up re-auth (#310, owner decision 2026-11-12): creating any user,
   resetting another user's password, an actual role change (compared with
-  the stored roles), an actual deactivation and setting/resetting/removing a
-  manager PIN need the actor's own password re-entered via
+  the stored roles), an actual deactivation or reactivation (#521, owner decision
+  2026-11-27) and setting/resetting/removing a manager PIN need the actor's own password re-entered via
   `POST /auth/reauth` (any signed-in role, the password-change rate
   limits, 204). It records a `StepUp` `{user, sid, expiresAt}` (TTL index)
   valid `STEP_UP_TTL_S` (5 min) from the re-auth, never extended. Guarded
   writes call `StepUpService.assertLive` inside their transaction, which
   also requires the session's refresh-token family to exist; otherwise
-  403 `USER_REAUTH_REQUIRED` (never a 401). Renames, unchanged roles,
-  `isActive: true` and reactivation are unguarded; a bulk PATCH is guarded
+  403 `USER_REAUTH_REQUIRED` (never a 401). Renames, unchanged roles and
+  an unchanged `isActive` are unguarded; a bulk PATCH is guarded
   if any entry is. A token without `sid` can't step up (403 FORBIDDEN, log
   in again). Logout and every `revokeAllForUser(s)` delete the step-ups. A
   wrong password is 403 `USER_WRONG_PASSWORD`. Client: `useReauth()`
@@ -482,8 +547,19 @@ requestId}`. A 5xx never carries details or internals.
   password") retry the save once after success; Cancel saves nothing and
   keeps the edit dialog. Used by Add/Edit User and `SetManagerPinDialog`.
 - Deactivating a user, changing their roles, or resetting or changing a password
-  revokes that user's sessions. Login is rate-limited, and all login failures
+  revokes that user's sessions. Revocation is immediate (#480): the JWT
+  strategy's `SessionLivenessService` refuses (401 `AUTH_INVALID_TOKEN`) an
+  unknown or inactive user, or a `sid` without a live refresh token, on every
+  request; `POST /sales` also refuses a deactivated requester inside its
+  transaction (`assertActiveRequester` writes the active user row, so a
+  concurrent deactivation conflicts). An open shift stays for an ADMIN to
+  force-close. The DB suite's `bootDbApp` skips the check for callers without
+  a user row or with the default `sid` unless `{ realSessions: true }`. Login is rate-limited, and all login failures
   return one generic 401. Passwords are at least 8 characters.
+- An ADMIN's reset of another user's password is temporary (#361, owner
+  decision 2026-11-14): it sets `mustChangePassword`, so that user gets
+  the same restriction and required change dialog at next login as the
+  bootstrap ADMIN. Their own change clears it.
 
 **Manager approvals** (#34)
 
@@ -498,10 +574,13 @@ requestId}`. A 5xx never carries details or internals.
   live in memory only. MongoDB consumes the grant in the same transaction as
   the sale/reversal, so rollback restores it and concurrent uses cannot both
   succeed. An idempotent checkout replay needs no new approval.
+- A SELLER's reversal approval covers any cashier's sale within the 30-day
+  window (#526) and needs the requester's open shift (409 `SHIFT_NOT_OPEN`
+  before the PIN); the context still binds the exact sale and amounts.
 - Current requester/approver roles and activation are checked inside the
   transaction. PIN reset/removal, role/activation edits and password changes
   invalidate pending approvals. Every approved action records the manager's
-  `approvedBy`; audit-log presentation remains #46.
+  `approvedBy`; ADMIN can inspect these actions in the Audit Log (#46).
 - Unsold basket edits remain normal register actions. Partial/per-line refunds
   remain deferred. The original configurable discount threshold proposal is
   superseded by the owner's all-discounts-admin decision for now.
@@ -518,7 +597,10 @@ requestId}`. A 5xx never carries details or internals.
   cash in/drop, purchase-order create/edit/send/cancel/receive (#123),
   handled successful/failed credential logins, and step-up re-auths
   (`AUTH_REAUTH`/`AUTH_REAUTH_FAILED`, actor and target the user, `name`
-  only, never the password, #310). Replays do not
+  only, never the password, #310), and single-PC database restores
+  (`SYSTEM.DATABASE_RESTORED`, actor null, written by `restore.mjs` after the
+  restore so it survives; backup id/time, safety backup, overrides, #363).
+  Replays do not
   duplicate completed-sale events. Existing history is not backfilled or invented.
 - Where state is transactional, the audit entry shares that transaction; opening
   shifts, drawer movements and own-password writes also use a transaction so an
@@ -535,6 +617,27 @@ requestId}`. A 5xx never carries details or internals.
 - Append-only guards reject model/document update, delete, replace, save-existing
   and bulk-write operations. This is application/model-level immutability, not
   protection against a privileged direct MongoDB administrator.
+
+**First administrator** (#361, owner decisions 2026-11-14)
+
+- A fresh installation's first account comes only from the compiled
+  operator command `dist/bootstrap/initial-admin.cli.js` (`src/bootstrap/`),
+  never an HTTP route or `seed.ts`. It creates one active ADMIN-only user
+  (no SELLER, no PIN), the `systembootstrap` marker and an allowlisted
+  `SYSTEM.INITIAL_ADMIN_CREATED` audit entry (actor null, `source`) in one
+  transaction; any existing marker or user refuses it unchanged.
+- The password is a unique temporary one per store, read from a new
+  generated file, an owner-only file or stdin; never an argument, printed
+  or shared. `mustChangePassword` (user, JWT claim, optional profile field)
+  limits the account to `@AllowPasswordChangePending()` routes (profile,
+  own password change) with 403 `USER_PASSWORD_CHANGE_REQUIRED`; the change
+  must differ (400 `USER_PASSWORD_UNCHANGED`) and clears the flag. The
+  client keeps the account on Login with the required change dialog
+  (wording owner-approved). An ADMIN password reset sets the same flag.
+- `--password-stdin` refuses a terminal (it would echo). On Windows the
+  file mode does nothing: the command warns, and keeping the file in an
+  installer-restricted directory is a #362 packaging requirement. Errors
+  redact `DATABASE_URL` and any `mongodb(+srv)://` credentials.
 
 **Sessions** (#21)
 
@@ -567,6 +670,9 @@ requestId}`. A 5xx never carries details or internals.
   list and dashboard load failures are an inline error with Retry via
   `useListFetch` (BaseTable `error`/`@retry`), and only the latest load
   writes.
+- While any modal is open (`anyModalOpen`) the toast stack sits at the top,
+  centred (top-right stays), clear of dialog footers; the toast × is 44px;
+  the router's "no access" notice is an info toast (#423).
 - Error toasts stay until dismissed (`role=alert`); success/info close by
   themselves. The stack is capped at 5 and cleared when the session changes.
 - The one exception: `queueMessage(color, text, { sticky: true })` keeps a
@@ -771,15 +877,36 @@ requestId}`. A 5xx never carries details or internals.
   lines, 5 items)?", singular for 1). A removed line has a 5s Undo. Quantities are
   editable. A typed `12*` prefix multiplies the next scan or pick only and
   shows a badge; there is no Qty select (#323).
-- Every successful add (scan or match pick) focuses that line's quantity
-  with its value selected and selects the line (as F4); Enter commits and
-  returns to the scan box, Escape cancels; a failed add moves no focus
-  (#323). In a quantity field every digit is held back (`qty-burst.ts`)
+- Every successful add (scan or match pick, Enter/Space in the matches
+  too) keeps or returns the focus to the scan box and selects the new or
+  incremented line (#421, owner decision 2026-11-21, supersedes #323's
+  rule). F4 focuses the selected line's quantity with its value selected;
+  Enter commits and returns to the scan box, Escape cancels; a failed add
+  moves no focus. In a quantity field every digit is held back (`qty-burst.ts`)
   and typed after 200 ms without another; a held run of a valid
   EAN-13/UPC-A/EAN-8 (check digit) at most 200 ms apart, then Enter, is
   a scan: the typed quantity is committed (a refused one keeps its error)
   and the code goes through the scan box's normal flow, never showing in
   the field. Same code again is +1.
+- Stock warning (#422, owner-unavailable assumption 2026-11-22,
+  reversible): the register's scan/pick lookup sends `?withStock=true`, so
+  `GET /products/:EAN` adds `stock` (sellable minor units: unexpired lots
+  capped by the aggregate when tracked; absent without an inventory row);
+  sellers thus see per-product stock there. A line added or raised above
+  it shows a non-blocking amber warning under the scan box; the line is
+  still added. Offline adds show none. The insufficient-stock 400 lists
+  `InsufficientStockLine`s (netted per product, every short product) in
+  `details`; the checkout error names them in display units.
+- Low-stock hint (#482, owner decision 2026-11-24): register matches
+  (`GET /products/matches?withStock=true` adds the sellable `stock`, one
+  `$in` read via `sellableStocks`, and stored `reorderLevel`) and ticket
+  lines show contracts `lowStockHint`: "Out of stock" at stock ≤ 0, else
+  "Low stock (N left)" at or below `reorderLevelOf`, N in display units.
+  It uses sellable stock (unexpired lots for tracked products), so it can
+  differ from the dashboard's aggregate low-stock count. No stock (no
+  inventory row) or offline shows none; Undo keeps a line's hint; lines
+  reloaded from storage or resumed from a parked ticket show none until
+  scanned again. #422's over-quantity warning is unchanged.
 - Basket, discount and checkout attempt (`idempotencyKey`) are kept per
   cashier in localStorage `grocery_pos_cart_v1:<userId>`, so a reload
   retries the same key and can't double-charge. Cleared on sale, void and
@@ -797,6 +924,8 @@ requestId}`. A 5xx never carries details or internals.
   buttons or fake store details (store settings are #47; the settings field
   is "Sale summary footer"). Code/wire names (`Receipt`, `receiptFooter`)
   and restock/PO receipts are unchanged.
+  Sale Details has "View sale summary" (#417): `ReceiptModal review` from
+  the server sale and lines (`saleSummaryReceipt`), offline number, Close.
 - The Roles page is built from contracts `PERMISSIONS`; `role-permissions`
   (API) and `role-pages` (client) specs keep it in step.
 - Denominations are unchanged. Shift In refuses a ₱0/empty float with an
@@ -893,12 +1022,21 @@ requestId}`. A 5xx never carries details or internals.
 - Completed offline cash may drive stock negative and flags stock reconciliation;
   the private inventory marker distinguishes this from corrupt stored stock.
   Original `soldAt` is separate from server `createdAt`; receipt/history and
-  daily reporting use occurrence time.
+  daily reporting use occurrence time. A synced sale stores public
+  `offlineNumber` (`offlineSaleNumber`: last 8 of the receipt id, upper case;
+  the key stays private), shown as "Offline #…" and matched by `saleNumber` (#416).
 - Each terminal registers a server lease. Normal close requires all terminal
   queues drained and leases released, including cross-tab enqueue suspension.
   ADMIN may force-close; revoked cashiers/sessions or closed shifts require
   explicit ADMIN reconciliation on the terminal with a reason. Saved Z-read
   figures never change; late uploads appear in a separate report addendum.
+- Terminal clocks (#398): lease and catalogue answers carry `serverTime`
+  (epoch ms). The client keeps `clockOffset` (RTT/2 midpoint, contracts
+  `offline-clock.ts`) in the IndexedDB state with the lease and uses
+  corrected time for readiness, enqueue and `soldAt`, clamped to at least
+  the lease `issuedAt` and every line proof's `iat`; server rules are
+  unchanged. Above `OFFLINE_CLOCK_WARN_MS` (30 s) the register warns. The
+  single-PC main PC serves NTP to LAN terminals (`timeServerSteps`).
 - Native IndexedDB/service worker APIs add no runtime dependency. Fake IndexedDB
   is test-only. Signed 200-line upload bodies have a scoped 256kb limit; other
   API routes retain their existing 100kb JSON limit.
@@ -995,11 +1133,91 @@ requestId}`. A 5xx never carries details or internals.
   MongoDB is a keyfile-auth single-node replica set on a volume, private
   network only. Deployed `HEALTH_HEAP/RSS_THRESHOLD` are 300/400 MB.
 
+**Single-PC local access** (#358, `packaging/single-pc/ARCHITECTURE.md`)
+
+- `APP_ENV=single-pc` is the single-PC production topology, not a dev mode:
+  strict secrets like prod (`requiresStrictSecrets`), `DOMAIN` blank,
+  `FRONTEND_URL` exactly `https://localhost[:port]`, `HOST` loopback
+  (default `127.0.0.1`, else `::1`), `trust proxy = 'loopback'` only
+  (#395; never a hop count or `true`): Caddy replaces any client-sent
+  X-Forwarded-For (no `trusted_proxies`), so `req.ip` is each LAN
+  terminal's address (`common/http-topology.ts`, `applyTrustProxy`).
+  Accepted trade-off: a local process can forge it to the loopback API.
+  `canonicalClientIp` maps `::1` to `127.0.0.1` for rate limits
+  (`clientIp`, `RateLimitGuard.getTracker`) and audit, so the main PC is
+  one client. `isDeployedEnv` stays prod/stage only.
+- Cookies are Secure, host-only and `SameSite=Lax`, cleared with the same
+  attributes; Lax is no CSRF defence between localhost ports, the Origin
+  check is. `useLocalAccess` (`common/local-access`, first in
+  `useBodyParsers`, before any body is read) refuses any request whose Host
+  isn't an allowed host or whose Origin (when sent) isn't that host's
+  origin: 403 `FORBIDDEN` with the normal error body (the filter reports
+  `originalUrl`). GET/HEAD `/v1/health*` skip it only when Host's
+  hostname is localhost, 127.0.0.1 or [::1] (any port), else 403. Not installed in any other APP_ENV.
+- LAN terminals (#394, epic #402): optional `LAN_ORIGIN`, single-pc only,
+  exactly `https://<RFC 1918 IPv4>:<FRONTEND_URL's port>` (no hostname).
+  The allowed origins are exactly FRONTEND_URL and LAN_ORIGIN; Host and
+  Origin must name the same one. CORS (`corsFor`) answers only the origin
+  of the request's Host. Cookies stay host-only per origin. Health probes
+  from the LAN are refused in the API (and in Caddy, #396).
+- Client `VITE_APP_ENV=single-pc` requires `VITE_API_URL=/v1` (relative,
+  same-origin) and no `VITE_DOMAIN`; other stages still need an absolute URL.
+- Caddy (`packaging/single-pc/caddy/Caddyfile`) binds 127.0.0.1 + ::1:1443,
+  `tls internal`, no admin API, no HTTP redirect listener, proxies `/v1/*` to
+  127.0.0.1:13000 and sends the nginx policy with `connect-src 'self'` and a
+  same-origin CSP report (relative `Reporting-Endpoints`), no HSTS, no
+  `default_bind`/wildcard. `single-pc.db-spec.ts` covers the real app.
+- LAN site (#396, owner decision 2026-11-20): installer `-LanIp <private
+IPv4>` (install/repair; repair and upgrade keep it, `none` turns it off)
+  is stored in `state\installer.json` + `config\runtime.json` (`lanIp`) and
+  written as `LAN_ORIGIN`. The LAN site is its own Windows service and Caddy
+  process, `GroceryPOS-ProxyLan` (`LAN_SERVICE`, not in `SERVICES`; WinSW,
+  `NT SERVICE\` account, same recovery), registered only with a LAN IP,
+  removed by `none` and uninstall, depending on and stopping before
+  `GroceryPOS-Proxy`. It runs the release's `caddy\Caddyfile.lan`
+  (`GPOS_LAN_IP` env; `bind <IP>` only, `/v1/health*` 404) and shares
+  `tls\data` (one root). Both Caddyfiles import `caddy\app.caddy` (global
+  options + the `gpos_app` snippet); the localhost `Caddyfile` never names
+  the LAN. A missing LAN address fails only the LAN service (SCM retries);
+  the installer warns instead of waiting for it. Firewall rule
+  `GroceryPOS-LAN-HTTPS`: inbound TCP 1443 to the release's caddy.exe,
+  localip the IP (no `service=` filter), `remoteip=localsubnet`,
+  Private profile; deleted on every run first and on uninstall; a Public
+  adapter is a warning. Preflight refuses a new/changed IP not on a local
+  adapter (`-AddressState Preferred`) or a foreign listener on it; the kept
+  IP missing only warns (repair/upgrade/rollback must still run). Changing
+  the IP is repair-only (install over an existing root refuses it;
+  `Install.ps1` refuses `-LanIp` outside install/repair) and is refused
+  while a shift is open or an offline lease is active, checked before and
+  again after the proxy and API stop (a new origin strands the terminals'
+  browser storage). Diagnostics: a listener on the configured private LAN
+  IP is allowed only while `GroceryPOS-ProxyLan` runs; the separate
+  `lanProxy` check (id pinned) is info without LAN terminals, warn when the
+  LAN service is stopped or not listening ("LAN terminals cannot connect",
+  never an app failure), fail when it is missing. Real-Caddy test:
+  `GPOS_TEST_CADDY=<caddy> pnpm test:single-pc-caddy` (not in CI). Windows
+  execution pending (#401); UDP 123 is #398.
+- LAN terminal join (#397): "Make terminal package" (common Start menu,
+  elevated, `installer/terminal.mjs package`; refused without a LAN IP)
+  writes the public Caddy root, `terminal.json` (URL, root SHA-256 + SHA-1
+  thumbprint), `JoinTerminal.ps1` and `README.txt`. On a terminal (no
+  services/Node) `JoinTerminal.ps1 -Mode join|rejoin|leave` follows
+  `joinPlan`: hash check, then the cert's own thumbprint and CA flag
+  must match `terminal.json` (thumbprint shown on both PCs to compare), machine Root store, thumbprint recorded in
+  `%ProgramData%\Valorthon\GroceryPOS-Terminal`, Windows time from the
+  main PC (`w32tm` manual peer, resync failure only warns), Chrome shortcut,
+  plain `GET /` TLS check (never health). Rejoin/leave delete our root by
+  recorded thumbprint only; leave keeps the time setting. Windows execution
+  is #401.
+
 **Scope**
 
 - The app issues no official receipts: the on-screen sale summary is marked
   "This is not an official receipt.", with no printing, and BIR receipts are
   the store's responsibility (#48; VAT and SC/PWD stay there too).
+- Non-VAT wording (#418, owner decision 2026-11-21): no tax math; Store
+  settings, the sale summary paper and Sales reports show `NON_VAT_NOTICE`
+  (`utils/tax-notice.ts`), pinned by their specs.
 - Product editing and archival are implemented in #38; unit remains immutable.
 - Open decisions and follow-ups are listed in #31.
 
@@ -1024,7 +1242,8 @@ on upstream fixes).
 - Product edits are transactional. Actual price changes append private old/new
   centavos, actor and timestamp history in the same transaction. Internal history
   and checkout conflict versions are excluded from every response, including raw
-  inventory/restock/adjustment aggregation joins; audit-log presentation is #46.
+  inventory/restock/adjustment aggregation joins. ADMIN can inspect price changes
+  in the Audit Log (#46).
 - Transactional product writes serialize checkout pricing with archival/edits.
   Offline catalog pages retain archived cursor entries as tombstones with empty
   proof; clients remove cached availability. Already-collected signed offline
@@ -1044,7 +1263,7 @@ on upstream fixes).
 - Before deploy, stop the API, back up, dry-run/apply `migrate:categories`, then
   deploy the matching API/client. Legacy enum strings map atomically to reusable
   category documents; unknown strings fail before writes and reruns are safe.
-  See README. Category reporting integration stays #44.
+  See README. Sales reports use current category assignments (#44).
 
 **Reorder planning** (#40)
 
@@ -1063,6 +1282,12 @@ on upstream fixes).
 - Low-stock list includes zero/negative levels and sorts by displayed-unit
   shortfall descending, then product name and row id. Paging preserves that order.
   Dashboard counts, sidebar badge and list use the same per-product thresholds.
+- Inventory list (#445): `GET /inventories` `status` (active default,
+  archived, all), a "Product status" SegmentedFilter like Products (#38),
+  in Clear Filters; archived rows show an "Archived" badge in the Product
+  cell. Under Archived the Low/Out of stock options are disabled with a
+  visible reason (active only); picking Archived resets them to All in one
+  load. An archived scan switches to All (#444).
 - Restock listed items transfers the current page into an unsaved draft with the
   configured quantities. It never reserves/writes stock and cannot replace an
   existing draft silently. Handoff is in memory, consumed once and cleared on
@@ -1131,6 +1356,146 @@ on upstream fixes).
   `INVENTORY_HELP.reorderLevel` text via `StatTile`'s `help` prop; tile ⓘ
   triggers carry `-my-3` so every label row is one text line tall (#271).
 
+**Single-PC backups** (#363, owner decisions 2026-11-14)
+
+- `packaging/single-pc/backup/`: `backup.mjs` create/verify/export/prune/status
+  and the separate protected `restore.mjs`. Backups are daily (#362 schedules)
+  `mongodump --oplog` snapshots, counted only after checksums and an
+  authenticated throwaway test restore pass. `backups\status.json` is the
+  status interface (#365); success is never inferred from files. Overdue
+  after 36 h without a verified backup; weekly export reminder.
+- Retention is 30 days but never prunes the newest verified backup or a
+  restore's source (the pre-restore safety backup skips pruning).
+- Exports are unencrypted (no recovery password), removable drives only
+  (USB/SD/MMC/1394; never the installation, a system or an internal disk) and
+  never deleted. Backups carry the secrets except `cookie-secret`.
+- Restore needs `--confirm <backup id>`, a verified compatible backup and the
+  API stopped; it refuses open shifts, active offline leases and newer sales
+  unless each `--accept-*` flag is given, takes a verified safety backup,
+  revokes sessions and rotates `cookie-secret` (JWT secret kept for offline
+  evidence), and writes `SYSTEM.DATABASE_RESTORED`. Kept offline leases have
+  no session, so their queued cash needs ADMIN reconciliation (#37).
+- Backups also carry the Caddy root pair (`CA_ROOT_FILES`, `root.crt` and
+  `root.key` under `tls\data\caddy\pki\authorities\local`, both or
+  neither), never other `tls\` files (#396, owner decision 2026-11-20). A
+  restore onto an empty root seeds them into a private `tls\` (plus
+  `config\runtime.json`, so the LAN IP is kept and reported); an existing
+  installation's `tls\` is left alone. Exports thus hold the root key:
+  custody as for secrets.
+
+**Single-PC installer** (#362, `packaging/single-pc/installer/README.md`; owner decisions 2026-11-15)
+
+- `bundle.mjs` (vendor build machine, online) builds the offline bundle:
+  pinned `components.json` archives verified by SHA-256 (cache tampering
+  refused), mapped onto `releaseLayout` by `zip.mjs` (Caddy's LICENSE
+  shipped), API via frozen lockfile-backed `pnpm deploy --prod` hoisted
+  (injected workspace packages synced after build, stale source lockfiles
+  refused; Windows x64 prebuilds only), client with `VITE_APP_ENV=single-pc`, tools, notices, a
+  per-file `bundle-manifest.json` and `SHA256SUMS`. It prints the
+  manifest's SHA-256, which the vendor records out of band; signing is
+  deferred. The store downloads nothing.
+- `Install.ps1 -ManifestSha256 <hash>` (PowerShell 5.1, elevated) refuses
+  another manifest, copies node\ and tools\ into a fresh admin-only
+  `%ProgramFiles%\Valorthon\GroceryPOS\installer-run-<guid>`, refuses
+  unlisted files, verifies there and runs `install.mjs` with its verified
+  manifest copy and hash (never the bundle's manifest; release files are
+  re-verified at the destination)
+  (install|repair|uninstall|handover-done) from the copy, never from the
+  bundle folder. Logic is in `plan.mjs` (pure) and `install.mjs`
+  (injectable context); no MSI/Inno tooling. Preflight refuses before any
+  write, including a foreign listener on our port during repair.
+- Services in order MongoDB → API → proxy under `NT SERVICE\<name>`
+  virtual accounts with the runtime README ACLs, SCM recovery 10/30/60 s.
+  Re-registration waits (bounded) until a deleted service is gone. Caddy's
+  root goes in the machine Root store. First ADMIN via the #361 command
+  into `%ProgramData%\Valorthon\GroceryPOS-Handover` (SYSTEM +
+  Administrators only), deleted only by `handover-done`. Daily backup task
+  as SYSTEM at 22:00 (`create --kind scheduled`, runs at next boot if
+  missed); weekly reminder Monday 09:00 for the logged-on user, pointing to
+  "Back up to USB drive". Shortcuts on the Public Desktop and common Start
+  menu: "Grocery POS" runs `Launch.ps1` (waits for `/v1/health/ready`,
+  then Chrome); "Back up to USB drive" runs `BackupToUsb.ps1` (UAC elevation, pick a drive the export accepts via `usb-drives.mjs` +
+  `removable.mjs`, USB disks/SSDs included, `create --kind manual` then
+  `export`, plain success/failure messages).
+- Install/repair keep the current release and the newest other one in
+  `releases\`; older, `*.damaged-*` and `*.partial` copies are deleted.
+  Uninstall removes services, tasks, the LAN firewall rule, shortcuts and releases only; data root,
+  secrets, TLS, backups, handover, CA trust (unless `-RemoveCaTrust`) and
+  Chrome profiles stay. Windows execution is unproven until #357/#366.
+
+**Single-PC diagnostics** (#365, `packaging/single-pc/diagnostics/`)
+
+- `diagnose.mjs check` is a local read-only report with plain recovery steps
+  (RECOVERY.md): versions, services, loopback-only listeners, unauthenticated
+  MongoDB `hello`, API `/v1/health/live|ready` direct, Caddy over verified
+  TLS, disk, backups only via `readStatus`/`statusSummary`, clock, redacted
+  last log errors. It never reads `secrets\`, writes nothing, uploads nothing
+  and grants no role. No HTTPS without the local root (TCP probe,
+  `unknown`, "unverified"). JSON keys/check ids/statuses are pinned.
+- Owner decisions 2026-11-15: "Check Grocery POS" shortcut (Public Desktop +
+  common Start menu, `CheckHealth.ps1`, elevation, partial if declined) with
+  "Open help" and "Save support file…"; `export --to <folder>` writes one
+  `GroceryPOS-support-<time>.json` (check report + last 200 redacted lines per
+  log; cookies, secrets, tokens, connection strings, e-mails, user names,
+  quoted text and IPs removed; no DB contents, sales or secrets) where the
+  owner chooses, never inside the data root, never uploaded. RECOVERY.md
+  ships as `release\help\RECOVERY.md` with a "Grocery POS help" Start menu
+  entry. The installer's `\GroceryPOS\Nightly log rotation` task (SYSTEM,
+  backup time + 30 min) runs `rotate-logs` (keeps 5 rotated mongod logs).
+- LAN terminals (#399): `lanNetwork` checks the LAN IP is still on an
+  adapter, its network is Private, the `GroceryPOS-LAN-HTTPS` rule is on and
+  a verified TLS handshake to the IP passes (unread = `unknown`).
+- Clock sync (#446): `clockSync` (always on, warn) warns when the service
+  is disabled/absent or Set time automatically is off
+  (`W32Time\Parameters\Type` NoSync); a stopped trigger-start service is
+  fine. Step "Turn on Set time automatically"; unreadable is `unknown`.
+  A running service on a local source (Local CMOS / Free-running clock) is
+  `info` with Type NTP/AllSync (no internet, first sync pending,
+  `/reliable:yes` LAN server) and a warning with any other Type (#508).
+  `timeServer` (LAN only) is unchanged.
+- #508: `lanNetwork` names a stopped, missing or refusing
+  `GroceryPOS-ProxyLan` instead of the certificate; `services` counts the
+  running ones (LAN proxy included; #529: a configured LAN proxy that is
+  stopped or missing is counted, "3 of 4", and is a WARN naming it, also
+  when unelevated, with start-it/Repair steps); `diagnose` reads service states once
+  per run; `app.caddy` sets `servers { protocols h1 h2 }` for both sites
+  (no HTTP/3 on UDP 1443; the firewall rule is TCP only).
+
+**Single-PC upgrades** (#364, `packaging/single-pc/upgrade/`)
+
+- Vendor-run, manual, offline (`Install.ps1 -Mode upgrade`, also
+  `upgrade-rollback`/`upgrade-status`); no automatic updates. Stages
+  verify → preflight → stop → backup → place → migrate → switch → ready,
+  journaled in `state\upgrade.json`, each idempotent; re-run resumes.
+  Preflight refuses (nothing changed) open shifts, active offline leases,
+  no/overdue/failed backup, low disk, downgrades, another MongoDB series.
+- Data version: contracts `SINGLE_PC_DATA_VERSION` equals
+  `upgrade/migrations.mjs` `DATA_VERSION` (pinned by a test). The
+  single-pc API refuses to start unless `grocery.systemdataversion` is
+  `ready` at exactly that version (absent = 1). A schema change needing a
+  migration bumps both and registers an idempotent, offline migration;
+  the cloud's legacy backfills never run on single-PC data.
+- Binary rollback is automatic only before a data-changing migration
+  starts; after, only finishing or `--restore-backup <pre-upgrade id>`
+  (restore.mjs, refuses later sales unless accepted). `repair` with
+  another version is refused.
+- Stale tabs: the single-pc client sends `WIRE_VERSION` in
+  `x-wire-version` (refresh too). Another value, a duplicate or none
+  (no single-pc install predates #364) is 409 `CLIENT_OUTDATED` before the
+  body is read; health probes and CSP reports are exempt. The client shows
+  the owner-approved dialog ("Grocery POS was updated" / "Reload to
+  continue.", only Reload; `ClientOutdatedDialog`), keeping basket and
+  outbox; the outbox keeps such receipts queued (not blocked). Bump
+  `WIRE_VERSION` on an incompatible wire change. Cloud sends no header.
+  The procedure still closes Chrome tabs before upgrading.
+- Backups record their data version; restore refuses newer, mid-migration
+  or below-floor data and migrates older data forward with the registry
+  (an upgrade rollback restores to the previous version, no migration).
+  Releases' verified manifests live in `state\releases\<version>.json`; a
+  rollback re-verifies the previous release against it and refuses,
+  leaving it in place, if it changed. No backup-gate override; pre-upgrade
+  backups keep the normal 30-day retention (owner decisions 2026-11-15).
+
 **Store settings** (#47, owner decision 2026-11-05)
 
 - Currency remains PHP only; existing centavos are never relabelled as another currency.
@@ -1147,5 +1512,24 @@ on upstream fixes).
 - The default reorder level is whole displayed units for newly created products only;
   explicit existing levels and the legacy default remain unchanged.
 - A bounded terminal label is device-local presentation only, with no permission
-  significance. Offline store identity uses last-known authenticated presentation;
+  significance. A single-pc LAN terminal (any hostname but `localhost`,
+  `isLanTerminal`) can't open a shift until an ADMIN saved its label here
+  (`hasSavedTerminalLabel`; ShiftInModal says "Ask an admin…"), client-only
+  (#399). Store settings has a "This terminal" card (#502, owner decision
+  2026-11-27): "Saved in this PC's browser only; set it on each terminal",
+  in single-pc builds the device's address (localhost = the main PC), an empty field and
+  "Not set" until saved (no "Lane #1" prefill; other displays keep the
+  fallback; the seller sidebar shows this saved label or "Not set",
+  never the shift's terminal, #542), its own Save with a success toast and an inline error when
+  storage refuses, and a Guest/Incognito warning (best effort: a storage
+  quota under 2x the JS heap limit where Chromium reports it, else under
+  120 MB; no estimate, no warning; Chrome M148+ reports usage + 10 GiB in
+  every profile on purpose, so only older browsers are caught: owner
+  decision 2026-11-28, #532, best effort only; the README/RECOVERY "normal
+  profile, never Guest/Incognito" advice is the real safeguard). A read-only "Terminals seen" card lists labels from
+  shifts and offline leases (`GET /shifts/terminals`, ADMIN,
+  `TerminalsSeenResponse`, newest first, at most `TERMINALS_SEEN_LIMIT`
+  50; counts recounted over both sources for the final labels; the
+  `Lane #1` fallback shows as "(no label)"). Every Store settings save shows a success toast.
+  Offline store identity uses last-known authenticated presentation;
   API responses are never cached by the service worker.

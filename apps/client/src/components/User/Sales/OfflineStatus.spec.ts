@@ -1,7 +1,11 @@
 import { createApp, h, nextTick, reactive, type App } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { inFooter } from '@/testing/form-dom';
-import { Role, STRING_LIMITS } from '@grocery-pos/contracts';
+import {
+    offlineTerminalSuffix,
+    Role,
+    STRING_LIMITS,
+} from '@grocery-pos/contracts';
 import OfflineStatus from './OfflineStatus.vue';
 
 const mock = vi.hoisted(() => ({
@@ -27,11 +31,16 @@ function fixture() {
         pendingOpen: false,
         busy: false,
         admin: false,
+        clockOffset: 0,
+        state: null as { terminalId: string; lease?: object } | null,
+        clockWarning: false,
         setConnection: vi.fn(),
+        probe: vi.fn().mockResolvedValue(true),
         prepare: vi.fn().mockResolvedValue(undefined),
         sync: vi.fn().mockResolvedValue(undefined),
         refreshPending: vi.fn().mockResolvedValue(undefined),
         reconcileEntry: vi.fn().mockResolvedValue(undefined),
+        remeasureClock: vi.fn().mockResolvedValue(undefined),
     });
 }
 let status: ReturnType<typeof fixture>;
@@ -58,7 +67,7 @@ const pending = () => ({
 beforeEach(() => {
     status = fixture();
     mock.status = status;
-    mock.auth.user.roles = [Role.Seller];
+    mock.auth = reactive({ user: { userId: 'seller', roles: [Role.Seller] } });
     vi.useFakeTimers();
 });
 afterEach(() => {
@@ -106,11 +115,26 @@ it('syncs explicitly and automatically when the connection returns', async () =>
     await flush();
     expect(status.prepare).toHaveBeenCalledWith(mock.shifts.activeShift);
     expect(status.sync).toHaveBeenCalled();
+    status.probe.mockClear();
     window.dispatchEvent(new Event('offline'));
-    expect(status.setConnection).toHaveBeenCalledWith(false);
+    // The browser's offline event is a hint: the API decides (#359).
+    expect(status.probe).toHaveBeenCalledTimes(1);
+    expect(status.setConnection).not.toHaveBeenCalled();
     window.dispatchEvent(new Event('online'));
     await flush();
     expect(status.refreshPending).toHaveBeenCalled();
+});
+it('probes the API once as soon as it mounts', () => {
+    mount();
+    expect(status.probe).toHaveBeenCalledTimes(1);
+});
+it('does not prepare or sync while the API does not answer', async () => {
+    status.probe.mockResolvedValue(false);
+    mount();
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(status.probe).toHaveBeenCalled();
+    expect(status.prepare).not.toHaveBeenCalled();
+    expect(status.sync).not.toHaveBeenCalled();
 });
 it('refreshes periodically and removes its listeners/timer after unmount', async () => {
     mount();
@@ -119,6 +143,123 @@ it('refreshes periodically and removes its listeners/timer after unmount', async
     app.unmount();
     await vi.advanceTimersByTimeAsync(30000);
     expect(status.sync).toHaveBeenCalledTimes(1);
+});
+// #459 (owner 2026-11-23): a failed probe retries every 5 s flat.
+it('retries every 5 s while offline and returns to 30 s after a success', async () => {
+    status.probe.mockResolvedValue(false);
+    mount();
+    await flush();
+    expect(status.probe).toHaveBeenCalledTimes(1);
+    const after = async (ms: number, calls: number) => {
+        await vi.advanceTimersByTimeAsync(ms - 1);
+        expect(status.probe).toHaveBeenCalledTimes(calls - 1);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(status.probe).toHaveBeenCalledTimes(calls);
+    };
+    // After 1, 3 and 10 consecutive failures the next probe is 5 s later.
+    for (let calls = 2; calls <= 11; calls++) await after(5000, calls);
+    status.probe.mockResolvedValue(true);
+    await after(5000, 12);
+    expect(status.sync).toHaveBeenCalledTimes(1);
+    await after(30000, 13);
+    await after(30000, 14);
+    status.probe.mockResolvedValue(false);
+    await after(30000, 15);
+    await after(5000, 16);
+});
+it('notices a recovery after a 60 s outage within 5 s', async () => {
+    status.probe.mockResolvedValue(false);
+    mount();
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(status.sync).not.toHaveBeenCalled();
+    status.probe.mockResolvedValue(true);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(status.sync).toHaveBeenCalledTimes(1);
+});
+it('keeps the 30 s cadence when the API answers but sync fails', async () => {
+    status.sync.mockRejectedValue(new Error('409'));
+    mount();
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(status.sync).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(29999);
+    expect(status.probe).toHaveBeenCalledTimes(2);
+    expect(status.sync).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(status.sync).toHaveBeenCalledTimes(2);
+});
+it('counts the retry delay after a slow failed probe finishes', async () => {
+    let resolve!: (ok: boolean) => void;
+    status.probe.mockImplementation(
+        () => new Promise<boolean>((r) => (resolve = r)),
+    );
+    mount();
+    await vi.advanceTimersByTimeAsync(8000);
+    resolve(false);
+    await flush();
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(status.probe).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(status.probe).toHaveBeenCalledTimes(2);
+});
+it('never overlaps probes and runs one queued follow-up', async () => {
+    let resolve!: (ok: boolean) => void;
+    status.probe.mockImplementation(
+        () => new Promise<boolean>((r) => (resolve = r)),
+    );
+    mount();
+    window.dispatchEvent(new Event('offline'));
+    window.dispatchEvent(new Event('online'));
+    window.dispatchEvent(new Event('offline'));
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(status.probe).toHaveBeenCalledTimes(1);
+    // The queued follow-up (the online retry wins) runs at once.
+    resolve(false);
+    await flush();
+    expect(status.probe).toHaveBeenCalledTimes(2);
+    resolve(true);
+    await flush();
+    await flush();
+    expect(status.sync).toHaveBeenCalledTimes(1);
+    // Its success resets the cadence to 30 s.
+    status.probe.mockResolvedValue(true);
+    await vi.advanceTimersByTimeAsync(29999);
+    expect(status.probe).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(status.probe).toHaveBeenCalledTimes(3);
+});
+it('syncs an online event that arrives mid-probe without waiting 30 s', async () => {
+    let resolve!: (ok: boolean) => void;
+    status.probe.mockImplementation(
+        () => new Promise<boolean>((r) => (resolve = r)),
+    );
+    mount();
+    window.dispatchEvent(new Event('online'));
+    resolve(true);
+    await flush();
+    resolve(true);
+    await flush();
+    await flush();
+    expect(status.sync).toHaveBeenCalledTimes(1);
+});
+it('syncs at once when a plain probe succeeds after failures', async () => {
+    status.probe.mockResolvedValue(false);
+    mount();
+    await flush();
+    status.probe.mockResolvedValue(true);
+    window.dispatchEvent(new Event('offline'));
+    await flush();
+    await flush();
+    await flush();
+    expect(status.sync).toHaveBeenCalledTimes(1);
+});
+it('stops probing on logout', async () => {
+    const auth = mock.auth as { user: typeof mock.auth.user | null };
+    mount();
+    await flush();
+    auth.user = null;
+    await flush();
+    await vi.advanceTimersByTimeAsync(120000);
+    expect(status.probe).toHaveBeenCalledTimes(1);
 });
 it('lets an admin explicitly reconcile a collected cash record with a required reason', async () => {
     status.admin = true;
@@ -181,4 +322,72 @@ it('shows an empty pending list and handles a non-seller admin without preparing
     window.dispatchEvent(new Event('online'));
     await flush();
     expect(status.prepare).not.toHaveBeenCalled();
+});
+
+it('warns when the terminal clock is far off the main PC (#398)', async () => {
+    mount();
+    expect(root.querySelector('[data-testid="offline-clock-warning"]')).toBe(
+        null,
+    );
+    status.ready = false;
+    status.clockOffset = -45_000;
+    status.clockWarning = true;
+    await flush();
+    const warning = root.querySelector('[data-testid="offline-clock-warning"]');
+    expect(warning?.textContent).toContain('45 seconds off the main PC');
+    status.clockOffset = 300_000;
+    await flush();
+    expect(warning?.textContent).toContain('5 min off');
+});
+
+it("shows this browser's terminal id as the End-shift refusal names it (#454)", () => {
+    const terminalId = '3f2a1b4c-0000-4000-8000-00ab12cd34ef';
+    status.state = { terminalId };
+    mount();
+    const shown = root.querySelector('[data-testid="offline-terminal-id"]');
+    expect(shown?.textContent).toBe(
+        `Your terminal id ${offlineTerminalSuffix(terminalId)}`,
+    );
+    expect(shown?.textContent).toBe('Your terminal id 12CD34EF');
+});
+it('shows no terminal id before offline mode created one (#454)', () => {
+    mount();
+    expect(
+        root.querySelector('[data-testid="offline-terminal-id"]'),
+    ).toBeNull();
+});
+it('shows the id while a lease exists before the catalogue is ready (#454)', () => {
+    status.ready = false;
+    status.state = {
+        terminalId: '3f2a1b4c-0000-4000-8000-00ab12cd34ef',
+        lease: {},
+    };
+    mount();
+    expect(
+        root.querySelector('[data-testid="offline-terminal-id"]')?.textContent,
+    ).toBe('Your terminal id 12CD34EF');
+});
+
+it('measures the clock again on focus and when the tab becomes visible (#533)', () => {
+    mount();
+    window.dispatchEvent(new Event('focus'));
+    expect(status.remeasureClock).toHaveBeenCalledTimes(1);
+    const visibility = vi
+        .spyOn(document, 'visibilityState', 'get')
+        .mockReturnValue('hidden');
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(status.remeasureClock).toHaveBeenCalledTimes(1);
+    visibility.mockReturnValue('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(status.remeasureClock).toHaveBeenCalledTimes(2);
+    mock.auth.user = null as never;
+    window.dispatchEvent(new Event('focus'));
+    expect(status.remeasureClock).toHaveBeenCalledTimes(2);
+    visibility.mockRestore();
+});
+it('stops measuring on focus after unmount (#533)', () => {
+    mount();
+    app.unmount();
+    window.dispatchEvent(new Event('focus'));
+    expect(status.remeasureClock).not.toHaveBeenCalled();
 });

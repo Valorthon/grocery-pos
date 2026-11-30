@@ -22,16 +22,18 @@ import {
 } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { JwtModule, JwtService } from '@nestjs/jwt';
-import { getModelToken } from '@nestjs/mongoose';
+import { getConnectionToken, getModelToken } from '@nestjs/mongoose';
 import { Test } from '@nestjs/testing';
 import cookieParser from 'cookie-parser';
-import { Types } from 'mongoose';
+import { Types, type ClientSession } from 'mongoose';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { Roles } from './auth.decorator';
 import { JWTAuthGuard } from './guards/jwt.guard';
 import { RoleGuard } from './guards/role.guard';
 import { JWTStrategy } from './jwt.strategy';
+import { SessionLivenessService } from './session-liveness.service';
+import { User } from '../user/user.schema';
 import { RefreshToken } from './refresh-token/refresh-token.schema';
 import { RefreshTokenService } from './refresh-token/refresh-token.service';
 import { StepUpService } from './step-up/step-up.service';
@@ -190,6 +192,7 @@ describe('Auth session flow (e2e)', () => {
     const verifyOwnPassword = jest.fn();
     let stepUps: FakeStepUpModel;
     let audit: { record: jest.Mock };
+    const session = {} as ClientSession;
 
     function accessToken(expiresInS: number): string {
         const nowS = Math.floor(Date.now() / 1000);
@@ -235,7 +238,32 @@ describe('Auth session flow (e2e)', () => {
                     },
                 },
                 AuthService,
+                {
+                    provide: getConnectionToken(),
+                    useValue: {
+                        startSession: () =>
+                            Promise.resolve({
+                                withTransaction: (
+                                    run: (s: ClientSession) => Promise<unknown>,
+                                ) => run(session),
+                                endSession: () => Promise.resolve(),
+                            }),
+                    },
+                },
                 JWTStrategy,
+                SessionLivenessService,
+                {
+                    // Every user is active here; sessions are the fake
+                    // refresh-token model's (#480).
+                    provide: getModelToken(User.name),
+                    useValue: {
+                        findById: () => ({
+                            select: () => ({
+                                lean: () => Promise.resolve({ isActive: true }),
+                            }),
+                        }),
+                    },
+                },
                 CookieService,
                 RefreshTokenService,
                 {
@@ -875,6 +903,12 @@ describe('Auth session flow (e2e)', () => {
                     action: AuditAction.AUTH_REAUTH,
                     targetId: SELLER._id.toString(),
                 }),
+                session,
+            );
+            expect(stepUps.updateOne).toHaveBeenLastCalledWith(
+                expect.anything(),
+                expect.anything(),
+                { upsert: true, session },
             );
         });
 
@@ -914,8 +948,9 @@ describe('Auth session flow (e2e)', () => {
         });
 
         it('an ended session cannot step up', async () => {
+            // The access token of an ended session is refused outright (#480).
             const res = await reauth([sessionToken(new Types.ObjectId())]);
-            expect(res.status).toBe(403);
+            expect(res.status).toBe(401);
             expect(stepUps.rows).toEqual([]);
         });
 

@@ -55,6 +55,20 @@ export enum ErrorCode {
      * Nothing was reversed; open a shift first.
      */
     SHIFT_PAYOUT_NO_OPEN_SHIFT = 'SHIFT_005',
+    /** A drawer retry reused its key for different movement details. */
+    SHIFT_DRAWER_IDEMPOTENCY_MISMATCH = 'SHIFT_006',
+    /**
+     * The caller's open shift is bound to another terminal (#509): sales,
+     * offline leases, drawer movements and the cashier's own close work
+     * only from the browser that opened it. `details` is
+     * `ShiftOtherTerminalDetails`.
+     */
+    SHIFT_OTHER_TERMINAL = 'SHIFT_007',
+    /**
+     * The request has no valid `TERMINAL_ID_HEADER` (#509), e.g. a tab
+     * still running an older client: reload the page.
+     */
+    SHIFT_TERMINAL_REQUIRED = 'SHIFT_008',
 
     /** The caller is signed in but may not do this (generic 403). */
     FORBIDDEN = 'FORBIDDEN_001',
@@ -74,6 +88,12 @@ export enum ErrorCode {
      */
     OFFLINE_PENDING = 'OFFLINE_003',
     CONFLICT = 'CONFLICT_001',
+    /**
+     * Single-PC (#364): the request came from a browser tab still running a
+     * previous release (`WIRE_VERSION_HEADER` differs). 409, refused before
+     * the body is read; reload the page. Queued offline cash stays queued.
+     */
+    CLIENT_OUTDATED = 'CLIENT_001',
     /**
      * Any other 4xx the API refused with no more specific code (e.g. 405,
      * 413, 415). The response keeps the real HTTP status.
@@ -102,12 +122,20 @@ export enum ErrorCode {
     USER_SELF_DEACTIVATE = 'USER_007',
     /**
      * A sensitive account change (creating a user, resetting another
-     * user's password, a role change, a deactivation or a manager PIN
-     * change) needs a recent step-up: `POST /auth/reauth` with the caller's
+     * user's password, a role change, a deactivation or reactivation
+     * (#521) or a manager PIN change) needs a recent step-up: `POST /auth/reauth` with the caller's
      * own password, valid `STEP_UP_TTL_S` for this session (#310). A 403,
      * never a 401, so the client does not refresh and replay.
      */
     USER_REAUTH_REQUIRED = 'USER_008',
+    /**
+     * The account must change its temporary password first (#361): every
+     * route but the profile and `PATCH /users/me/password` is refused. A
+     * 403, never a 401.
+     */
+    USER_PASSWORD_CHANGE_REQUIRED = 'USER_009',
+    /** A required password change reused the temporary password (#361). */
+    USER_PASSWORD_UNCHANGED = 'USER_010',
 
     /**
      * Too many attempts on a rate-limited route (login, refresh, password
@@ -138,6 +166,28 @@ export enum ErrorCode {
  */
 export const REQUEST_ID_HEADER = 'X-Request-Id';
 
+/**
+ * The browser's stable terminal id (#509), sent by the client on
+ * `/shifts`, `/sales` and `/offline` requests only. An open shift is bound
+ * to the terminal that opened it (or, for a shift opened before #509, the
+ * first terminal that sells, leases offline or moves cash on it; closing
+ * checks but never binds). Never the editable terminal label.
+ */
+export const TERMINAL_ID_HEADER = 'x-terminal-id';
+/** What a terminal id looks like: a UUID or another opaque token. */
+export const TERMINAL_ID_PATTERN = /^[A-Za-z0-9-]{8,64}$/;
+
+/** `details` of a SHIFT_OTHER_TERMINAL error. */
+export interface ShiftOtherTerminalDetails {
+    /** The label of the terminal the shift is open on. */
+    terminal: string;
+}
+
+/** The owner-approved message for SHIFT_OTHER_TERMINAL (#509). */
+export function shiftOtherTerminalMessage(terminal: string): string {
+    return `Your shift is open on ${terminal}. Close it there, or ask an admin to force-close.`;
+}
+
 /** Body returned by the API's GlobalFilter for every error response. */
 export interface AppErrorResponse {
     statusCode: number;
@@ -165,17 +215,42 @@ export const APP_ERROR_RESPONSE_SHAPE: WireShape<AppErrorResponse> = {
     requestId: 'required',
 };
 
+/** One terminal that still holds an offline lease on the shift (#454). */
+export interface OfflinePendingTerminal {
+    /** Short terminal id: the last 8 characters of its id, upper case. */
+    terminal: string;
+    /** The terminal label an ADMIN saved on that device, when it sent one. */
+    label?: string;
+    /** When that terminal last took its lease (ISO). */
+    leasedAt: string;
+}
+
+export const OFFLINE_PENDING_TERMINAL_SHAPE: WireShape<OfflinePendingTerminal> =
+    {
+        terminal: 'required',
+        label: 'optional',
+        leasedAt: 'required',
+    };
+
+/** How a terminal id is shown in an OFFLINE_PENDING refusal (#454). */
+export function offlineTerminalSuffix(terminalId: string): string {
+    return terminalId.slice(-8).toUpperCase();
+}
+
 /**
  * `details` of an OFFLINE_PENDING close refusal (#143): how many terminals
  * (distinct terminal ids with an active offline lease on the shift) still
- * block the close. A count only, never terminal ids or labels.
+ * block the close, and which (#454): each one's short id, saved label and
+ * latest lease time, newest first. Never the full terminal id.
  */
 export interface OfflinePendingDetails {
     terminals: number;
+    blocking: OfflinePendingTerminal[];
 }
 
 export const OFFLINE_PENDING_DETAILS_SHAPE: WireShape<OfflinePendingDetails> = {
     terminals: 'required',
+    blocking: 'required',
 };
 
 /** Shape of every paginated list endpoint. */

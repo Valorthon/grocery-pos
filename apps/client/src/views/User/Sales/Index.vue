@@ -108,6 +108,14 @@
                     >
                 </p>
                 <p
+                    v-if="needsOpenShift"
+                    role="status"
+                    data-testid="sales-no-shift-notice"
+                    class="px-5 py-3 text-sm text-muted"
+                >
+                    {{ NO_SHIFT_NOTICE }}
+                </p>
+                <p
                     v-if="linkNotice"
                     role="status"
                     data-testid="sale-link-notice"
@@ -129,7 +137,9 @@
                     :items="serverItems"
                     :loading="loading"
                     :error="loadError"
-                    empty-text="No orders found"
+                    :empty-text="
+                        needsOpenShift ? 'No open shift' : 'No orders found'
+                    "
                     :items-length="totalItems"
                     row-click
                     row-hint="Press Enter to open the sale details"
@@ -174,6 +184,9 @@
                         data-testid="not-official-receipt"
                     >
                         This is not an official receipt.
+                    </p>
+                    <p class="text-xs text-muted" data-testid="non-vat-notice">
+                        {{ NON_VAT_NOTICE }}
                     </p>
                     <header class="space-y-2">
                         <p
@@ -280,6 +293,14 @@
                                         @click="copyId"
                                         ><Copy class="w-4 h-4"
                                     /></BaseButton>
+                                    <span
+                                        v-if="selectedSale.offlineNumber"
+                                        class="text-muted"
+                                        data-testid="sale-offline-number"
+                                        >Offline #{{
+                                            selectedSale.offlineNumber
+                                        }}</span
+                                    >
                                 </div>
                                 <code
                                     class="block break-all text-xs text-muted"
@@ -559,8 +580,15 @@
                         class="text-xs text-muted"
                         data-testid="payout-own-shift"
                     >
-                        {{ formatCurrency(reversalCash) }} cash is paid back out
-                        of the drawer of the shift this sale was rung in.
+                        <template v-if="authStore.isAdmin"
+                            >{{ formatCurrency(reversalCash) }} cash is paid
+                            back out of the drawer of the shift this sale was
+                            rung in.</template
+                        >
+                        <template v-else
+                            >{{ formatCurrency(reversalCash) }} cash is paid
+                            back out of your drawer.</template
+                        >
                     </p>
                     <template v-else>
                         <p
@@ -632,6 +660,14 @@
                             <BaseButton
                                 variant="outline"
                                 class="min-h-11 sm:ml-auto"
+                                :disabled="!summaryReceipt"
+                                data-testid="sale-view-summary"
+                                @click="isSummaryOpen = true"
+                                >View sale summary</BaseButton
+                            >
+                            <BaseButton
+                                variant="outline"
+                                class="min-h-11"
                                 data-testid="sale-close"
                                 @click="isDialogOpen = false"
                                 >Close</BaseButton
@@ -642,6 +678,13 @@
             </BaseModal>
         </PageFrame>
     </div>
+    <ReceiptModal
+        v-model="isSummaryOpen"
+        review
+        :receipt="summaryReceipt"
+        :offline-number="selectedSale?.offlineNumber ?? null"
+        :notice="summaryNotice"
+    />
     <ManagerOverrideDialog
         v-model="isApprovalOpen"
         :request="approvalRequest"
@@ -652,6 +695,7 @@
 </template>
 
 <script setup lang="ts">
+import { NON_VAT_NOTICE } from '@/utils/tax-notice';
 import {
     formatQuantity,
     quantityAmount,
@@ -667,6 +711,8 @@ import PageFrame from '@/components/ui/PageFrame.vue';
 import { Copy, Plus } from '@lucide/vue';
 import api from '@/axios';
 import { useOfflineStore } from '@/stores/offline';
+import ReceiptModal from '@/components/User/Sales/ReceiptModal.vue';
+import { saleSummaryReceipt } from '@/components/User/Sales/receipt';
 import ManagerOverrideDialog from '@/components/User/Sales/ManagerOverrideDialog.vue';
 import { useManagerApproval } from '@/composables/useManagerApproval';
 
@@ -709,6 +755,7 @@ import {
     ReversalType,
     type ReverseSaleRequest,
     Role,
+    type Receipt,
     type SaleLine,
     type SaleReversalView,
     type SaleRow,
@@ -722,10 +769,13 @@ import {
 import { paymentLabel, tenderLabel } from '@/components/User/Sales/checkout';
 import { useAuthStore } from '@/stores/auth';
 import { Color, useUIStore } from '@/stores/ui';
+import { useShiftStore } from '@/stores/shift';
 
 /** The ledger fields of a sale that explain its total (centavos). */
 interface SaleTotals {
     offline?: boolean;
+    /** The offline summary's number, on synced offline sales (#416). */
+    offlineNumber?: string;
     soldAt?: string;
     stockShortfall?: boolean;
     lateOffline?: boolean;
@@ -771,6 +821,17 @@ const {
 } = useManagerApproval();
 
 const uiStore = useUIStore();
+const shiftStore = useShiftStore();
+
+/**
+ * A non-admin without an open shift reads no sales, not even by number
+ * (#526): say why the list is empty instead of "No orders found" (#531).
+ */
+const NO_SHIFT_NOTICE =
+    'Open a shift to see your sales or find a sale by its number.';
+const needsOpenShift = computed(
+    () => !authStore.isAdmin && shiftStore.loaded && !shiftStore.activeShift,
+);
 const canSell = computed(() => authStore.hasRole(Role.Seller));
 
 const router = useRouter();
@@ -946,11 +1007,14 @@ const {
     (result) => {
         serverItems.value = result.data.data.map((sale) => ({
             id: sale._id,
-            saleNumber: saleNumber(sale._id),
+            saleNumber: sale.offlineNumber
+                ? `${saleNumber(sale._id)} · Offline #${sale.offlineNumber}`
+                : saleNumber(sale._id),
             cashier: sale.cashier?.name ?? 'N/A',
             amount: formatCurrency(sale.amount ?? 0),
             totals: {
                 offline: sale.offline,
+                offlineNumber: sale.offlineNumber,
                 soldAt: sale.soldAt,
                 stockShortfall: sale.stockShortfall,
                 lateOffline: sale.lateOffline,
@@ -1057,7 +1121,8 @@ async function copyId() {
     }
 }
 
-// Whole-sale reversals require manager approval; sellers see only their own current-shift sales.
+// Whole-sale reversals require manager approval; a seller may reverse any
+// cashier's sale from the last 30 days, found by its number (#526).
 const canReverse = computed(
     () =>
         !useOfflineStore().offline &&
@@ -1195,6 +1260,13 @@ async function confirmReversal() {
     const reason = reversalReason.value.trim();
     if (!type || !canConfirmReversal.value || reversing.value) return;
 
+    // A cashier's reversal is paid from their own shift, only on the
+    // terminal it is bound to, GCash-only included (#509, #526): say so
+    // before asking a manager.
+    if (!authStore.isAdmin && shiftStore.otherTerminalNotice) {
+        uiStore.queueMessage(Color.ERROR, shiftStore.otherTerminalNotice);
+        return;
+    }
     reversing.value = true;
     const action = type === ReversalType.VOID ? 'void' : 'refund';
     try {
@@ -1232,6 +1304,8 @@ async function confirmReversal() {
         ) {
             await loadPayoutShifts(true);
         }
+        if (code === ErrorCode.SHIFT_OTHER_TERMINAL)
+            shiftStore.onShiftRefusal(error);
         uiStore.queueMessage(
             Color.ERROR,
             apiErrorMessages(error, `Could not ${action} the sale`),
@@ -1241,7 +1315,44 @@ async function confirmReversal() {
     }
 }
 
+/** The sale summary reopened from Sale Details (#417). */
+const isSummaryOpen = ref(false);
+
+/**
+ * The selected sale's summary, built from the server's sale and its
+ * loaded lines only; null until the lines are in (#417).
+ */
+const summaryReceipt = computed<Receipt | null>(() => {
+    const sale = selectedSale.value;
+    const row = selectedRow.value;
+    if (!sale || !row || detailsLoading.value || detailsError.value)
+        return null;
+    return saleSummaryReceipt({
+        id: row.id,
+        cashierName: row.cashier,
+        occurredAt: sale.soldAt ?? sale.createdAt,
+        status: sale.status,
+        paymentType: sale.paymentType,
+        referenceNumber: sale.referenceNumber,
+        tenders: sale.tenders,
+        changeGiven: sale.changeGiven,
+        amount: sale.amount,
+        discount: sale.discount,
+        storeIdentity: sale.storeIdentity,
+        lines: details.value,
+    });
+});
+
+/** A reversed sale's summary says so above the paper. */
+const summaryNotice = computed(() => {
+    const reversal = selectedSale.value?.reversal;
+    return reversal
+        ? `${reversedLabel(reversal.type)} on ${receiptDate(reversal.at)}.`
+        : null;
+});
+
 async function showDetails(row: SaleListRow) {
+    isSummaryOpen.value = false;
     cancelReversal();
     selectedId.value = row.id;
     selectedSale.value = row.totals;

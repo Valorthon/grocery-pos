@@ -138,6 +138,7 @@ describe('Product route access by role (e2e)', () => {
         update: jest.fn(realUpdate),
         getAll: jest.fn().mockResolvedValue({ data: [], totalItems: 0 }),
         addMany: jest.fn().mockResolvedValue(undefined),
+        withSellableStock: jest.fn(async (product: unknown) => product),
     };
 
     function call(route: Route, roles: Role[]): Promise<Response> {
@@ -290,8 +291,8 @@ describe('Product route access by role (e2e)', () => {
     });
 
     describe('names are stored as typed (#15)', () => {
-        it('passes a 50-character name with &, < and > to the service unchanged', async () => {
-            const name = `m&m's <3 a>b `
+        it('passes a 50-character name with & and other allowed symbols to the service unchanged', async () => {
+            const name = `m&m's (3) a/b `
                 .repeat(4)
                 .slice(0, STRING_LIMITS.PRODUCT_NAME - 1)
                 .concat('x');
@@ -303,16 +304,28 @@ describe('Product route access by role (e2e)', () => {
                 'POST',
                 '/products/bulk',
                 {
-                    newProducts: [
-                        { name: `  ${name.toUpperCase()} `, price: 1 },
-                    ],
+                    newProducts: [{ name: `  ${name} `, price: 1 }],
                 },
             );
 
             expect(res.status).toBe(201);
             expect(service.addMany).toHaveBeenCalledWith(expect.anything(), {
-                newProducts: [{ name, price: 1 }],
+                newProducts: [{ name: name.toUpperCase(), price: 1 }],
             });
+        });
+
+        it('refuses emoji and < > in a new name (#483)', async () => {
+            service.addMany.mockClear();
+            for (const name of ['QA 🍎 APPLE', 'A<B>']) {
+                const res = await harness.call(
+                    caller(Role.Restocker),
+                    'POST',
+                    '/products/bulk',
+                    { newProducts: [{ name, price: 1 }] },
+                );
+                expect(res.status).toBe(400);
+            }
+            expect(service.addMany).not.toHaveBeenCalled();
         });
 
         it('searches for the text as typed', async () => {
@@ -321,11 +334,27 @@ describe('Product route access by role (e2e)', () => {
             const res = await harness.call(
                 caller(Role.Seller),
                 'GET',
-                `/products/matches?name=${encodeURIComponent('M&M')}`,
+                `/products/matches?name=${encodeURIComponent('m&M')}`,
             );
 
             expect(res.status).toBe(200);
-            expect(service.getMatches).toHaveBeenCalledWith({ name: 'm&m' });
+            expect(service.getMatches).toHaveBeenCalledWith({ name: 'M&M' });
+        });
+
+        it('passes the register stock flag as a boolean (#482)', async () => {
+            service.getMatches.mockClear();
+
+            const res = await harness.call(
+                caller(Role.Seller),
+                'GET',
+                '/products/matches?name=MILK&withStock=true',
+            );
+
+            expect(res.status).toBe(200);
+            expect(service.getMatches).toHaveBeenCalledWith({
+                name: 'MILK',
+                withStock: true,
+            });
         });
     });
 
@@ -367,7 +396,7 @@ describe('Product route access by role (e2e)', () => {
 
             expect(res.status).toBe(201);
             expect(service.addMany).toHaveBeenCalledWith(expect.anything(), {
-                newProducts: [{ name: 'milk', price: 1, EAN: '036000291452' }],
+                newProducts: [{ name: 'MILK', price: 1, EAN: '036000291452' }],
             });
         });
 
@@ -445,6 +474,24 @@ describe('Product route access by role (e2e)', () => {
         const bad = await call(
             { ...lookup, path: `/products/${EAN}?includeArchived=yes` },
             [Role.Adjuster],
+        );
+        expect(bad.status).toBe(400);
+    });
+
+    it('adds stock only when the register asks withStock=true (#422)', async () => {
+        const lookup = ROUTES[ROUTES.length - 1];
+        service.withSellableStock.mockClear();
+        await call({ ...lookup, path: `/products/${EAN}` }, [Role.Seller]);
+        expect(service.withSellableStock).not.toHaveBeenCalled();
+        const res = await call(
+            { ...lookup, path: `/products/${EAN}?withStock=true` },
+            [Role.Seller],
+        );
+        expect(res.status).toBe(200);
+        expect(service.withSellableStock).toHaveBeenCalledTimes(1);
+        const bad = await call(
+            { ...lookup, path: `/products/${EAN}?withStock=1` },
+            [Role.Seller],
         );
         expect(bad.status).toBe(400);
     });
