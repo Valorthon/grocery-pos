@@ -959,7 +959,9 @@ requestId}`. A 5xx never carries details or internals.
   (API) and `role-pages` (client) specs keep it in step.
 - Denominations are unchanged. Shift In refuses a ₱0/empty float with an
   inline reason. `BillCountInput` counts on input, flags bad entries inline
-  and reports them via `v-model:invalid`.
+  and reports them via `v-model:invalid`. Only its count fields are Tab
+  stops (#558): − and + are `tabindex="-1"` (still 44px, clickable), and
+  ↑/↓ in a field add/remove one piece (floor 0).
 - Toasts (#85): top-right in the admin layout; bottom-center in the seller
   layout (`uiStore.toastPlacement`, set by `SellerLayout`). On the
   register (`uiStore.registerToast`, set by `Sell.vue`;

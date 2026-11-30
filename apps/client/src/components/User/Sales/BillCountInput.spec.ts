@@ -236,6 +236,49 @@ describe('BillCountInput (issue #25)', () => {
         expect(field('500').value).toBe('');
         expect(invalid.value).toBe(false);
     });
+
+    describe('keyboard (#558)', () => {
+        function key(id: string, k: string): KeyboardEvent {
+            const ev = new KeyboardEvent('keydown', {
+                key: k,
+                bubbles: true,
+                cancelable: true,
+            });
+            field(id).dispatchEvent(ev);
+            return ev;
+        }
+
+        it('keeps − and + out of the Tab order', async () => {
+            await mount({ '1000': 2 });
+            const buttons = document.querySelectorAll<HTMLButtonElement>(
+                '[data-testid^="count-minus-"], [data-testid^="count-plus-"]',
+            );
+            expect(buttons.length).toBeGreaterThan(0);
+            for (const b of buttons) expect(b.tabIndex).toBe(-1);
+            expect(field('1000').tabIndex).toBe(0);
+        });
+
+        it('↑ adds one and ↓ removes one, emitting the counts', async () => {
+            const { counts } = await mount();
+            expect(key('200', 'ArrowUp').defaultPrevented).toBe(true);
+            await flush();
+            key('200', 'ArrowUp');
+            await flush();
+            expect(counts.value['200']).toBe(2);
+            expect(field('200').value).toBe('2');
+            expect(key('200', 'ArrowDown').defaultPrevented).toBe(true);
+            await flush();
+            expect(counts.value['200']).toBe(1);
+        });
+
+        it('↓ stops at 0', async () => {
+            const { counts } = await mount();
+            key('200', 'ArrowDown');
+            await flush();
+            expect(counts.value['200']).toBeUndefined();
+            expect(field('200').value).toBe('');
+        });
+    });
 });
 
 describe('countsError', () => {
