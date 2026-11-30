@@ -367,6 +367,20 @@ describe('SellerLayout sidebar (issue #26)', () => {
         );
     });
 
+    it('Alt+M from lg falls back to the first sidebar item without a current link (#556)', async () => {
+        media = stubMatchMedia(true);
+        signIn('u1');
+        await mountAt('/seller/register');
+        for (const el of sidebar().querySelectorAll('[aria-current]'))
+            el.removeAttribute('aria-current');
+
+        altM();
+        await flush();
+        expect(document.activeElement).toBe(
+            sidebar().querySelector('a, button'),
+        );
+    });
+
     it('Alt+M below lg opens the drawer; the menu button shows the key (#556)', async () => {
         media = stubMatchMedia(false);
         signIn('u1');

@@ -864,7 +864,9 @@ requestId}`. A 5xx never carries details or internals.
   link), Alt+K shortcuts list. Matched on `event.code`; never Alt+D/E/F.
   They work from text fields, first press only, default prevented, and do
   nothing (not prevented) where the button wouldn't work. Each button has
-  a `KeyHint` (hidden below `sm`) and `aria-keyshortcuts`. In Complete Payment (#324) the
+  a `KeyHint` (hidden below `sm`) and `aria-keyshortcuts`. Over the
+  tender sheet an applicable Alt key closes it first, as F2/F4 do.
+  In Complete Payment (#324) the
   methods are a `radiogroup` (roving tabindex, ←/→ move and select, no
   wrap) and F1 Cash, F3 GCash, F6 Split work anywhere in the dialog
   (default prevented, `KeyHint` from `sm`, `aria-keyshortcuts`), focusing

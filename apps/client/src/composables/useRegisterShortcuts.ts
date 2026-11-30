@@ -61,7 +61,7 @@ export const REGISTER_KEY_LABELS: Record<keyof typeof REGISTER_KEYS, string> = {
     CASH_IN: 'Cash In',
     CASH_DROP: 'Cash Drop',
     END_SHIFT: 'End shift',
-    MENU: 'Menu',
+    MENU: 'Seller menu',
     SHORTCUTS: 'Keyboard shortcuts',
 };
 

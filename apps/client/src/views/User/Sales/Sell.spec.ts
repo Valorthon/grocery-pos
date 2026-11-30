@@ -2710,6 +2710,63 @@ describe('Sell below lg: sticky footer and tender sheet (#26)', () => {
         return /\b(min-)?h-11\b/.test(c) && /\b(min-)?w-11\b/.test(c);
     }
 
+    it('Alt+V over the sheet closes it, then asks to void (#556)', async () => {
+        withTicket();
+        mount();
+        openButton().click();
+        await flush();
+        expect(sheetOpen()).toBe(true);
+
+        const event = new KeyboardEvent('keydown', {
+            key: 'v',
+            code: 'KeyV',
+            altKey: true,
+            bubbles: true,
+            cancelable: true,
+        });
+        (document.activeElement ?? document.body).dispatchEvent(event);
+        await flush();
+        expect(event.defaultPrevented).toBe(true);
+        expect(sheetOpen()).toBe(false);
+        expect(dialog('Void this ticket')).not.toBeNull();
+    });
+
+    it('Alt+U over the sheet closes it and undoes; without Undo the sheet stays (#556)', async () => {
+        withTicket();
+        mount();
+        const altU = async () => {
+            const event = new KeyboardEvent('keydown', {
+                key: 'u',
+                code: 'KeyU',
+                altKey: true,
+                bubbles: true,
+                cancelable: true,
+            });
+            (document.activeElement ?? document.body).dispatchEvent(event);
+            await flush();
+            return event;
+        };
+        openButton().click();
+        await flush();
+        expect((await altU()).defaultPrevented).toBe(false);
+        expect(sheetOpen()).toBe(true);
+
+        useTenderClose();
+        await clickButton(buttonNamed('Remove milk'));
+        openButton().click();
+        await flush();
+        expect(sheetOpen()).toBe(true);
+        await altU();
+        expect(sheetOpen()).toBe(false);
+        expect(cartNames()).toEqual(['2x milk', '1x mints']);
+
+        function useTenderClose() {
+            document.dispatchEvent(
+                new KeyboardEvent('keydown', { key: 'Escape' }),
+            );
+        }
+    });
+
     it('shows the total in a footer, with the tender panel out of the page', async () => {
         withMilkOnTicket();
         mount();

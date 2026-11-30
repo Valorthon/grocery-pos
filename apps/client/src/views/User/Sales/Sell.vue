@@ -1787,42 +1787,56 @@ useRegisterShortcuts(
             await backToTicket();
             focusLineQuantity();
         },
-        // Alt + letter (#556): each only where its button would work.
+        // Alt + letter (#556): each only where its button would work; over
+        // the tender sheet (below lg) it closes the sheet first, as F2/F4.
         [REGISTER_KEYS.PARK]: {
-            run: openPark,
+            run: async () => {
+                await backToTicket();
+                openPark();
+            },
             when: () =>
                 !isTicketLocked.value &&
                 cartStore.items.length > 0 &&
                 !!shiftStore.activeShift,
         },
         [REGISTER_KEYS.PARKED]: {
-            run: () => {
+            run: async () => {
+                await backToTicket();
                 parkedOpen.value = true;
             },
             when: () => !isTicketLocked.value,
         },
         [REGISTER_KEYS.VOID]: {
-            run: voidTicket,
+            run: async () => {
+                await backToTicket();
+                void voidTicket();
+            },
             when: () => !isTicketLocked.value && cartStore.items.length > 0,
         },
         [REGISTER_KEYS.UNDO]: {
-            run: undoRemove,
+            run: async () => {
+                await backToTicket();
+                undoRemove();
+            },
             when: () => !isTicketLocked.value && undo.value !== null,
         },
         [REGISTER_KEYS.CASH_IN]: {
-            run: () => {
+            run: async () => {
+                await backToTicket();
                 shiftStore.drawerAction = DrawerMovementType.CASH_IN;
             },
             when: () => !!shiftStore.activeShift,
         },
         [REGISTER_KEYS.CASH_DROP]: {
-            run: () => {
+            run: async () => {
+                await backToTicket();
                 shiftStore.drawerAction = DrawerMovementType.CASH_DROP;
             },
             when: () => !!shiftStore.activeShift,
         },
         [REGISTER_KEYS.END_SHIFT]: {
-            run: () => {
+            run: async () => {
+                await backToTicket();
                 shiftStore.shiftOutOpen = true;
             },
             when: () => !!shiftStore.activeShift,
