@@ -200,7 +200,13 @@
                                                 : 'border-transparent'
                                         "
                                         @focus="emit('select', item.product)"
-                                        @keydown="burst.onKeydown"
+                                        @keydown="
+                                            onQtyKeydown(
+                                                $event,
+                                                item.product,
+                                                item.unit,
+                                            )
+                                        "
                                         @blur="
                                             burst.flush();
                                             emit('qty-commit', item.product);
@@ -323,6 +329,7 @@ import {
     unitLabel,
 } from '@grocery-pos/contracts';
 import type { CartItem } from '@/stores/cart';
+import type { UnitOfMeasure } from '@grocery-pos/contracts';
 import { createQtyBurst } from './qty-burst';
 import { REGISTER_KEYS } from '@/composables/useRegisterShortcuts';
 import { formatCurrency as currency } from '@/utils/currency';
@@ -353,6 +360,10 @@ const emit = defineEmits<{
     /** A scanner burst while this line's quantity had the focus (#323). */
     'qty-scan': [product: string, code: string];
     'qty-cancel': [product: string];
+    /** A non-digit printable key: it goes to the scan box (#549). */
+    'qty-leave': [product: string, key: string];
+    /** Delete in a quantity removes the line (#549). */
+    'qty-delete': [product: string];
     remove: [product: string];
     undo: [];
 }>();
@@ -360,4 +371,30 @@ const burst = createQtyBurst((input, code) => {
     const product = input.dataset.product;
     if (product) emit('qty-scan', product, code);
 });
+
+/**
+ * A quantity field's keys (#549): the scan burst first (#323); Delete
+ * removes the line; a printable key that isn't a digit (or `.` in a KG/L
+ * weight) goes to the scan box, leaving the quantity unchanged.
+ */
+function onQtyKeydown(
+    event: KeyboardEvent,
+    product: string,
+    unit: UnitOfMeasure | undefined,
+) {
+    burst.onKeydown(event);
+    if (event.defaultPrevented) return;
+    if (event.isComposing || event.ctrlKey || event.altKey || event.metaKey)
+        return;
+    if (event.key === 'Delete') {
+        if (event.repeat) return;
+        event.preventDefault();
+        emit('qty-delete', product);
+        return;
+    }
+    if (event.key.length !== 1 || /^\d$/.test(event.key)) return;
+    if (event.key === '.' && quantityScale(unit) === 1000) return;
+    event.preventDefault();
+    emit('qty-leave', product, event.key);
+}
 </script>

@@ -162,6 +162,8 @@
                 @qty-enter="onQtyEnter"
                 @qty-scan="onQtyScan"
                 @qty-cancel="cancelQuantity"
+                @qty-leave="onQtyLeave"
+                @qty-delete="onQtyDelete"
                 @remove="removeWithTrash"
                 @undo="undoRemove"
             />
@@ -737,13 +739,38 @@ function onQtyScan(product: string, code: string) {
     void onScanSubmit(qtyEls.get(product) ?? null, true);
 }
 
-/** Escape: back to the line's quantity, and the focus to the line. */
-function cancelQuantity(product: string) {
+/** Drops a typed quantity: the field shows the line's quantity again. */
+function discardQuantity(product: string) {
     delete qtyDrafts[product];
     const qty = qtyEls.get(product);
     const item = cartStore.items.find((i) => i.product === product);
     if (qty && item) qty.value = quantityInput(item.quantity, item.unit);
-    lineEls.get(product)?.focus({ preventScroll: true });
+}
+
+/** Escape (#549): the typed quantity is dropped, the focus goes to the scan box. */
+function cancelQuantity(product: string) {
+    discardQuantity(product);
+    scanInput.value?.focus();
+}
+
+/**
+ * A letter, `*` or other non-digit key in a quantity (#549): the
+ * quantity is left as it was and the key goes to the scan box, so the
+ * next search just works.
+ */
+async function onQtyLeave(product: string, key: string) {
+    discardQuantity(product);
+    searchQuery.value += key;
+    const box = scanInput.value;
+    box?.focus();
+    await nextTick();
+    const end = box?.value.length ?? 0;
+    box?.setSelectionRange(end, end);
+}
+
+/** Delete in a quantity (#549): removes the line, with the usual Undo. */
+function onQtyDelete(product: string) {
+    removeLine(product, true);
 }
 
 /** F4: the selected line's quantity, else the last line's. */
@@ -1223,7 +1250,7 @@ function addProduct(product: ProductView, quantity: number, submitted: string) {
         focusIsScanOrMatches() ||
         (from !== null && document.activeElement === from);
     resetQuery(submitted);
-    if (canRefocus) void refocusScanBoxAfterAdd(product._id);
+    if (canRefocus) void focusQuantityAfterAdd(product._id, from);
 }
 
 function qtyFields(): Element[] {
@@ -1242,26 +1269,34 @@ function focusIsScanOrMatches(): boolean {
 }
 
 /**
- * After an add (#421, supersedes #323): the scan box keeps (or, after a
- * match pick, takes back) the focus and the line stays selected, so the
- * next text goes to the box; F4 edits the selected line's quantity. Not
- * while a modal is open or the ticket is locked.
+ * After an add (#549, supersedes #421): the new or incremented line is
+ * selected and its quantity takes the focus with the value selected, so
+ * digits replace it; Enter or Escape go back to the scan box, and any
+ * other printable key moves there with that key typed. Not while a modal
+ * is open or the ticket is locked.
  */
-async function refocusScanBoxAfterAdd(product: string) {
+async function focusQuantityAfterAdd(product: string, from: Element | null) {
     await nextTick();
     if (anyModalOpen.value || isTicketLocked.value) return;
     if (selectedLine.value !== product) return;
     const active = document.activeElement;
-    // Only a focus that is gone (the match unmounted) or still in the box.
-    if (
-        active &&
-        active !== document.body &&
-        active !== scanInput.value &&
-        active.isConnected &&
-        !qtyFields().includes(active)
-    )
+    // Only a focus that is gone (the match unmounted), in the empty box
+    // (text typed during a slow lookup stays there) or in the quantity
+    // the scan was typed in.
+    const free =
+        !active ||
+        active === document.body ||
+        !active.isConnected ||
+        (active === scanInput.value && searchQuery.value === '') ||
+        (active === from && qtyFields().includes(active));
+    if (!free) return;
+    const qty = qtyEls.get(product);
+    if (!qty) {
+        scanInput.value?.focus();
         return;
-    scanInput.value?.focus();
+    }
+    qty.focus();
+    qty.select();
 }
 
 // ---- Discount actions
