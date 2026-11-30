@@ -734,7 +734,7 @@ function onQtyEnter(product: string) {
 function onQtyScan(product: string, code: string) {
     commitQuantity(product);
     searchQuery.value = code;
-    void onScanSubmit(qtyEls.get(product) ?? null);
+    void onScanSubmit(qtyEls.get(product) ?? null, true);
 }
 
 /** Escape: back to the line's quantity, and the focus to the line. */
@@ -1056,8 +1056,7 @@ async function onScanSubmit(source: Element | null = null, scanned = false) {
     const barcode = isBarcode(query);
     cancelPendingSearch();
     if (barcode) {
-        const outcome = await lookUpBarcode(query, qty, submitted);
-        if (outcome === 'failed' && scanned) selectScannedMiss(submitted);
+        const outcome = await lookUpBarcode(query, qty, submitted, scanned);
         if (outcome !== 'missing') return;
         // Retyped while the lookup ran: the live search for the new text
         // must not be cancelled by a search for the old one.
@@ -1119,6 +1118,7 @@ async function lookUpBarcode(
     EAN: string,
     qty: number,
     submitted: string,
+    scanned = false,
 ): Promise<'added' | 'missing' | 'failed'> {
     const basket = cartStore.items;
     try {
@@ -1149,6 +1149,7 @@ async function lookUpBarcode(
             return 'missing';
         }
         showFeedback('error', 'Could not look up that code');
+        if (scanned) selectScannedMiss(submitted);
         return 'failed';
     }
 }
@@ -1648,7 +1649,7 @@ useRegisterShortcuts(
 function onReceiptScan(code: string) {
     onNewSale();
     searchQuery.value = code;
-    void onScanSubmit();
+    void onScanSubmit(null, true);
 }
 
 onMounted(() => {

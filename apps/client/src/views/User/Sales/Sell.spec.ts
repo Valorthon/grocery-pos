@@ -651,6 +651,18 @@ describe('Sell receipt on screen (issue #22 review, decision 2026-09-25)', () =>
         expect(document.activeElement).toBe(input());
     });
 
+    it('selects an unknown code scanned on the receipt (#545)', async () => {
+        await completeSale();
+        for (const digit of '4006381333931') await press(digit);
+        await press('Enter');
+        await settleTransitions();
+        expect(dialog('Transaction Complete')).toBeNull();
+        expect(input().value).toBe('4006381333931');
+        expect(document.activeElement).toBe(input());
+        expect(input().selectionStart).toBe(0);
+        expect(input().selectionEnd).toBe(13);
+    });
+
     it('keeps Next Sale and Escape closing it', async () => {
         await completeSale();
         await clickButton(buttonNamed('Next Sale'));
@@ -3459,11 +3471,14 @@ describe('Sell add keeps the scan box focus (#421); F4 edits the quantity (#323)
         expect(cartNames()).toEqual([]);
         expect(document.activeElement).toBe(input());
 
+        // A scanned miss from a quantity field selects the code in the
+        // scan box instead, so the next scan replaces it (#545).
         await scanAndEdit(MILK.EAN);
         await burst('4006381333931');
         expect(cartNames()).toEqual(['1x milk']);
-        expect(document.activeElement).toBe(qtyInputs()[0]);
         expect(text('scan-alert')).toContain('Could not look up');
+        expect(document.activeElement).toBe(input());
+        expect(selectedAll(input())).toBe(true);
     });
 });
 
@@ -3571,6 +3586,30 @@ describe('Sell a scanned miss selects the code (#545)', () => {
         input().value = '';
         await wedge(MILK.EAN, 20);
         expect(cartNames()).toEqual(['1x milk']);
+    });
+
+    it('forgets a burst whose Enter brought no submit', async () => {
+        serveMissing();
+        mount();
+        input().focus();
+        for (const k of UNKNOWN) {
+            input().dispatchEvent(
+                new KeyboardEvent('keydown', { key: k, bubbles: true }),
+            );
+            input().value += k;
+            input().dispatchEvent(new Event('input'));
+            await vi.advanceTimersByTimeAsync(20);
+        }
+        // The Enter is swallowed: no submit follows it.
+        input().dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+        );
+        await vi.advanceTimersByTimeAsync(1000);
+        await pressEnter(); // a later click on Enter / Scan
+        await vi.advanceTimersByTimeAsync(300);
+        await flush();
+        expect(text('scan-alert')).toContain(`Barcode "${UNKNOWN}" not found`);
+        expect(selectedAll()).toBe(false);
     });
 
     it('selects a scanned code whose lookup failed', async () => {

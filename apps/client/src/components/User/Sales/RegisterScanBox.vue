@@ -147,6 +147,8 @@ function onDown(event: KeyboardEvent) {
 let run = 0;
 let last = 0;
 let scanned = false;
+/** When the burst's Enter came: its submit must follow at once. */
+let enterAt = 0;
 
 function trackBurst(event: KeyboardEvent) {
     if (event.repeat) return;
@@ -154,9 +156,11 @@ function trackBurst(event: KeyboardEvent) {
     const fast = now - last <= SCAN_KEY_INTERVAL_MS;
     if (event.key === 'Enter') {
         scanned = run >= 8 && fast;
+        enterAt = now;
         run = 0;
         return;
     }
+    scanned = false;
     if (/^\d$/.test(event.key) && !event.isComposing) {
         run = fast ? run + 1 : 1;
     } else {
@@ -166,7 +170,8 @@ function trackBurst(event: KeyboardEvent) {
 }
 
 function onSubmit() {
-    const wasScanned = scanned;
+    const wasScanned =
+        scanned && performance.now() - enterAt <= SCAN_KEY_INTERVAL_MS;
     scanned = false;
     emit('submit', wasScanned);
 }

@@ -871,11 +871,14 @@ requestId}`. A 5xx never carries details or internals.
 - `BaseModal` is a labelled `role=dialog`; `modal-stack.ts` owns Escape
   (topmost only), the focus trap, `inert` background, scroll lock and focus
   return. The scan box takes the focus back after clicks and modals.
-- A scanned miss (#545): when a scanner burst in the scan box (at least 8
-  digits `SCAN_KEY_INTERVAL_MS` apart, then Enter, `RegisterScanBox`)
-  finds nothing ("not found", "No item matching", or "Could not look up
-  that code"), the whole box text is selected, so the next scan replaces
-  it. A typed miss keeps its text unselected; "N items match…" is unchanged.
+- A scanned miss (#545): a scanner burst (at least 8 digits, our choice as
+  the shortest code is EAN-8, each `SCAN_KEY_INTERVAL_MS` apart, then Enter
+  with its submit right after, `RegisterScanBox`) that finds nothing ("not
+  found", "No item matching", or "Could not look up that code") selects the
+  whole scan box text, so the next scan replaces it. Bursts from a quantity
+  field (`qty-burst.ts`) and from the sale summary count as scans; the focus
+  then moves to the scan box. A typed miss keeps its text unselected; "N
+  items match…" is unchanged.
 - While a receipt shows, a stray Enter does nothing and a scan starts the
   next sale with that item.
 - Void Ticket asks first, with lines and units ("Void this ticket (2
@@ -888,7 +891,7 @@ requestId}`. A 5xx never carries details or internals.
   incremented line (#421, owner decision 2026-11-21, supersedes #323's
   rule). F4 focuses the selected line's quantity with its value selected;
   Enter commits and returns to the scan box, Escape cancels; a failed add
-  moves no focus. In a quantity field every digit is held back (`qty-burst.ts`)
+  moves no focus (except a scanned miss, #545). In a quantity field every digit is held back (`qty-burst.ts`)
   and typed after 200 ms without another; a held run of a valid
   EAN-13/UPC-A/EAN-8 (check digit) at most 200 ms apart, then Enter, is
   a scan: the typed quantity is committed (a refused one keeps its error)
