@@ -477,7 +477,7 @@ it('rejects a fabricated proof, wrong owner, changed product and invalid timesta
     ).toBe(409);
     expect(await stockOf(db, product)).toBe(450);
 });
-it('rejects online-only fields, insufficient tender and duplicate lines', async () => {
+it('rejects online-only fields and insufficient tender', async () => {
     expect(
         (
             await db.call(seller, 'POST', '/offline/sync', {
@@ -494,14 +494,44 @@ it('rejects online-only fields, insufficient tender and duplicate lines', async 
             })
         ).status,
     ).toBe(400);
+});
+it('syncs one line per weighed piece of the same product (#547)', async () => {
+    const result = await read<Receipt>(
+        await db.call(seller, 'POST', '/offline/sync', {
+            ...body,
+            amountTendered: 10000,
+            lines: [
+                { ...body.lines[0], quantity: 200 },
+                { ...body.lines[0], quantity: 150 },
+            ],
+        }),
+    );
+    expect(result.status).toBe(201);
+    expect(result.body.items.map((i) => i.quantity)).toEqual([200, 150]);
+    expect(result.body.subtotal).toBe(3600 + 2700);
     expect(
-        (
-            await db.call(seller, 'POST', '/offline/sync', {
-                ...body,
-                lines: [body.lines[0], body.lines[0]],
-            })
-        ).status,
-    ).toBe(409);
+        await db
+            .model<Sales>('Sales')
+            .countDocuments({ idempotencyKey: body.idempotencyKey }),
+    ).toBe(1);
+    const details = await db
+        .model('SalesDetails')
+        .find({ sales: result.body._id })
+        .lean<{ quantity: number }[]>();
+    expect(details.map((d) => d.quantity).sort()).toEqual([150, 200]);
+    expect(await stockOf(db, product)).toBe(100);
+    const movements = await db
+        .model<StockMovement>('StockMovement')
+        .find({ product })
+        .sort({ sequence: 1 })
+        .lean();
+    expect(
+        movements.map((row) => [row.type, row.quantity, row.balanceAfter]),
+    ).toEqual([
+        ['OPENING', 450, 450],
+        ['SALE', -350, 100],
+    ]);
+    expect(movements.reduce((sum, row) => sum + row.quantity, 0)).toBe(100);
 });
 it('accepts the full bounded signed-line batch without relaxing ordinary request limits', async () => {
     const docs = Array.from({ length: 200 }, () => productDocs(1, 1));
