@@ -996,7 +996,11 @@ requestId}`. A 5xx never carries details or internals.
   the admin sidebar (`focus-ring-inverse`, `UserProfileMenu tone="dark"`).
   From `lg` it starts expanded; collapsed/expanded is kept
   in localStorage `grocery_pos_sidebar_v1:<userId>` (the only preference
-  there; storage errors fall back to expanded). Below `lg` it is a modal
+  there; storage errors fall back to expanded). The rail's expand icon
+  also shows on `group-focus-visible`, and collapsed rail links (here and
+  in the admin `UserSidebar`) show their label on keyboard focus as a
+  top-layer `RailLabel` popover (`aria-hidden`; the link's `aria-label`
+  names it; a pointer press shows none) (#560). Below `lg` it is a modal
   drawer on the modal stack (menu button, backdrop, X, Escape, navigation
   close it); the register behind it is inert and its keys pause.
 - The admin `UserSidebar` is the same drawer below `lg`. Both are

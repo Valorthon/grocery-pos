@@ -99,9 +99,13 @@
                             data-testid="sidebar-expand"
                             @click="toggle"
                         >
-                            <Store class="w-5 h-5 group-hover:hidden" />
+                            <Store
+                                class="w-5 h-5 group-hover:hidden group-focus-visible:hidden"
+                                aria-hidden="true"
+                            />
                             <PanelLeft
-                                class="w-5 h-5 hidden group-hover:block"
+                                class="w-5 h-5 hidden group-hover:block group-focus-visible:block"
+                                aria-hidden="true"
                             />
                         </button>
                     </div>
@@ -149,6 +153,10 @@
                                                 ? 'text-white'
                                                 : 'text-leaf-300 group-hover:text-white'
                                         "
+                                    />
+                                    <RailLabel
+                                        v-if="isCollapsed"
+                                        :label="item.label"
                                     />
                                     <span
                                         v-if="!isCollapsed"
@@ -217,6 +225,7 @@ import { useIsLarge } from '@/composables/useMediaQuery';
 import { useSidebarPreference } from '@/composables/useSidebarPreference';
 import { useModalDrawer } from '@/composables/useModalDrawer';
 import UserProfileMenu from './UserProfileMenu.vue';
+import RailLabel from '@/components/ui/RailLabel.vue';
 
 /** `modelValue`: whether the drawer is open (below lg only). */
 const props = defineProps<{ modelValue: boolean }>();
