@@ -613,6 +613,7 @@
 
                 <template #footer>
                     <div
+                        ref="saleFooter"
                         class="flex w-full flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between"
                         data-testid="sale-footer"
                     >
@@ -1243,10 +1244,24 @@ function startReversal(type: ReversalType) {
     void focusAfterRender('#reversal-reason');
 }
 
-/** Focuses the element matching `selector` once the view has swapped. */
-async function focusAfterRender(selector: string) {
+/** The details dialog's footer; its dialog scopes the focus lookups. */
+const saleFooter = ref<HTMLElement | null>(null);
+
+/**
+ * Once the view has swapped, focuses the first of `selectors` found in the
+ * details dialog, so the focus never drops to the panel or <body>.
+ */
+async function focusAfterRender(...selectors: string[]) {
     await nextTick();
-    document.querySelector<HTMLElement>(selector)?.focus();
+    const dialog = saleFooter.value?.closest<HTMLElement>('[role="dialog"]');
+    if (!dialog) return;
+    for (const selector of selectors) {
+        const el = dialog.querySelector<HTMLElement>(selector);
+        if (el) {
+            el.focus();
+            return;
+        }
+    }
 }
 
 /**
@@ -1260,6 +1275,8 @@ function backToReceipt() {
         type === ReversalType.REFUND
             ? '[data-testid="sale-refund"]'
             : '[data-testid="sale-void"]',
+        // The opener is gone when the sale can no longer be reversed here.
+        '[data-testid="sale-close"]',
     );
 }
 
