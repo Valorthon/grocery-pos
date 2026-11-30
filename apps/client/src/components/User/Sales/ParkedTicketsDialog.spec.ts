@@ -42,12 +42,16 @@ async function flush() {
         await nextTick();
     }
 }
-function setup(withTicket = true) {
+function setup(withTicket = true, second = false) {
     const cart = useCartStore();
     cart.setOwner('ana');
     if (withTicket) {
         cart.add(MILK, 2);
         cart.park('Customer A', 's');
+    }
+    if (second) {
+        cart.add(MILK, 1);
+        cart.park('Customer B', 's');
     }
     const shift = useShiftStore();
     shift.activeShift = {
@@ -214,5 +218,97 @@ describe('parked tickets dialog', () => {
     it('shows an empty state', () => {
         setup(false);
         expect(document.body.textContent).toContain('No parked tickets');
+    });
+    describe('keyboard (#562)', () => {
+        const items = () => [
+            ...document.querySelectorAll<HTMLElement>(
+                '[data-testid="parked-ticket"]',
+            ),
+        ];
+        const key = (el: Element, k: string) =>
+            el.dispatchEvent(
+                new KeyboardEvent('keydown', {
+                    key: k,
+                    bubbles: true,
+                    cancelable: true,
+                }),
+            );
+        it('focuses the first ticket and moves with the arrows, no wrap', async () => {
+            setup(true, true);
+            await flush();
+            const [a, b] = items();
+            expect(document.activeElement).toBe(a);
+            expect([a.tabIndex, b.tabIndex]).toEqual([0, -1]);
+            key(a, 'ArrowUp');
+            expect(document.activeElement).toBe(a);
+            key(a, 'ArrowDown');
+            await flush();
+            expect(document.activeElement).toBe(b);
+            expect([a.tabIndex, b.tabIndex]).toEqual([-1, 0]);
+            key(b, 'ArrowDown');
+            expect(document.activeElement).toBe(b);
+            key(b, 'ArrowUp');
+            expect(document.activeElement).toBe(a);
+        });
+        it('resumes the focused ticket on Enter', async () => {
+            const { cart } = setup(true, true);
+            await flush();
+            const second = cart.parked[1].id;
+            key(items()[0], 'ArrowDown');
+            key(items()[1], 'Enter');
+            await flush();
+            expect(cart.parked.map((t) => t.id)).not.toContain(second);
+            expect(cart.parked).toHaveLength(1);
+            expect(cart.items[0].quantity).toBe(1);
+        });
+        it('asks before discarding on Delete', async () => {
+            const { cart } = setup();
+            await flush();
+            key(items()[0], 'Delete');
+            await flush();
+            expect(cart.parked).toHaveLength(1);
+            button('Keep Ticket').click();
+            await flush();
+            expect(cart.parked).toHaveLength(1);
+            key(items()[0], 'Delete');
+            await flush();
+            const actions = [...document.querySelectorAll('button')].filter(
+                (b) => b.textContent?.trim() === 'Discard',
+            );
+            actions[actions.length - 1].click();
+            await flush();
+            expect(cart.parked).toHaveLength(0);
+        });
+        it('ignores keys from the buttons inside a ticket', async () => {
+            const { cart } = setup();
+            await flush();
+            key(button('Discard'), 'Delete');
+            await flush();
+            expect(button('Keep Ticket')).toBeUndefined();
+            expect(cart.parked).toHaveLength(1);
+        });
+        async function confirmDelete(item: HTMLElement) {
+            item.focus();
+            key(item, 'Delete');
+            await flush();
+            const actions = [...document.querySelectorAll('button')].filter(
+                (b) => b.textContent?.trim() === 'Discard',
+            );
+            actions[actions.length - 1].click();
+            await flush();
+        }
+        it('keeps the focus in the list after a confirmed Delete, and in the dialog when the last goes', async () => {
+            const { cart } = setup(true, true);
+            await flush();
+            await confirmDelete(items()[0]);
+            expect(cart.parked).toHaveLength(1);
+            expect(document.activeElement).toBe(items()[0]);
+            await confirmDelete(items()[0]);
+            expect(cart.parked).toHaveLength(0);
+            expect(document.activeElement).not.toBe(document.body);
+            expect(
+                document.activeElement?.closest('[role="dialog"]'),
+            ).not.toBeNull();
+        });
     });
 });

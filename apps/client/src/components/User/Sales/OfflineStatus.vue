@@ -69,45 +69,56 @@
             server confirms them. Do not charge the customer again.
         </p>
         <p v-if="!status.pending.length" class="text-sm">No pending sales.</p>
-        <div
-            v-for="entry in status.pending"
-            :key="entry.request.idempotencyKey"
-            class="border rounded-xl p-3 space-y-2 mb-3"
-        >
-            <p class="text-sm font-bold">
-                {{ entry.receipt.cashierName }} ·
-                {{ formatCurrency(entry.receipt.totalAmount) }} ·
-                {{ entry.request.soldAt }}
-            </p>
-            <p class="text-xs break-all">
-                Pending sale key {{ entry.request.idempotencyKey }}
-            </p>
-            <p v-if="entry.blocked" class="text-sm text-red-800">
-                {{ entry.blocked }} Ask an admin to log in on this terminal and
-                reconcile this entry.
-            </p>
-            <template v-if="status.admin">
-                <label class="block text-sm"
-                    >Reconciliation reason
-                    <input
-                        v-model="reasons[entry.request.idempotencyKey]"
-                        class="block w-full min-h-11 border rounded-lg px-3"
-                        :maxlength="STRING_LIMITS.REASON"
-                    />
-                </label>
-                <button
-                    type="button"
-                    class="min-h-11 px-3 border rounded-lg text-sm font-bold"
-                    :disabled="
-                        working ||
-                        !reasons[entry.request.idempotencyKey]?.trim()
-                    "
-                    @click="reconcile(entry)"
-                >
-                    Record collected cash with admin reconciliation
-                </button>
-            </template>
-        </div>
+        <ul aria-label="Pending sales">
+            <li
+                v-for="(entry, i) in status.pending"
+                :key="entry.request.idempotencyKey"
+                :data-index="i"
+                :tabindex="list.tabindex(i)"
+                :data-autofocus="i === 0 ? '' : undefined"
+                :aria-keyshortcuts="status.admin ? 'Enter' : undefined"
+                :aria-label="`${entry.receipt.cashierName}, ${formatCurrency(entry.receipt.totalAmount)}`"
+                data-testid="offline-pending-entry"
+                class="border rounded-xl p-3 space-y-2 mb-3 focus-ring"
+                @keydown="list.onKeydown($event, i)"
+                @focus="list.onFocus($event, i)"
+            >
+                <p class="text-sm font-bold">
+                    {{ entry.receipt.cashierName }} ·
+                    {{ formatCurrency(entry.receipt.totalAmount) }} ·
+                    {{ entry.request.soldAt }}
+                </p>
+                <p class="text-xs break-all">
+                    Pending sale key {{ entry.request.idempotencyKey }}
+                </p>
+                <p v-if="entry.blocked" class="text-sm text-red-800">
+                    {{ entry.blocked }} Ask an admin to log in on this terminal
+                    and reconcile this entry.
+                </p>
+                <template v-if="status.admin">
+                    <label class="block text-sm"
+                        >Reconciliation reason
+                        <input
+                            v-model="reasons[entry.request.idempotencyKey]"
+                            :data-reason="entry.request.idempotencyKey"
+                            class="block w-full min-h-11 border rounded-lg px-3"
+                            :maxlength="STRING_LIMITS.REASON"
+                        />
+                    </label>
+                    <button
+                        type="button"
+                        class="min-h-11 px-3 border rounded-lg text-sm font-bold"
+                        :disabled="
+                            working ||
+                            !reasons[entry.request.idempotencyKey]?.trim()
+                        "
+                        @click="reconcile(entry)"
+                    >
+                        Record collected cash with admin reconciliation
+                    </button>
+                </template>
+            </li>
+        </ul>
         <template #footer>
             <BaseButton
                 variant="outline"
@@ -140,6 +151,7 @@ import BaseModal from '@/components/ui/BaseModal.vue';
 import BaseButton from '@/components/ui/BaseButton.vue';
 import { formatCurrency } from '@/utils/currency';
 import { nextProbeDelay } from './probe-backoff';
+import { useRovingList } from '@/composables/useRovingList';
 const status = useOfflineStore();
 /** The offset in whole minutes, or seconds below a minute. */
 const clockDrift = computed(() => {
@@ -198,6 +210,25 @@ async function reconcile(entry: OfflinePendingSale) {
         working.value = false;
     }
 }
+/**
+ * Enter on a pending sale reconciles it (#562), as its button does; with
+ * no reason typed yet it focuses the reason field instead.
+ */
+function reconcileAt(index: number, item: HTMLElement) {
+    const entry = status.pending[index];
+    if (!entry || !status.admin || working.value) return;
+    if (reasons[entry.request.idempotencyKey]?.trim()) {
+        void reconcile(entry);
+        return;
+    }
+    item.querySelector<HTMLInputElement>('input[data-reason]')?.focus();
+}
+const list = useRovingList(
+    () => status.pending.map((e) => e.request.idempotencyKey),
+    {
+        onEnter: reconcileAt,
+    },
+);
 // Probe schedule (#459): every 30 s while the API answers; from the first
 // failed probe every 5 s for as long as it fails. One probe at a time, the
 // delay counted after the previous one finishes; every

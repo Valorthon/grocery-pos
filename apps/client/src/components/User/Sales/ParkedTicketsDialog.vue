@@ -15,11 +15,19 @@
         <p v-if="error" role="alert" class="mb-3 text-sm text-danger-fg">
             {{ error }}
         </p>
-        <ul class="space-y-3">
+        <ul class="space-y-3" aria-label="Parked tickets">
             <li
-                v-for="ticket in cart.parked"
+                v-for="(ticket, i) in cart.parked"
                 :key="ticket.id"
-                class="rounded-control border border-line p-3"
+                :data-index="i"
+                :tabindex="list.tabindex(i)"
+                :data-autofocus="i === 0 ? '' : undefined"
+                :aria-label="ticket.label || 'Unnamed ticket'"
+                aria-keyshortcuts="Enter Delete"
+                data-testid="parked-ticket"
+                class="rounded-control border border-line p-3 focus-ring"
+                @keydown="list.onKeydown($event, i)"
+                @focus="list.onFocus($event, i)"
             >
                 <h3 class="font-bold text-sm break-words">
                     {{ ticket.label || 'Unnamed ticket' }}
@@ -89,6 +97,7 @@ import BaseModal from '@/components/ui/BaseModal.vue';
 import BaseButton from '@/components/ui/BaseButton.vue';
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue';
 import { useConfirm } from '@/composables/useConfirm';
+import { useRovingList } from '@/composables/useRovingList';
 import { useCartStore, type ParkedTicket } from '@/stores/cart';
 import { useShiftStore } from '@/stores/shift';
 import { Color, useUIStore } from '@/stores/ui';
@@ -112,6 +121,17 @@ const open = computed({
     },
 });
 const { request, confirm, answer } = useConfirm();
+// One Tab stop; ↑/↓ move, Enter resumes, Delete asks to discard (#562).
+const list = useRovingList(() => cart.parked.map((t) => t.id), {
+    onEnter: (i) => {
+        const ticket = cart.parked[i];
+        if (ticket) void resume(ticket);
+    },
+    onDelete: (i) => {
+        const ticket = cart.parked[i];
+        if (ticket) void discard(ticket);
+    },
+});
 watch(
     () => props.modelValue,
     () => {
