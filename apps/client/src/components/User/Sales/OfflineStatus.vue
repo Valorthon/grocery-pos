@@ -77,10 +77,11 @@
                 :tabindex="list.tabindex(i)"
                 :data-autofocus="i === 0 ? '' : undefined"
                 :aria-keyshortcuts="status.admin ? 'Enter' : undefined"
+                :aria-label="`${entry.receipt.cashierName}, ${formatCurrency(entry.receipt.totalAmount)}`"
                 data-testid="offline-pending-entry"
                 class="border rounded-xl p-3 space-y-2 mb-3 focus-ring"
                 @keydown="list.onKeydown($event, i)"
-                @focus="list.onFocus(i)"
+                @focus="list.onFocus($event, i)"
             >
                 <p class="text-sm font-bold">
                     {{ entry.receipt.cashierName }} ·
@@ -222,9 +223,12 @@ function reconcileAt(index: number, item: HTMLElement) {
     }
     item.querySelector<HTMLInputElement>('input[data-reason]')?.focus();
 }
-const list = useRovingList(() => status.pending.length, {
-    onEnter: reconcileAt,
-});
+const list = useRovingList(
+    () => status.pending.map((e) => e.request.idempotencyKey),
+    {
+        onEnter: reconcileAt,
+    },
+);
 // Probe schedule (#459): every 30 s while the API answers; from the first
 // failed probe every 5 s for as long as it fails. One probe at a time, the
 // delay counted after the previous one finishes; every

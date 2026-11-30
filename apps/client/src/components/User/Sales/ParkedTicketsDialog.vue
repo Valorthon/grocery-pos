@@ -27,7 +27,7 @@
                 data-testid="parked-ticket"
                 class="rounded-control border border-line p-3 focus-ring"
                 @keydown="list.onKeydown($event, i)"
-                @focus="list.onFocus(i)"
+                @focus="list.onFocus($event, i)"
             >
                 <h3 class="font-bold text-sm break-words">
                     {{ ticket.label || 'Unnamed ticket' }}
@@ -122,7 +122,7 @@ const open = computed({
 });
 const { request, confirm, answer } = useConfirm();
 // One Tab stop; ↑/↓ move, Enter resumes, Delete asks to discard (#562).
-const list = useRovingList(() => cart.parked.length, {
+const list = useRovingList(() => cart.parked.map((t) => t.id), {
     onEnter: (i) => {
         const ticket = cart.parked[i];
         if (ticket) void resume(ticket);

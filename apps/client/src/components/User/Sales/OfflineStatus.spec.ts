@@ -451,3 +451,38 @@ it('reconciles on Enter, focusing the reason first when empty (#562)', async () 
         'Counted',
     );
 });
+it('keeps the focus in the dialog after a keyboard reconcile (#562)', async () => {
+    status.admin = true;
+    status.pending = [
+        pending(),
+        {
+            ...pending(),
+            request: { ...pending().request, idempotencyKey: 'k2' },
+        },
+    ];
+    status.reconcileEntry.mockImplementation(
+        (entry: { request: { idempotencyKey: string } }) => {
+            status.pending = status.pending.filter((e) => e !== entry);
+            return Promise.resolve();
+        },
+    );
+    status.pendingOpen = true;
+    mount();
+    await flush();
+    for (const left of [1, 0]) {
+        const [item] = entries();
+        const input = item.querySelector('input')!;
+        input.value = 'Counted';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        item.focus();
+        keydown(item, 'Enter');
+        await flush();
+        expect(status.pending).toHaveLength(left);
+        expect(document.activeElement).not.toBe(document.body);
+        if (left) expect(document.activeElement).toBe(entries()[0]);
+        else
+            expect(
+                document.activeElement?.closest('[role="dialog"]'),
+            ).not.toBeNull();
+    }
+});

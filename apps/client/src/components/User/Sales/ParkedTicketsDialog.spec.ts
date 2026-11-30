@@ -287,5 +287,28 @@ describe('parked tickets dialog', () => {
             expect(button('Keep Ticket')).toBeUndefined();
             expect(cart.parked).toHaveLength(1);
         });
+        async function confirmDelete(item: HTMLElement) {
+            item.focus();
+            key(item, 'Delete');
+            await flush();
+            const actions = [...document.querySelectorAll('button')].filter(
+                (b) => b.textContent?.trim() === 'Discard',
+            );
+            actions[actions.length - 1].click();
+            await flush();
+        }
+        it('keeps the focus in the list after a confirmed Delete, and in the dialog when the last goes', async () => {
+            const { cart } = setup(true, true);
+            await flush();
+            await confirmDelete(items()[0]);
+            expect(cart.parked).toHaveLength(1);
+            expect(document.activeElement).toBe(items()[0]);
+            await confirmDelete(items()[0]);
+            expect(cart.parked).toHaveLength(0);
+            expect(document.activeElement).not.toBe(document.body);
+            expect(
+                document.activeElement?.closest('[role="dialog"]'),
+            ).not.toBeNull();
+        });
     });
 });
