@@ -1,6 +1,13 @@
 <template>
+    <!--
+        Focus not obscured (#559): a line or quantity scrolled into view
+        stops above the toasts (and the Undo bar's toasts, which sit
+        higher), so the focused field is never under them.
+    -->
     <div
+        data-testid="ticket-scroll"
         class="flex-1 overflow-y-auto p-4 sm:p-6 bg-paper flex flex-col justify-between"
+        :class="undo ? 'scroll-pb-44' : 'scroll-pb-24'"
     >
         <div
             class="bg-surface rounded-card border border-line shadow-card overflow-hidden flex flex-col h-full"

@@ -761,6 +761,15 @@ function moveSelection(delta: number) {
     const next = Math.min(Math.max(at + delta, 0), items.length - 1);
     selectedLine.value = lineKey(items[next]);
     lineEls.get(lineKey(items[next]))?.focus({ preventScroll: true });
+    revealLine(lineKey(items[next]));
+}
+
+/**
+ * Keeps a focused line clear of the toasts (#559): the ticket's
+ * scroll-padding-bottom makes `nearest` stop above them.
+ */
+function revealLine(product: string) {
+    lineEls.get(product)?.scrollIntoView?.({ block: 'nearest' });
 }
 
 function onQtyInput(product: string, event: Event) {
@@ -867,6 +876,7 @@ function focusLineQuantity() {
     const qty = qtyEls.get(product);
     qty?.focus();
     qty?.select();
+    revealLine(product);
 }
 
 function increment(item: CartItem) {
@@ -1405,6 +1415,7 @@ async function focusQuantityAfterAdd(product: string, from: Element | null) {
     }
     qty.focus();
     qty.select();
+    revealLine(product);
 }
 
 // ---- Discount actions

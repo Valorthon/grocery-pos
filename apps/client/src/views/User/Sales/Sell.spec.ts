@@ -1089,6 +1089,53 @@ describe('Sell toasts keep clear of the Undo bar (#85)', () => {
     });
 });
 
+describe('Sell keeps the focused line in view (#559)', () => {
+    const scroll = vi.fn();
+    beforeEach(() => {
+        scroll.mockClear();
+        Element.prototype.scrollIntoView = scroll;
+    });
+    afterEach(() => {
+        delete (Element.prototype as Partial<Element>).scrollIntoView;
+    });
+    function lastScrolled(): unknown {
+        const contexts = scroll.mock.contexts as unknown[];
+        return contexts[contexts.length - 1];
+    }
+    function ticketScroll() {
+        return document.querySelector('[data-testid="ticket-scroll"]')!;
+    }
+
+    it('pads the ticket above the toasts, more while the Undo bar shows', async () => {
+        withTicket();
+        mount();
+        expect(ticketScroll().classList).toContain('scroll-pb-24');
+        await clickButton(buttonNamed('Remove milk'));
+        expect(ticketScroll().classList).toContain('scroll-pb-44');
+        expect(ticketScroll().classList).not.toContain('scroll-pb-24');
+    });
+
+    it('F4 on the last line scrolls it into view (nearest)', async () => {
+        withTicket();
+        mount();
+        input().focus();
+        scroll.mockClear();
+        await press('F4');
+        expect(scroll).toHaveBeenCalledWith({ block: 'nearest' });
+        expect(lastScrolled()).toBe(line(1));
+    });
+
+    it('arrow keys in the ticket scroll the next line into view', async () => {
+        withTicket();
+        mount();
+        await clickLine(0);
+        scroll.mockClear();
+        await press('ArrowDown');
+        expect(lastScrolled()).toBe(line(1));
+        expect(scroll).toHaveBeenCalledWith({ block: 'nearest' });
+    });
+});
+
 describe('Sell Void Ticket (decision 2026-09-25)', () => {
     it('asks first, and Keep Ticket keeps it', async () => {
         withTicket();
