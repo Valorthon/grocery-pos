@@ -24,25 +24,6 @@ export function isBarcode(query: string): boolean {
 }
 
 /**
- * Splits the register's `<qty>*<query>` shorthand ("3*milk"). Without a
- * valid positive quantity prefix the whole input is the query.
- */
-export function parseScan(
-    raw: string,
-    defaultQty: number,
-): { qty: number; query: string } {
-    const text = raw.trim();
-    const star = text.indexOf('*');
-    if (star !== -1) {
-        const parsed = parseInt(text.slice(0, star).trim(), 10);
-        if (!Number.isNaN(parsed) && parsed > 0) {
-            return { qty: parsed, query: text.slice(star + 1).trim() };
-        }
-    }
-    return { qty: defaultQty, query: text };
-}
-
-/**
  * Why a search failed, in the server's words where it gave some
  * (`apiErrorText`, issue #18), else its status.
  */

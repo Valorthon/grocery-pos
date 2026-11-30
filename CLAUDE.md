@@ -875,8 +875,9 @@ requestId}`. A 5xx never carries details or internals.
   next sale with that item.
 - Void Ticket asks first, with lines and units ("Void this ticket (2
   lines, 5 items)?", singular for 1). A removed line has a 5s Undo. Quantities are
-  editable. A typed `12*` prefix multiplies the next scan or pick only and
-  shows a badge; there is no Qty select (#323).
+  editable. There is no quantity multiplier (#550, owner decision
+  2026-11-30, removing #323's `12*` prefix) and no Qty select: a `*` in
+  the scan box is ordinary search text, and every add is 1.
 - Every successful add (scan or match pick, Enter/Space in the matches
   too) keeps or returns the focus to the scan box and selects the new or
   incremented line (#421, owner decision 2026-11-21, supersedes #323's

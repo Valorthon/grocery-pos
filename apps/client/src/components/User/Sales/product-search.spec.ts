@@ -6,7 +6,6 @@ import { NETWORK_ERROR_MESSAGE } from '@/utils/api-error';
 import {
     isBarcode,
     type Match,
-    parseScan,
     searchErrorMessage,
     useProductSearch,
 } from './product-search';
@@ -41,18 +40,6 @@ function controlledFetch() {
     );
     return { fetch, calls };
 }
-
-describe('parseScan', () => {
-    it('splits the <qty>*<query> shorthand', () => {
-        expect(parseScan(' 3*milk ', 1)).toEqual({ qty: 3, query: 'milk' });
-    });
-
-    it('keeps the default quantity and the whole input otherwise', () => {
-        expect(parseScan('milk', 2)).toEqual({ qty: 2, query: 'milk' });
-        expect(parseScan('0*milk', 1)).toEqual({ qty: 1, query: '0*milk' });
-        expect(parseScan('a*b', 1)).toEqual({ qty: 1, query: 'a*b' });
-    });
-});
 
 describe('isBarcode', () => {
     it('is true for 13, 12 or 8 digits (#87)', () => {
