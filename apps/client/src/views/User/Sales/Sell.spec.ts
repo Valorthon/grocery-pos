@@ -3466,3 +3466,121 @@ describe('Sell add keeps the scan box focus (#421); F4 edits the quantity (#323)
         expect(text('scan-alert')).toContain('Could not look up');
     });
 });
+
+describe('Sell a scanned miss selects the code (#545)', () => {
+    const UNKNOWN = '4006381333931';
+
+    beforeEach(() => {
+        vi.spyOn(performance, 'now').mockImplementation(() => Date.now());
+    });
+
+    /** Keys into the scan box `gap` ms apart, then Enter as fast. */
+    async function wedge(text: string, gap: number) {
+        input().focus();
+        for (const k of text) {
+            input().dispatchEvent(
+                new KeyboardEvent('keydown', { key: k, bubbles: true }),
+            );
+            input().value += k;
+            input().dispatchEvent(new Event('input'));
+            await vi.advanceTimersByTimeAsync(gap);
+        }
+        input().dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+        );
+        await pressEnter();
+        await vi.advanceTimersByTimeAsync(300);
+        await flush();
+    }
+
+    function selectedAll() {
+        const el = input();
+        return (
+            el.value !== '' &&
+            el.selectionStart === 0 &&
+            el.selectionEnd === el.value.length
+        );
+    }
+
+    function notFound() {
+        const config = { headers: new AxiosHeaders() };
+        return Promise.reject(
+            new AxiosError('Request failed', 'ERR_BAD_REQUEST', config, null, {
+                status: 404,
+                statusText: '',
+                data: {
+                    statusCode: 404,
+                    error: ErrorCode.PRODUCT_NOT_FOUND,
+                    message: 'x',
+                },
+                headers: {},
+                config,
+            }),
+        );
+    }
+
+    function serveMissing() {
+        serve(
+            () => Promise.resolve([]),
+            (EAN) =>
+                PRODUCTS[EAN] ? Promise.resolve(PRODUCTS[EAN]) : notFound(),
+        );
+    }
+
+    function lookups() {
+        return get.mock.calls
+            .map(([url]) => url as string)
+            .filter((url) => url !== '/products/matches');
+    }
+
+    it('selects a scanned unknown code, so the next scan replaces it', async () => {
+        serveMissing();
+        mount();
+        await wedge(UNKNOWN, 20);
+        expect(text('scan-alert')).toContain(`Barcode "${UNKNOWN}" not found`);
+        expect(input().value).toBe(UNKNOWN);
+        expect(selectedAll()).toBe(true);
+
+        // The next scan replaces the selection, as a browser would.
+        input().value = '';
+        await wedge(MILK.EAN, 20);
+        expect(lookups()[lookups().length - 1]).toBe(`/products/${MILK.EAN}`);
+        expect(cartNames()).toEqual(['1x milk']);
+    });
+
+    it('keeps a typed unknown code as typed, unselected', async () => {
+        serveMissing();
+        mount();
+        await wedge(UNKNOWN, 300);
+        expect(text('scan-alert')).toContain(`Barcode "${UNKNOWN}" not found`);
+        expect(input().value).toBe(UNKNOWN);
+        expect(selectedAll()).toBe(false);
+    });
+
+    it('selects the whole text, a leftover * included', async () => {
+        serveMissing();
+        mount();
+        input().value = '12*';
+        input().dispatchEvent(new Event('input'));
+        await vi.advanceTimersByTimeAsync(1000);
+        await wedge(UNKNOWN, 20);
+        expect(text('scan-alert')).toContain('No item matching');
+        expect(input().value).toBe(`12*${UNKNOWN}`);
+        expect(selectedAll()).toBe(true);
+
+        input().value = '';
+        await wedge(MILK.EAN, 20);
+        expect(cartNames()).toEqual(['1x milk']);
+    });
+
+    it('selects a scanned code whose lookup failed', async () => {
+        serve(
+            () => Promise.resolve([]),
+            () => Promise.reject(new Error('boom')),
+        );
+        mount();
+        await wedge(UNKNOWN, 20);
+        expect(text('scan-alert')).toContain('Could not look up that code');
+        expect(selectedAll()).toBe(true);
+    });
+});

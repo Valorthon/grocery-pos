@@ -117,7 +117,7 @@
                     :matches-settled="search.settled.value"
                     :scan-feedback="scanFeedback"
                     :stock-warning="stockWarning"
-                    @submit="onScanSubmit"
+                    @submit="(scanned: boolean) => onScanSubmit(null, scanned)"
                     @search-change="onSearchChange"
                     @enter-matches="matchesList?.focusOption(0)"
                     @clear="clearQuery"
@@ -1037,7 +1037,7 @@ watch(
 /** The quantity field a burst scan came from, which may give the focus up. */
 let scanSource: Element | null = null;
 
-async function onScanSubmit(source: Element | null = null) {
+async function onScanSubmit(source: Element | null = null, scanned = false) {
     scanSource = source;
     if (cartStore.locked) return;
     const submitted = searchQuery.value;
@@ -1057,6 +1057,7 @@ async function onScanSubmit(source: Element | null = null) {
     cancelPendingSearch();
     if (barcode) {
         const outcome = await lookUpBarcode(query, qty, submitted);
+        if (outcome === 'failed' && scanned) selectScannedMiss(submitted);
         if (outcome !== 'missing') return;
         // Retyped while the lookup ran: the live search for the new text
         // must not be cancelled by a search for the old one.
@@ -1082,6 +1083,7 @@ async function onScanSubmit(source: Element | null = null) {
                 ? `Barcode "${query}" not found`
                 : `No item matching "${query}"`,
         );
+        if (scanned) selectScannedMiss(submitted);
     } else if (found.length === 1 && !/^\d+$/.test(query)) {
         await selectMatch(found[0], qty, submitted);
     } else {
@@ -1094,6 +1096,18 @@ async function onScanSubmit(source: Element | null = null) {
             `${count} "${query}": pick it with ↓ and Enter, or click it`,
         );
     }
+}
+
+/**
+ * A scanned code that missed (#545): the whole text is selected, so the
+ * next scan or keystroke replaces it. A typed one stays as typed.
+ */
+function selectScannedMiss(submitted: string) {
+    if (searchQuery.value !== submitted) return;
+    const el = scanInput.value;
+    if (!el || el.disabled) return;
+    el.focus();
+    el.select();
 }
 
 /**

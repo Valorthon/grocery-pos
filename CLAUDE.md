@@ -871,6 +871,11 @@ requestId}`. A 5xx never carries details or internals.
 - `BaseModal` is a labelled `role=dialog`; `modal-stack.ts` owns Escape
   (topmost only), the focus trap, `inert` background, scroll lock and focus
   return. The scan box takes the focus back after clicks and modals.
+- A scanned miss (#545): when a scanner burst in the scan box (at least 8
+  digits `SCAN_KEY_INTERVAL_MS` apart, then Enter, `RegisterScanBox`)
+  finds nothing ("not found", "No item matching", or "Could not look up
+  that code"), the whole box text is selected, so the next scan replaces
+  it. A typed miss keeps its text unselected; "N items match…" is unchanged.
 - While a receipt shows, a stray Enter does nothing and a scan starts the
   next sale with that item.
 - Void Ticket asks first, with lines and units ("Void this ticket (2
