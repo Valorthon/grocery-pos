@@ -1446,6 +1446,26 @@ describe('sale details receipt (#218)', () => {
         ).toBe('');
     });
 
+    it('moves the focus into the panel and back to its opener (#561)', async () => {
+        await openSale(CASH_SALE, [openShift(OTHER_SHIFT, 'ben')]);
+        byTestId('sale-void')!.focus();
+        byTestId('sale-void')!.click();
+        await flush();
+        expect(document.activeElement?.id).toBe('reversal-reason');
+
+        byTestId('reversal-back')!.focus();
+        byTestId('reversal-back')!.click();
+        await flush();
+        expect(document.activeElement).toBe(byTestId('sale-void'));
+
+        byTestId('sale-refund')!.click();
+        await flush();
+        expect(document.activeElement?.id).toBe('reversal-reason');
+        byTestId('reversal-back')!.click();
+        await flush();
+        expect(document.activeElement).toBe(byTestId('sale-refund'));
+    });
+
     /** `/shifts` answers held until the test resolves them, in call order. */
     function serveDeferredShifts(sales: object[]) {
         const pending: ((open: object[]) => void)[] = [];

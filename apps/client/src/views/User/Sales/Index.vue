@@ -647,12 +647,14 @@
                                 <BaseButton
                                     variant="danger"
                                     class="min-h-11 border border-danger-border bg-danger-bg"
+                                    data-testid="sale-void"
                                     @click="startReversal(ReversalType.VOID)"
                                     >Void sale</BaseButton
                                 >
                                 <BaseButton
                                     variant="danger"
                                     class="min-h-11 border border-danger-border bg-danger-bg"
+                                    data-testid="sale-refund"
                                     @click="startReversal(ReversalType.REFUND)"
                                     >Refund sale</BaseButton
                                 >
@@ -705,7 +707,7 @@ import {
     UnitOfMeasure,
     unitLabel,
 } from '@grocery-pos/contracts';
-import { computed, reactive, ref, toRef } from 'vue';
+import { computed, nextTick, reactive, ref, toRef } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import PageFrame from '@/components/ui/PageFrame.vue';
 import { Copy, Plus } from '@lucide/vue';
@@ -1236,11 +1238,29 @@ function startReversal(type: ReversalType) {
     shiftsError.value = '';
     payoutRequired.value = false;
     void loadPayoutShifts();
+    // The clicked button unmounts with the receipt (#561): the reason takes
+    // the focus so it never drops to the panel or <body>.
+    void focusAfterRender('#reversal-reason');
 }
 
-/** Back to the receipt, keeping the reason and chosen shift. */
+/** Focuses the element matching `selector` once the view has swapped. */
+async function focusAfterRender(selector: string) {
+    await nextTick();
+    document.querySelector<HTMLElement>(selector)?.focus();
+}
+
+/**
+ * Back to the receipt, keeping the reason and chosen shift. The focus
+ * returns to the Void or Refund button that opened the panel (#561).
+ */
 function backToReceipt() {
+    const type = pendingReversal.value;
     pendingReversal.value = null;
+    void focusAfterRender(
+        type === ReversalType.REFUND
+            ? '[data-testid="sale-refund"]'
+            : '[data-testid="sale-void"]',
+    );
 }
 
 function cancelReversal() {
