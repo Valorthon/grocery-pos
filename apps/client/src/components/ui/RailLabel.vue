@@ -20,7 +20,8 @@
 /*
  * The label of a collapsed sidebar rail link on keyboard focus (#560): a
  * `title` tooltip shows on hover only. Mounted inside the link; it shows
- * while the link has keyboard (not pointer) focus, to the right of it.
+ * while the link has keyboard (not pointer) focus, to the right of it, and
+ * hides on scroll or resize (the link moves).
  */
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 
@@ -34,8 +35,19 @@ let anchor: HTMLElement | null = null;
 
 /** A pointer press focuses the link too; only keyboard focus shows it. */
 let pressed = false;
+/* Cleared once the press ends: a browser that doesn't focus links on a
+   click (Safari) never blurs, and the next Tab must still show it. */
+function release() {
+    window.removeEventListener('pointerup', release, true);
+    window.removeEventListener('pointercancel', release, true);
+    setTimeout(() => {
+        pressed = false;
+    });
+}
 function press() {
     pressed = true;
+    window.addEventListener('pointerup', release, true);
+    window.addEventListener('pointercancel', release, true);
 }
 function popover(open: boolean) {
     const el = tip.value;
@@ -46,6 +58,20 @@ function popover(open: boolean) {
     } catch {
         // Already in that state.
     }
+}
+function listen(on: boolean) {
+    if (on) {
+        window.addEventListener('scroll', dismiss, true);
+        window.addEventListener('resize', dismiss);
+    } else {
+        window.removeEventListener('scroll', dismiss, true);
+        window.removeEventListener('resize', dismiss);
+    }
+}
+function dismiss() {
+    shown.value = false;
+    popover(false);
+    listen(false);
 }
 function show() {
     if (!anchor || pressed) return;
@@ -59,11 +85,11 @@ function show() {
     };
     shown.value = true;
     popover(true);
+    listen(true);
 }
 function hide() {
     pressed = false;
-    shown.value = false;
-    popover(false);
+    dismiss();
 }
 onMounted(() => {
     anchor = tip.value?.closest<HTMLElement>('a, button') ?? null;
@@ -76,6 +102,8 @@ onBeforeUnmount(() => {
     anchor?.removeEventListener('focus', show);
     anchor?.removeEventListener('blur', hide);
     anchor?.removeEventListener('pointerdown', press);
+    window.removeEventListener('pointerup', release, true);
+    window.removeEventListener('pointercancel', release, true);
     hide();
 });
 </script>
