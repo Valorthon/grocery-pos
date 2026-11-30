@@ -9,6 +9,7 @@ import {
     type SaleRequest,
     SaleStatus,
     ShiftStatus,
+    DrawerMovementType,
     type ProductView,
 } from '@grocery-pos/contracts';
 import { useOfflineStore } from '@/stores/offline';
@@ -1375,7 +1376,7 @@ describe('Sell stock warning (#422)', () => {
         expect(lineHint()).toBeNull();
         const undoButton = [
             ...document.querySelectorAll<HTMLButtonElement>('button'),
-        ].find((b) => b.textContent?.trim() === 'Undo')!;
+        ].find((b) => b.textContent?.trim().startsWith('Undo'))!;
         undoButton.click();
         await flush();
         expect(cartNames()).toEqual(['1x milk']);
@@ -4068,5 +4069,129 @@ describe('weighed items: one line per piece, weight first (#547)', () => {
         await scanBox(MILK.EAN);
         await typeQty(qtyInputs()[0], '999999');
         expect(text('line-quantity-error')).toMatch(/^At most [\d,.]+ kg:/);
+    });
+});
+
+describe('Sell Alt + letter shortcuts (#556)', () => {
+    /** Alt + `letter`, by its physical key, where the focus is. */
+    function alt(letter: string, init: KeyboardEventInit = {}) {
+        return press(letter.toLowerCase(), {
+            altKey: true,
+            code: `Key${letter}`,
+            ...init,
+        });
+    }
+    function openShift() {
+        useShiftStore().activeShift = {
+            _id: 'shift1',
+            cashierName: 'cashier',
+            status: ShiftStatus.OPEN,
+            terminal: 'Lane 1',
+            openedAt: new Date().toISOString(),
+            openingFloat: 10000,
+            movements: [],
+            onThisTerminal: true,
+        };
+    }
+
+    it('Alt+P parks, from the scan box too', async () => {
+        openShift();
+        withMilkOnTicket();
+        mount();
+        input().focus();
+        const event = await alt('P');
+        expect(event.defaultPrevented).toBe(true);
+        expect(dialog('Park ticket')).not.toBeNull();
+    });
+
+    it('Alt+P does nothing on an empty ticket', async () => {
+        openShift();
+        mount();
+        expect((await alt('P')).defaultPrevented).toBe(false);
+        expect(dialog('Park ticket')).toBeNull();
+    });
+
+    it('Alt+R opens the parked tickets', async () => {
+        mount();
+        await alt('R');
+        expect(dialog('Parked tickets')).not.toBeNull();
+    });
+
+    it('Alt+V asks to void, and does nothing on an empty ticket', async () => {
+        mount();
+        expect((await alt('V')).defaultPrevented).toBe(false);
+        expect(dialog('Void this ticket')).toBeNull();
+        app?.unmount();
+        document.body.innerHTML = '';
+        withTicket();
+        mount();
+        await alt('V');
+        expect(dialog('Void this ticket (2 lines, 3 items)?')).not.toBeNull();
+    });
+
+    it('Alt+U undoes a removal only while the Undo bar shows', async () => {
+        withTicket();
+        mount();
+        expect((await alt('U')).defaultPrevented).toBe(false);
+        await clickButton(buttonNamed('Remove milk'));
+        expect(cartNames()).toEqual(['1x mints']);
+        await alt('U');
+        expect(cartNames()).toEqual(['2x milk', '1x mints']);
+    });
+
+    it('Alt+I, Alt+O and Alt+S open Cash In, Cash Drop and End shift', async () => {
+        openShift();
+        mount();
+        const shift = useShiftStore();
+        await alt('I');
+        expect(shift.drawerAction).toBe(DrawerMovementType.CASH_IN);
+        shift.drawerAction = null;
+        await alt('O');
+        expect(shift.drawerAction).toBe(DrawerMovementType.CASH_DROP);
+        await alt('S');
+        expect(shift.shiftOutOpen).toBe(true);
+    });
+
+    it('the shift keys do nothing without an open shift', async () => {
+        mount();
+        const shift = useShiftStore();
+        await alt('I');
+        await alt('S');
+        expect(shift.drawerAction).toBeNull();
+        expect(shift.shiftOutOpen).toBe(false);
+    });
+
+    it('ignores the keys while a modal is open, repeats and Alt+D/E/F', async () => {
+        withMilkOnTicket();
+        mount();
+        expect((await alt('V', { repeat: true })).defaultPrevented).toBe(false);
+        for (const letter of ['D', 'E', 'F'])
+            expect((await alt(letter)).defaultPrevented).toBe(false);
+        await press('F9');
+        expect((await alt('V')).defaultPrevented).toBe(false);
+        expect(dialog('Void this ticket')).toBeNull();
+    });
+
+    it('shows the keys on the buttons', async () => {
+        openShift();
+        withTicket();
+        mount();
+        await clickButton(buttonNamed('Remove milk'));
+        for (const [testid, key] of [
+            ['park-ticket', 'Alt+P'],
+            ['parked-tickets', 'Alt+R'],
+            ['cash-in', 'Alt+I'],
+            ['cash-drop', 'Alt+O'],
+            ['end-shift', 'Alt+S'],
+            ['void-ticket', 'Alt+V'],
+            ['undo-button', 'Alt+U'],
+        ]) {
+            const button = document.querySelector(`[data-testid="${testid}"]`)!;
+            expect(button.getAttribute('aria-keyshortcuts')).toBe(key);
+            expect(button.querySelector('kbd')?.textContent).toBe(key);
+            expect(
+                button.querySelector('kbd')?.parentElement?.className,
+            ).toContain('hidden sm:inline-flex');
+        }
     });
 });

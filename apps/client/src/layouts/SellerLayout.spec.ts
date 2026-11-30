@@ -341,6 +341,46 @@ describe('SellerLayout sidebar (issue #26)', () => {
         });
     });
 
+    /** Alt+M (#556), by its physical key. */
+    function altM() {
+        const event = new KeyboardEvent('keydown', {
+            key: 'm',
+            code: 'KeyM',
+            altKey: true,
+            bubbles: true,
+            cancelable: true,
+        });
+        (document.activeElement ?? document.body).dispatchEvent(event);
+        return event;
+    }
+
+    it('Alt+M from lg moves the focus to the current sidebar link (#556)', async () => {
+        media = stubMatchMedia(true);
+        signIn('u1');
+        await mountAt('/seller/register');
+
+        expect(altM().defaultPrevented).toBe(true);
+        await flush();
+        expect(sidebar().contains(document.activeElement)).toBe(true);
+        expect(document.activeElement?.getAttribute('aria-current')).toBe(
+            'page',
+        );
+    });
+
+    it('Alt+M below lg opens the drawer; the menu button shows the key (#556)', async () => {
+        media = stubMatchMedia(false);
+        signIn('u1');
+        await mountAt('/seller/register');
+        expect(menuButton().getAttribute('aria-keyshortcuts')).toBe('Alt+M');
+        expect(menuButton().querySelector('kbd')?.textContent).toBe('Alt+M');
+
+        altM();
+        await flush();
+        expect(menuButton().getAttribute('aria-expanded')).toBe('true');
+        // Open, the drawer is a modal: Alt+M is left alone.
+        expect(altM().defaultPrevented).toBe(false);
+    });
+
     describe('below lg: a drawer', () => {
         beforeEach(() => {
             media = stubMatchMedia(false);
