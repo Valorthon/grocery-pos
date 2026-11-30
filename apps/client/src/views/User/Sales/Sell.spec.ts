@@ -3289,8 +3289,21 @@ describe('Sell add focuses the quantity (#549); F4 edits the quantity (#323)', (
     }
 
     /** A wedge burst: digits 20 ms apart, then Enter. */
-    async function burst(code: string, seen: string[] = []) {
-        await keys(code, 20, seen);
+    async function burst(
+        code: string,
+        seen: string[] = [],
+        quiet: boolean[] = [],
+    ) {
+        for (const k of code) {
+            await typeKey(k);
+            seen.push((document.activeElement as HTMLInputElement).value);
+            quiet.push(
+                !document.querySelector(
+                    '[data-testid="line-quantity-error"]',
+                ) && !buttonNamed('Tender & Charge').hasAttribute('disabled'),
+            );
+            await vi.advanceTimersByTimeAsync(20);
+        }
         await press('Enter');
         await flush();
     }
@@ -3371,15 +3384,31 @@ describe('Sell add focuses the quantity (#549); F4 edits the quantity (#323)', (
         mount();
         await scanAndEdit(MILK.EAN);
         const seen: string[] = [];
-        await burst(MINTS.EAN, seen);
+        const quiet: boolean[] = [];
+        await burst(MINTS.EAN, seen, quiet);
 
         // The digits show while they come (#548), then are undone.
         expect(seen[seen.length - 1]).toBe(MINTS.EAN);
+        // No over-cap error or disabled Tender while it might be a scan.
+        expect(quiet.every(Boolean)).toBe(true);
         expect(cartNames()).toEqual(['1x milk', '1x mints']);
         expect(qtyInputs()[0].value).toBe('1');
         // The next item's quantity has the focus (#549).
         expect(document.activeElement).toBe(qtyInputs()[1]);
         expect(input().value).toBe('');
+    });
+
+    it('a fast over-cap quantity shows its error once the run ends', async () => {
+        serve(() => Promise.resolve([]));
+        mount();
+        await scanAndEdit(MILK.EAN);
+        await keys('99999999', 20);
+        await vi.advanceTimersByTimeAsync(300);
+        await flush();
+        expect(
+            document.querySelector('[data-testid="line-quantity-error"]')
+                ?.textContent,
+        ).toContain('At most');
     });
 
     it('the same code three times gives 3, its quantity focused', async () => {

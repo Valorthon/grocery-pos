@@ -27,10 +27,14 @@ function scannedTail(held: string): string | null {
  * follows) and `onScan(code)` runs instead of Enter. Anything else (slow
  * typing, a short run, an invalid code, another key, a blur) ends the
  * run and leaves the field as typed. The code may show for a moment.
+ * `onRun(input)` tells whether a possible scan (a fast run of two or
+ * more digits) is in progress in `input`, so the field's error can wait;
+ * `onRun(null)` when it ends (a key, a blur, or `intervalMs` without one).
  */
 export function createQtyBurst(
     onScan: (input: HTMLInputElement, code: string) => void,
     intervalMs = SCAN_KEY_INTERVAL_MS,
+    onRun: (input: HTMLInputElement | null) => void = () => {},
 ) {
     interface Before {
         value: string;
@@ -41,12 +45,23 @@ export function createQtyBurst(
     let befores: Before[] = [];
     let last = 0;
     let field: HTMLInputElement | null = null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let running = false;
+
+    function setRunning(next: HTMLInputElement | null) {
+        if (!next && !running) return;
+        running = !!next;
+        onRun(next);
+    }
 
     /** Ends the run; the field keeps what was typed. */
     function reset() {
+        if (timer) clearTimeout(timer);
+        timer = undefined;
         run = '';
         befores = [];
         field = null;
+        setRunning(null);
     }
 
     function restore(el: HTMLInputElement, before: Before) {
@@ -72,8 +87,8 @@ export function createQtyBurst(
         const code = fast ? scannedTail(run) : null;
         if (event.key === 'Enter' && code) {
             const before = befores[run.length - code.length];
-            reset();
             if (before && el.isConnected) restore(el, before);
+            reset();
             event.preventDefault();
             event.stopImmediatePropagation();
             onScan(el, code);
@@ -89,6 +104,9 @@ export function createQtyBurst(
             run += event.key;
             field = el;
             last = now;
+            if (run.length >= 2) setRunning(el);
+            if (timer) clearTimeout(timer);
+            timer = setTimeout(() => setRunning(null), intervalMs);
             return;
         }
         // Enter, Escape, Delete, a decimal point…: the field keeps what

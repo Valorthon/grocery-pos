@@ -161,6 +161,7 @@
                 @qty-commit="commitQuantity"
                 @qty-enter="onQtyEnter"
                 @qty-scan="onQtyScan"
+                @qty-run="burstLine = $event"
                 @qty-cancel="cancelQuantity"
                 @qty-leave="onQtyLeave"
                 @qty-delete="onQtyDelete"
@@ -672,9 +673,13 @@ function quantityError(product: string, text: string): string {
         : '';
 }
 
+/** The line whose quantity may be taking a scan (#548): its error waits. */
+const burstLine = ref<string | null>(null);
+
 const qtyErrors = computed<Record<string, string>>(() =>
     Object.fromEntries(
         Object.entries(qtyDrafts)
+            .filter(([product]) => product !== burstLine.value)
             .map(([product, text]): [string, string] => [
                 product,
                 quantityError(product, text),

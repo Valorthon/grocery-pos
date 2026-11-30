@@ -24,7 +24,10 @@ describe('createQtyBurst (#548)', () => {
         vi.restoreAllMocks();
     });
 
-    /** A key as the browser types it, `gap` ms after the last one. */
+    /**
+     * A key as the browser types it, `gap` ms after the last one. It
+     * fires no `input` event, so any counted `input` is the restore's.
+     */
     function key(name: string, gap = 20) {
         now += gap;
         const event = new KeyboardEvent('keydown', {

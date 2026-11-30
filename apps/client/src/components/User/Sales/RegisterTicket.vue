@@ -392,15 +392,21 @@ const emit = defineEmits<{
     'qty-cancel': [product: string];
     /** A non-digit printable key: it goes to the scan box (#549). */
     'qty-leave': [product: string, key: string];
+    /** A possible scan is in this line's quantity, or none (#548). */
+    'qty-run': [product: string | null];
     /** Delete in a quantity removes the line (#549). */
     'qty-delete': [product: string];
     remove: [product: string];
     undo: [];
 }>();
-const burst = createQtyBurst((input, code) => {
-    const product = input.dataset.product;
-    if (product) emit('qty-scan', product, code);
-});
+const burst = createQtyBurst(
+    (input, code) => {
+        const product = input.dataset.product;
+        if (product) emit('qty-scan', product, code);
+    },
+    undefined,
+    (input) => emit('qty-run', input?.dataset.product ?? null),
+);
 
 /**
  * A quantity field's keys (#549): the scan burst first (#323); Delete
