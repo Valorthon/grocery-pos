@@ -887,6 +887,11 @@ requestId}`. A 5xx never carries details or internals.
   has the focus. Listbox with roving `tabindex` and `aria-selected`
   following focus; the box has no `aria-activedescendant`. Delete never
   removes a line from a match; a typed key/scan goes to the box.
+- Parked tickets and Pending offline cash sales (#562): each list is one
+  Tab stop (`useRovingList`, roving `tabindex`), the first item focused
+  on open; ↑/↓ move (no wrap), Enter resumes / reconciles (with no
+  reason typed it focuses the reason field), Delete on a parked ticket
+  asks to discard. Keys count on the item only, not its buttons/fields.
 - Delete (#85) removes the focused ticket line, or, from the scan box
   while it is empty, the highlighted line (the one just scanned or
   selected; else the last line). With text in the box (or mid-IME
