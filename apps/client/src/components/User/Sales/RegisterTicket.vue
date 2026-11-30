@@ -313,7 +313,15 @@
                     class="m-3 p-3 rounded-card bg-ink text-white flex items-center justify-between gap-3 text-sm font-semibold"
                 >
                     <span
-                        >Removed {{ undo.item.quantity }}×
+                        >Removed
+                        {{
+                            isWeighed(undo.item.unit)
+                                ? formatQuantity(
+                                      undo.item.quantity,
+                                      undo.item.unit,
+                                  )
+                                : `${undo.item.quantity}×`
+                        }}
                         {{ undo.item.name }}</span
                     >
                     <button
@@ -339,12 +347,18 @@
  */
 import { Barcode, Minus, Plus, ShoppingBag, Trash2 } from '@lucide/vue';
 import {
+    formatQuantity,
     quantityAmount,
     quantityInput,
     quantityScale,
     unitLabel,
 } from '@grocery-pos/contracts';
-import { lineKey, weightMissing, type CartItem } from '@/stores/cart';
+import {
+    isWeighed,
+    lineKey,
+    weightMissing,
+    type CartItem,
+} from '@/stores/cart';
 import type { UnitOfMeasure } from '@grocery-pos/contracts';
 import { createQtyBurst } from './qty-burst';
 import { REGISTER_KEYS } from '@/composables/useRegisterShortcuts';

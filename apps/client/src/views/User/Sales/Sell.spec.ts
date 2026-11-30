@@ -3925,6 +3925,48 @@ describe('weighed items: one line per piece, weight first (#547)', () => {
         expect(post).not.toHaveBeenCalled();
     });
 
+    it.each([
+        ['below lg', false],
+        ['from lg', true],
+    ])(
+        'F9 from a typed, uncommitted weight opens the payment the normal way (%s)',
+        async (_label, large) => {
+            const media = stubMatchMedia(large);
+            try {
+                serveWeighed();
+                mount();
+                await scanBox(MILK.EAN);
+                const qty = qtyInputs()[0];
+                qty.value = '0.5';
+                qty.dispatchEvent(new Event('input'));
+                await flush();
+                await press('F9');
+                await settleTransitions();
+                expect(useCartStore().items[0].quantity).toBe(500);
+                expect(dialog('Complete Payment')).not.toBeNull();
+                const root = document.querySelector(
+                    '[data-testid="tender-root"]',
+                )!;
+                // Below lg the checkout opens over the tender sheet.
+                if (!large)
+                    expect(root.classList.contains('hidden')).toBe(false);
+            } finally {
+                media.restore();
+            }
+        },
+    );
+
+    it('says "Removed 0.500 kg RICE" on the Undo bar', async () => {
+        serveWeighed();
+        mount();
+        await scanBox(MILK.EAN);
+        await typeQty(qtyInputs()[0], '0.5');
+        await press('Delete');
+        expect(
+            document.querySelector('[data-testid="undo-bar"]')?.textContent,
+        ).toContain('Removed 0.500 kg RICE');
+    });
+
     it('a line without a weight is not parked', async () => {
         useShiftStore().activeShift = {
             _id: 'shift1',

@@ -132,6 +132,7 @@ function fixture() {
         lines: [{ product: String(productId), quantity: 450, proof: proof() }],
     };
     const auth = { expiry: lease.expiresAt };
+    const batches = batchesMock();
     const users = {
         findOne: jest.fn(
             (filter: Record<string, unknown>) =>
@@ -224,12 +225,13 @@ function fixture() {
         jwt,
         config as never,
         costQuotes as never,
-        batchesMock() as unknown as InventoryBatchService,
+        batches as unknown as InventoryBatchService,
         ledgerMock() as unknown as StockMovementService,
         settingsMock() as unknown as SettingsService,
     );
     return {
         service,
+        batches,
         costQuotes,
         actor,
         admin,
@@ -684,6 +686,26 @@ describe('offline cash synchronization', () => {
             { $inc: { lateOfflineCount: 1 } },
             expect.anything(),
         );
+    });
+    it('reconciles a tracked product rung as two weighed pieces, one batch per line (#547)', async () => {
+        Object.assign(f.product, { tracksExpiry: true });
+        f.body.lines.push({ ...f.body.lines[0]!, quantity: 500 });
+        f.body.amountTendered = 20000;
+        await f.service.sync(
+            f.admin,
+            { ...f.body, reason: 'Verified counted cash' },
+            true,
+        );
+        expect(
+            f.batches.reconcileOffline.mock.calls.map((call) => call[1]),
+        ).toEqual([450, 500]);
+        // Each line's stock write precedes its batch, so the batch/aggregate
+        // invariant (checked inside reconcileOffline) holds after each.
+        const stockOrder = f.inventory.updateOne.mock.invocationCallOrder;
+        const batchOrder = f.batches.reconcileOffline.mock.invocationCallOrder;
+        expect(stockOrder[0]).toBeLessThan(batchOrder[0]!);
+        expect(stockOrder[1]).toBeLessThan(batchOrder[1]!);
+        expect(batchOrder[0]).toBeLessThan(stockOrder[1]!);
     });
     it.each(['admin', 'reason', 'missing-reason'])(
         'refuses admin reconciliation without %s',

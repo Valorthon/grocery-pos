@@ -929,6 +929,13 @@ function removeSelected() {
     if (product) removeLine(product);
 }
 
+/** "2x MILK", or "0.450 kg RICE" for a weighed line (#547). */
+function removedText(item: CartItem): string {
+    return isWeighed(item.unit)
+        ? `${formatQuantity(item.quantity, item.unit)} ${item.name}`
+        : `${item.quantity}x ${item.name}`;
+}
+
 function undoRemove() {
     const removed = undo.value;
     dismissUndo();
@@ -938,7 +945,7 @@ function undoRemove() {
     } else if (!lineOf(lineKey(removed.item))) {
         uiStore.queueMessage(
             Color.ERROR,
-            `Couldn't put back ${removed.item.quantity}x ${removed.item.name}: a sale can't exceed ${formatCurrency(TICKET_AMOUNT_MAX)}.`,
+            `Couldn't put back ${removedText(removed.item)}: a sale can't exceed ${formatCurrency(TICKET_AMOUNT_MAX)}.`,
         );
     }
     scanInput.value?.focus();
@@ -1718,6 +1725,13 @@ useRegisterShortcuts(
             )?.focus();
         },
         [REGISTER_KEYS.CHARGE]: async () => {
+            // A weight still being typed counts first (#547 review): once
+            // committed, the line is weighed and the normal path runs.
+            if (
+                !isTicketLocked.value &&
+                !Object.keys(qtyDrafts).map(commitQuantity).every(Boolean)
+            )
+                return;
             if (unweighedLine.value && !isTicketLocked.value) {
                 openCheckout();
             } else if (canCheckout.value && !isTicketLocked.value) {

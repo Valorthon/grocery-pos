@@ -54,7 +54,8 @@ export function weightMissingMessage(item: Pick<CartItem, 'name'>): string {
 let lineCounter = 0;
 function newLineKey(): string {
     lineCounter += 1;
-    return `w${Date.now().toString(36)}-${lineCounter}`;
+    // Random too, so two tabs adding at once can't collide.
+    return `w${Date.now().toString(36)}-${lineCounter}-${crypto.randomUUID().slice(0, 8)}`;
 }
 
 /**
