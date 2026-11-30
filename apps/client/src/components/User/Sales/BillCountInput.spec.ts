@@ -238,11 +238,16 @@ describe('BillCountInput (issue #25)', () => {
     });
 
     describe('keyboard (#558)', () => {
-        function key(id: string, k: string): KeyboardEvent {
+        function key(
+            id: string,
+            k: string,
+            init: KeyboardEventInit = {},
+        ): KeyboardEvent {
             const ev = new KeyboardEvent('keydown', {
                 key: k,
                 bubbles: true,
                 cancelable: true,
+                ...init,
             });
             field(id).dispatchEvent(ev);
             return ev;
@@ -277,6 +282,37 @@ describe('BillCountInput (issue #25)', () => {
             await flush();
             expect(counts.value['200']).toBeUndefined();
             expect(field('200').value).toBe('');
+        });
+
+        it('ignores ↑ with a modifier or mid-composition', async () => {
+            const { counts } = await mount({ '200': 1 });
+            expect(
+                key('200', 'ArrowUp', { shiftKey: true }).defaultPrevented,
+            ).toBe(false);
+            key('200', 'ArrowUp', { ctrlKey: true });
+            key('200', 'ArrowUp', { isComposing: true });
+            await flush();
+            expect(counts.value['200']).toBe(1);
+        });
+
+        it('↑ stops at PIECES_MAX', async () => {
+            const { counts } = await mount({
+                '200': SHIFT_LIMITS.PIECES_MAX,
+            });
+            key('200', 'ArrowUp');
+            await flush();
+            expect(counts.value['200']).toBe(SHIFT_LIMITS.PIECES_MAX);
+        });
+
+        it('↑ on a refused entry starts from 1 and clears the error', async () => {
+            const { counts, invalid } = await mount();
+            await type('200', '1.5');
+            expect(invalid.value).toBe(true);
+            key('200', 'ArrowUp');
+            await flush();
+            expect(field('200').value).toBe('1');
+            expect(counts.value).toEqual({ '200': 1 });
+            expect(invalid.value).toBe(false);
         });
     });
 });

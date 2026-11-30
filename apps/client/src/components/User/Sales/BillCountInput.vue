@@ -135,8 +135,8 @@
                                 :value="drafts[d.id] ?? ''"
                                 placeholder="0"
                                 @input="set(d.id, $event)"
-                                @keydown.up.prevent="adjust(d.id, 1)"
-                                @keydown.down.prevent="adjust(d.id, -1)"
+                                @keydown.up.exact="arrow($event, d.id, 1)"
+                                @keydown.down.exact="arrow($event, d.id, -1)"
                             />
                             <button
                                 type="button"
@@ -299,6 +299,13 @@ function setError(id: string, message: string) {
     if (message) errors[id] = message;
     else delete errors[id];
     invalid.value = Object.values(errors).some(Boolean);
+}
+
+/** ↑/↓ in a count field (#558); never mid-IME composition. */
+function arrow(event: KeyboardEvent, id: string, delta: number) {
+    if (event.isComposing) return;
+    event.preventDefault();
+    adjust(id, delta);
 }
 
 function adjust(id: string, delta: number) {
