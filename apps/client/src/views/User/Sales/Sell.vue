@@ -958,8 +958,8 @@ function cancelPendingSearch() {
 /**
  * Clears the input after an item is added, but only if it still holds the
  * text that was submitted: a scanner can start the next barcode while this
- * lookup is in flight, and those digits must survive. A `12*` prefix
- * goes with the text, so it was for this scan only (#23).
+ * lookup is in flight, and those digits must survive. The submitted text
+ * is cleared as a whole.
  */
 function resetQuery(submitted: string) {
     if (searchQuery.value !== submitted) return;
@@ -1178,7 +1178,7 @@ function addProduct(product: ProductView, quantity: number, submitted: string) {
         quantity * quantityScale(product.unit),
     );
     if (!added) {
-        // Nothing was added: the text (and any `12*`) stays for a retry.
+        // Nothing was added: the text stays for a retry.
         showFeedback(
             'error',
             `Can't add ${quantity}x ${product.name}: a sale can't exceed ${formatCurrency(TICKET_AMOUNT_MAX)}`,
