@@ -855,7 +855,18 @@ requestId}`. A 5xx never carries details or internals.
 
 - Keys (`useRegisterShortcuts`): F2 scan box, F4 selected line's quantity,
   F8 discount, F9 Tender & Charge. F5 is never bound. Keys are off while a
-  modal is open (except the tender sheet). In Complete Payment (#324) the
+  modal is open (except the tender sheet). Occasional actions are Alt +
+  letter (#556, owner decisions 2026-11-30; `REGISTER_KEYS` +
+  `REGISTER_KEY_LABELS`, read by the shortcuts list #557): Alt+P park,
+  Alt+R parked, Alt+V void (asks), Alt+U undo (while the bar shows),
+  Alt+I Cash In, Alt+O Cash Drop, Alt+S End shift, Alt+M seller menu
+  (every seller page: drawer below `lg`, else focus the current sidebar
+  link), Alt+K shortcuts list. Matched on `event.code`; never Alt+D/E/F.
+  They work from text fields, first press only, default prevented, and do
+  nothing (not prevented) where the button wouldn't work. Each button has
+  a `KeyHint` (hidden below `sm`) and `aria-keyshortcuts`. Over the
+  tender sheet an applicable Alt key closes it first, as F2/F4 do.
+  In Complete Payment (#324) the
   methods are a `radiogroup` (roving tabindex, ←/→ move and select, no
   wrap) and F1 Cash, F3 GCash, F6 Split work anywhere in the dialog
   (default prevented, `KeyHint` from `sm`, `aria-keyshortcuts`), focusing

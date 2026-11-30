@@ -253,11 +253,11 @@ it('ticket: renders lines and drafts, reports every line action', () => {
     q<HTMLButtonElement>('[aria-label="Remove milk"]').click();
     expect(on.onRemove).toHaveBeenCalledWith('p1');
     [...document.querySelectorAll('button')]
-        .find((b) => b.textContent?.trim() === 'Void Ticket')!
+        .find((b) => b.textContent?.trim().startsWith('Void Ticket'))!
         .click();
     expect(on.onVoid).toHaveBeenCalledOnce();
     [...document.querySelectorAll('button')]
-        .find((b) => b.textContent?.trim() === 'Undo')!
+        .find((b) => b.textContent?.trim().startsWith('Undo'))!
         .click();
     expect(on.onUndo).toHaveBeenCalledOnce();
 });

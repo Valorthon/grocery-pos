@@ -29,10 +29,15 @@
                         v-if="items.length"
                         type="button"
                         :disabled="locked"
-                        class="min-h-11 text-xs font-bold text-danger-fg hover:bg-danger-bg px-3 py-2 rounded-control transition-colors focus-ring disabled:opacity-40"
+                        class="min-h-11 text-xs font-bold text-danger-fg hover:bg-danger-bg px-3 py-2 rounded-control transition-colors focus-ring disabled:opacity-40 inline-flex items-center gap-1.5"
+                        :aria-keyshortcuts="REGISTER_KEYS.VOID"
+                        data-testid="void-ticket"
                         @click="emit('void')"
                     >
                         Void Ticket
+                        <span class="hidden sm:inline-flex"
+                            ><KeyHint>{{ REGISTER_KEYS.VOID }}</KeyHint></span
+                        >
                     </button>
                 </div>
             </div>
@@ -327,10 +332,15 @@
                     <button
                         type="button"
                         :disabled="locked"
-                        class="min-h-11 px-4 py-2 rounded-control bg-surface text-ink text-sm font-bold hover:bg-paper focus-ring-inverse"
+                        class="min-h-11 px-4 py-2 rounded-control bg-surface text-ink text-sm font-bold hover:bg-paper focus-ring-inverse inline-flex items-center gap-1.5"
+                        :aria-keyshortcuts="REGISTER_KEYS.UNDO"
+                        data-testid="undo-button"
                         @click="emit('undo')"
                     >
                         Undo
+                        <span class="hidden sm:inline-flex"
+                            ><KeyHint>{{ REGISTER_KEYS.UNDO }}</KeyHint></span
+                        >
                     </button>
                 </div>
             </div>
@@ -362,6 +372,7 @@ import {
 import type { UnitOfMeasure } from '@grocery-pos/contracts';
 import { createQtyBurst } from './qty-burst';
 import { REGISTER_KEYS } from '@/composables/useRegisterShortcuts';
+import KeyHint from '@/components/ui/KeyHint.vue';
 import { formatCurrency as currency } from '@/utils/currency';
 
 defineProps<{

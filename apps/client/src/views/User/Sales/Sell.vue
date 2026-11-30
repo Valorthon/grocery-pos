@@ -42,29 +42,45 @@
                     <div class="flex flex-wrap items-center gap-2">
                         <button
                             type="button"
-                            class="min-h-11 px-3 py-2 rounded-control bg-surface hover:bg-paper border border-line-strong text-ink text-xs font-bold focus-ring disabled:opacity-40"
+                            class="min-h-11 px-3 py-2 rounded-control bg-surface hover:bg-paper border border-line-strong text-ink text-xs font-bold inline-flex items-center gap-1.5 focus-ring disabled:opacity-40"
                             :disabled="
                                 isTicketLocked ||
                                 !cartStore.items.length ||
                                 !shiftStore.activeShift
                             "
+                            :aria-keyshortcuts="REGISTER_KEYS.PARK"
+                            data-testid="park-ticket"
                             @click="openPark"
                         >
                             Park Ticket
+                            <span class="hidden sm:inline-flex"
+                                ><KeyHint>{{
+                                    REGISTER_KEYS.PARK
+                                }}</KeyHint></span
+                            >
                         </button>
                         <button
                             type="button"
-                            class="min-h-11 px-3 py-2 rounded-control bg-surface hover:bg-paper border border-line-strong text-ink text-xs font-bold focus-ring disabled:opacity-40"
+                            class="min-h-11 px-3 py-2 rounded-control bg-surface hover:bg-paper border border-line-strong text-ink text-xs font-bold inline-flex items-center gap-1.5 focus-ring disabled:opacity-40"
                             :disabled="isTicketLocked"
+                            :aria-keyshortcuts="REGISTER_KEYS.PARKED"
+                            data-testid="parked-tickets"
                             @click="parkedOpen = true"
                         >
                             Parked ({{ cartStore.parked.length }})
+                            <span class="hidden sm:inline-flex"
+                                ><KeyHint>{{
+                                    REGISTER_KEYS.PARKED
+                                }}</KeyHint></span
+                            >
                         </button>
                         <template v-if="shiftStore.activeShift">
                             <button
                                 type="button"
                                 class="min-h-11 px-3 py-2 rounded-control bg-success-bg hover:bg-leaf-100 border border-success-border text-success-fg text-xs font-bold flex items-center gap-1.5 transition-colors focus-ring"
                                 title="Add change when drawer coins or small bills run low"
+                                :aria-keyshortcuts="REGISTER_KEYS.CASH_IN"
+                                data-testid="cash-in"
                                 @click="
                                     shiftStore.drawerAction =
                                         DrawerMovementType.CASH_IN
@@ -75,12 +91,19 @@
                                     aria-hidden="true"
                                 />
                                 <span>+ Cash In</span>
+                                <span class="hidden sm:inline-flex"
+                                    ><KeyHint>{{
+                                        REGISTER_KEYS.CASH_IN
+                                    }}</KeyHint></span
+                                >
                             </button>
 
                             <button
                                 type="button"
                                 class="min-h-11 px-3 py-2 rounded-control bg-warning-bg hover:bg-citrus-100 border border-warning-border text-warning-fg text-xs font-bold flex items-center gap-1.5 transition-colors focus-ring"
                                 title="Drop excess cash safely to the back office safe"
+                                :aria-keyshortcuts="REGISTER_KEYS.CASH_DROP"
+                                data-testid="cash-drop"
                                 @click="
                                     shiftStore.drawerAction =
                                         DrawerMovementType.CASH_DROP
@@ -91,12 +114,19 @@
                                     aria-hidden="true"
                                 />
                                 <span>- Cash Drop</span>
+                                <span class="hidden sm:inline-flex"
+                                    ><KeyHint>{{
+                                        REGISTER_KEYS.CASH_DROP
+                                    }}</KeyHint></span
+                                >
                             </button>
 
                             <button
                                 type="button"
                                 class="min-h-11 px-3 py-2 rounded-control bg-danger-bg hover:bg-surface border border-danger-border text-danger-fg text-xs font-bold flex items-center gap-1.5 transition-colors focus-ring"
                                 title="Count physical cash in drawer, generate Z-Read report"
+                                :aria-keyshortcuts="REGISTER_KEYS.END_SHIFT"
+                                data-testid="end-shift"
                                 @click="shiftStore.shiftOutOpen = true"
                             >
                                 <Calculator
@@ -104,6 +134,11 @@
                                     aria-hidden="true"
                                 />
                                 <span>End Shift</span>
+                                <span class="hidden sm:inline-flex"
+                                    ><KeyHint>{{
+                                        REGISTER_KEYS.END_SHIFT
+                                    }}</KeyHint></span
+                                >
                             </button>
                         </template>
                     </div>
@@ -371,6 +406,7 @@ import {
     weightMissingMessage,
 } from '@/stores/cart';
 import { useShiftStore } from '@/stores/shift';
+import KeyHint from '@/components/ui/KeyHint.vue';
 import { apiErrorBody, apiErrorCode } from '@/utils/api-error';
 import { Color, REGISTER_TOAST_IDLE, useUIStore } from '@/stores/ui';
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue';
@@ -1750,6 +1786,60 @@ useRegisterShortcuts(
         [REGISTER_KEYS.LINE_QUANTITY]: async () => {
             await backToTicket();
             focusLineQuantity();
+        },
+        // Alt + letter (#556): each only where its button would work; over
+        // the tender sheet (below lg) it closes the sheet first, as F2/F4.
+        [REGISTER_KEYS.PARK]: {
+            run: async () => {
+                await backToTicket();
+                openPark();
+            },
+            when: () =>
+                !isTicketLocked.value &&
+                cartStore.items.length > 0 &&
+                !!shiftStore.activeShift,
+        },
+        [REGISTER_KEYS.PARKED]: {
+            run: async () => {
+                await backToTicket();
+                parkedOpen.value = true;
+            },
+            when: () => !isTicketLocked.value,
+        },
+        [REGISTER_KEYS.VOID]: {
+            run: async () => {
+                await backToTicket();
+                void voidTicket();
+            },
+            when: () => !isTicketLocked.value && cartStore.items.length > 0,
+        },
+        [REGISTER_KEYS.UNDO]: {
+            run: async () => {
+                await backToTicket();
+                undoRemove();
+            },
+            when: () => !isTicketLocked.value && undo.value !== null,
+        },
+        [REGISTER_KEYS.CASH_IN]: {
+            run: async () => {
+                await backToTicket();
+                shiftStore.drawerAction = DrawerMovementType.CASH_IN;
+            },
+            when: () => !!shiftStore.activeShift,
+        },
+        [REGISTER_KEYS.CASH_DROP]: {
+            run: async () => {
+                await backToTicket();
+                shiftStore.drawerAction = DrawerMovementType.CASH_DROP;
+            },
+            when: () => !!shiftStore.activeShift,
+        },
+        [REGISTER_KEYS.END_SHIFT]: {
+            run: async () => {
+                await backToTicket();
+                shiftStore.shiftOutOpen = true;
+            },
+            when: () => !!shiftStore.activeShift,
         },
         [REGISTER_KEYS.REMOVE_LINE]: {
             run: removeSelected,
