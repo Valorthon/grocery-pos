@@ -783,6 +783,7 @@ const toastRoom = useToastClearance(
         const key = row?.dataset.product;
         if (key) revealLine(key);
     },
+    () => cartStore.items.length > 0,
 );
 
 function onQtyInput(product: string, event: Event) {
