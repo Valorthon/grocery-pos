@@ -119,6 +119,17 @@ describe('ShiftOutModal (blind close, issue #2)', () => {
         return shift;
     }
 
+    it('tabs through the counts only, not − and + (#558)', async () => {
+        await openModal();
+        const tabbable = [
+            ...document.querySelectorAll<HTMLElement>(
+                '[data-testid^="count-minus-"], [data-testid^="count-plus-"], input[data-testid^="count-"]',
+            ),
+        ].filter((el) => el.tabIndex >= 0);
+        expect(tabbable.length).toBeGreaterThan(0);
+        expect(tabbable.every((el) => el.tagName === 'INPUT')).toBe(true);
+    });
+
     it('warns about parked tickets and requires a carry or discard choice', async () => {
         const cart = useCartStore();
         cart.setOwner('ana');

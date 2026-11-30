@@ -236,6 +236,85 @@ describe('BillCountInput (issue #25)', () => {
         expect(field('500').value).toBe('');
         expect(invalid.value).toBe(false);
     });
+
+    describe('keyboard (#558)', () => {
+        function key(
+            id: string,
+            k: string,
+            init: KeyboardEventInit = {},
+        ): KeyboardEvent {
+            const ev = new KeyboardEvent('keydown', {
+                key: k,
+                bubbles: true,
+                cancelable: true,
+                ...init,
+            });
+            field(id).dispatchEvent(ev);
+            return ev;
+        }
+
+        it('keeps − and + out of the Tab order', async () => {
+            await mount({ '1000': 2 });
+            const buttons = document.querySelectorAll<HTMLButtonElement>(
+                '[data-testid^="count-minus-"], [data-testid^="count-plus-"]',
+            );
+            expect(buttons.length).toBeGreaterThan(0);
+            for (const b of buttons) expect(b.tabIndex).toBe(-1);
+            expect(field('1000').tabIndex).toBe(0);
+        });
+
+        it('↑ adds one and ↓ removes one, emitting the counts', async () => {
+            const { counts } = await mount();
+            expect(key('200', 'ArrowUp').defaultPrevented).toBe(true);
+            await flush();
+            key('200', 'ArrowUp');
+            await flush();
+            expect(counts.value['200']).toBe(2);
+            expect(field('200').value).toBe('2');
+            expect(key('200', 'ArrowDown').defaultPrevented).toBe(true);
+            await flush();
+            expect(counts.value['200']).toBe(1);
+        });
+
+        it('↓ stops at 0', async () => {
+            const { counts } = await mount();
+            key('200', 'ArrowDown');
+            await flush();
+            expect(counts.value['200']).toBeUndefined();
+            expect(field('200').value).toBe('');
+        });
+
+        it('ignores ↑ with a modifier or mid-composition', async () => {
+            const { counts } = await mount({ '200': 1 });
+            expect(
+                key('200', 'ArrowUp', { shiftKey: true }).defaultPrevented,
+            ).toBe(false);
+            key('200', 'ArrowUp', { ctrlKey: true });
+            key('200', 'ArrowUp', { isComposing: true });
+            await flush();
+            expect(counts.value['200']).toBe(1);
+        });
+
+        it('↑ stops at PIECES_MAX', async () => {
+            const { counts } = await mount({
+                '200': SHIFT_LIMITS.PIECES_MAX,
+            });
+            key('200', 'ArrowUp');
+            await flush();
+            expect(counts.value['200']).toBe(SHIFT_LIMITS.PIECES_MAX);
+        });
+
+        it('↑ on a refused entry starts from 1 and clears the error', async () => {
+            const { counts, invalid } = await mount();
+            await type('200', '1.5');
+            expect(invalid.value).toBe(true);
+            key('200', 'ArrowUp');
+            await flush();
+            expect(field('200').value).toBe('1');
+            expect(counts.value).toEqual({ '200': 1 });
+            expect(invalid.value).toBe(false);
+        });
+    });
 });
 
 describe('countsError', () => {
