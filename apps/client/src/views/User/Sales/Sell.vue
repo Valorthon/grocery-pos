@@ -747,7 +747,10 @@ function discardQuantity(product: string) {
     if (qty && item) qty.value = quantityInput(item.quantity, item.unit);
 }
 
-/** Escape (#549): the typed quantity is dropped, the focus goes to the scan box. */
+/**
+ * Escape (#549): the typed quantity is dropped and the focus goes to the
+ * scan box (before #549 it went to the line).
+ */
 function cancelQuantity(product: string) {
     discardQuantity(product);
     scanInput.value?.focus();
@@ -1288,6 +1291,9 @@ async function focusQuantityAfterAdd(product: string, from: Element | null) {
         active === document.body ||
         !active.isConnected ||
         (active === scanInput.value && searchQuery.value === '') ||
+        // A slow lookup from the quantity the scan was typed in: the
+        // focus still moves; digits typed there meanwhile are committed
+        // by its blur.
         (active === from && qtyFields().includes(active));
     if (!free) return;
     const qty = qtyEls.get(product);

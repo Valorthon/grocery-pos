@@ -394,6 +394,8 @@ function onQtyKeydown(
     }
     if (event.key.length !== 1 || /^\d$/.test(event.key)) return;
     if (event.key === '.' && quantityScale(unit) === 1000) return;
+    // A digit typed just before (flushed above as a draft) is dropped with
+    // the draft: intended for a name like "7up" (#549).
     event.preventDefault();
     emit('qty-leave', product, event.key);
 }

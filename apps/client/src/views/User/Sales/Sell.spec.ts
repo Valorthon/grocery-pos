@@ -3486,6 +3486,41 @@ describe('Sell add focuses the quantity (#549); F4 edits the quantity (#323)', (
         expect(selectedAll(qtyInputs()[0])).toBe(true);
     });
 
+    it.each([
+        { ctrlKey: true },
+        { altKey: true },
+        { metaKey: true },
+        { isComposing: true },
+    ])('a with %o stays in the quantity', async (init) => {
+        serve(() => Promise.resolve([]));
+        mount();
+        await scanBox(MILK.EAN);
+        const event = await press('a', init);
+        expect(event.defaultPrevented).toBe(false);
+        expect(document.activeElement).toBe(qtyInputs()[0]);
+        expect(input().value).toBe('');
+    });
+
+    it('. on a G line goes to the scan box', async () => {
+        serve(
+            () => Promise.resolve([]),
+            () =>
+                Promise.resolve({
+                    _id: 'salt',
+                    EAN: MILK.EAN,
+                    name: 'salt',
+                    price: 100,
+                    unit: UnitOfMeasure.G,
+                }),
+        );
+        mount();
+        await scanBox(MILK.EAN);
+        expect(document.activeElement).toBe(qtyInputs()[0]);
+        expect((await press('.')).defaultPrevented).toBe(true);
+        expect(document.activeElement).toBe(input());
+        expect(input().value).toBe('.');
+    });
+
     it('. stays in a KG weight', async () => {
         serve(
             () => Promise.resolve([]),

@@ -866,8 +866,9 @@ requestId}`. A 5xx never carries details or internals.
   selected; else the last line). With text in the box (or mid-IME
   composition) Delete edits the text. Both have the 5s Undo. Only the
   first press counts (a held key's repeats are ignored). Never while the
-  tender sheet or a modal is on top, or from the discount or a quantity
-  field.
+  tender sheet or a modal is on top, or from the discount. In a
+  quantity field Delete removes that line (#549), first press only,
+  with the 5s Undo.
 - `BaseModal` is a labelled `role=dialog`; `modal-stack.ts` owns Escape
   (topmost only), the focus trap, `inert` background, scroll lock and focus
   return. The scan box takes the focus back after clicks and modals.
@@ -896,7 +897,7 @@ requestId}`. A 5xx never carries details or internals.
   line (5s Undo; Backspace edits); any other printable key (letters, `*`,
   space; not `.` on KG/L) leaves the quantity unchanged and goes to the
   scan box with that key typed. F4 focuses the selected line's quantity;
-  a failed add moves no focus. Every digit is held back (`qty-burst.ts`)
+  a failed add moves no focus (except a scanned miss, #545). Every digit is held back (`qty-burst.ts`)
   and typed after 200 ms without another; a held run of a valid
   EAN-13/UPC-A/EAN-8 (check digit) at most 200 ms apart, then Enter, is
   a scan: the typed quantity is committed (a refused one keeps its error)
