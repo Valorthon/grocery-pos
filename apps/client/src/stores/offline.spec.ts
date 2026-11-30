@@ -1059,3 +1059,24 @@ it('waits for a running prepare before re-measuring (#533)', async () => {
         Math.abs((await readOfflineState(USER))?.clockOffset ?? 1e9),
     ).toBeLessThan(1000);
 });
+it('queues one line per weighed piece of the same product (#547)', async () => {
+    const pieces = [
+        { ...items()[0], line: 'a', quantity: 450 },
+        { ...items()[0], line: 'b', quantity: 500 },
+    ];
+    const receipt = await store.queue(
+        {
+            ...body(),
+            sellDetails: [
+                { product: PRODUCT, quantity: 450 },
+                { product: PRODUCT, quantity: 500 },
+            ],
+            tenders: [{ type: TenderType.CASH, amount: 20000 }],
+        },
+        pieces,
+    );
+    expect(receipt.items.map((i) => i.quantity)).toEqual([450, 500]);
+    expect(receipt.subtotal).toBe(8100 + 9000);
+    const [entry] = await pendingOffline();
+    expect(entry.request.lines.map((l) => l.quantity)).toEqual([450, 500]);
+});
