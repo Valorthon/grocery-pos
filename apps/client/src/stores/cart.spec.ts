@@ -479,7 +479,7 @@ describe('ticket amount cap (#23 review)', () => {
         expect(cart.setQuantity('p1', 2)).toBe(true);
     });
 
-    it('refuses an unsafe multiplier outright', () => {
+    it('refuses an unsafe quantity outright', () => {
         const cart = useCartStore();
         expect(cart.add(MILK, 1e20)).toBe(false);
         expect(cart.items).toEqual([]);

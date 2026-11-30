@@ -115,7 +115,6 @@
                     :locked="isTicketLocked"
                     :match-count="search.matches.value.length"
                     :matches-settled="search.settled.value"
-                    :next-scan-qty="nextScanQty"
                     :scan-feedback="scanFeedback"
                     :stock-warning="stockWarning"
                     @submit="onScanSubmit"
@@ -392,7 +391,6 @@ import {
 import {
     isBarcode,
     type Match,
-    parseScan,
     useProductSearch,
 } from '@/components/User/Sales/product-search';
 import {
@@ -485,10 +483,8 @@ const search = useProductSearch(
     },
     () => searchTerm.value,
 );
-/** What the live search looks for: the input minus any `<qty>*` prefix. */
-const searchTerm = computed(() => parseScan(searchQuery.value, 1).query);
-/** The quantity the next scan adds: a typed `12*`, else 1. */
-const nextScanQty = computed(() => parseScan(searchQuery.value, 1).qty);
+/** What the live search looks for: the input as typed, trimmed (#550). */
+const searchTerm = computed(() => searchQuery.value.trim());
 const scanFeedback = ref<{ type: 'success' | 'error'; message: string } | null>(
     null,
 );
@@ -962,8 +958,8 @@ function cancelPendingSearch() {
 /**
  * Clears the input after an item is added, but only if it still holds the
  * text that was submitted: a scanner can start the next barcode while this
- * lookup is in flight, and those digits must survive. A `12*` prefix
- * goes with the text, so it was for this scan only (#23).
+ * lookup is in flight, and those digits must survive. The submitted text
+ * is cleared as a whole.
  */
 function resetQuery(submitted: string) {
     if (searchQuery.value !== submitted) return;
@@ -978,7 +974,7 @@ function resetQuery(submitted: string) {
  */
 function onMatchPicked(match: Match) {
     scanInput.value?.focus();
-    void selectMatch(match, nextScanQty.value);
+    void selectMatch(match, 1);
 }
 
 /** Escape, or ↑ from the top row of the matches: the text stays (#322). */
@@ -1045,7 +1041,9 @@ async function onScanSubmit(source: Element | null = null) {
     scanSource = source;
     if (cartStore.locked) return;
     const submitted = searchQuery.value;
-    const { qty, query } = parseScan(submitted, 1);
+    // A `*` is ordinary text: there is no `N*` multiplier (#550).
+    const qty = 1;
+    const query = submitted.trim();
     if (!query) return;
     clearFeedback();
 
@@ -1180,7 +1178,7 @@ function addProduct(product: ProductView, quantity: number, submitted: string) {
         quantity * quantityScale(product.unit),
     );
     if (!added) {
-        // Nothing was added: the text (and any `12*`) stays for a retry.
+        // Nothing was added: the text stays for a retry.
         showFeedback(
             'error',
             `Can't add ${quantity}x ${product.name}: a sale can't exceed ${formatCurrency(TICKET_AMOUNT_MAX)}`,

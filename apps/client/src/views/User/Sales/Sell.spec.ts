@@ -217,10 +217,10 @@ describe('Sell register search', () => {
         serve((name) => Promise.resolve(name === 'milk' ? [MILK] : []));
         mount();
 
-        await type('2*milk');
+        await type('milk');
         await pressEnter();
 
-        expect(cartNames()).toEqual(['2x milk']);
+        expect(cartNames()).toEqual(['1x milk']);
     });
 
     it('never auto-adds the only match of a digits-only fragment', async () => {
@@ -228,7 +228,7 @@ describe('Sell register search', () => {
         serve((name) => Promise.resolve(name === '00022' ? [MINTS] : []));
         mount();
 
-        await type('2*00022');
+        await type('00022');
         await pressEnter();
 
         expect(cartNames()).toEqual([]);
@@ -239,7 +239,7 @@ describe('Sell register search', () => {
         await key('ArrowDown');
         await pressEnter();
 
-        expect(cartNames()).toEqual(['2x mints']);
+        expect(cartNames()).toEqual(['1x mints']);
     });
 
     it('keeps the next scan typed while a barcode lookup was in flight', async () => {
@@ -1105,43 +1105,49 @@ describe('Sell Void Ticket counts (#85)', () => {
     });
 });
 
-describe('Sell quantity multiplier (decision 2026-09-25)', () => {
+describe('Sell has no N* multiplier (#550)', () => {
     function badge() {
-        return (
-            document
-                .querySelector('[data-testid="multiplier-badge"]')
-                ?.textContent?.trim() ?? null
-        );
+        return document.querySelector('[data-testid="multiplier-badge"]');
     }
 
-    it('has no Qty picker; a typed 24* applies to one scan only (#323)', async () => {
-        serve(() => Promise.resolve([]));
+    it('searches a typed 3* as text: not found, nothing added, no badge', async () => {
+        const seen: string[] = [];
+        serve((name) => {
+            seen.push(name);
+            return Promise.resolve([]);
+        });
         mount();
-        expect(badge()).toBeNull();
         expect(document.querySelector('select')).toBeNull();
-        expect(document.body.textContent).not.toContain('Qty:');
-
-        input().value = `24*${MILK.EAN}`;
-        input().dispatchEvent(new Event('input'));
-        await flush();
-        expect(badge()).toBe('×24 on next scan');
-        await pressEnter();
-        expect(cartNames()).toEqual(['24x milk']);
+        await type('3*');
         expect(badge()).toBeNull();
-        expect(document.activeElement).toBe(input());
-        expect(line(0).getAttribute('aria-current')).toBe('true');
-
-        input().value = MINTS.EAN;
-        input().dispatchEvent(new Event('input'));
         await pressEnter();
-        expect(cartNames()).toEqual(['24x milk', '1x mints']);
+        expect(cartNames()).toEqual([]);
+        expect(text('scan-alert')).toContain('No item matching "3*"');
+        expect(seen).toContain('3*');
     });
 
-    it('shows a typed 12* multiplier too', async () => {
+    it('adds a scan after a typed 3* once, as typed text', async () => {
         serve(() => Promise.resolve([]));
         mount();
-        await type('6*milk');
-        expect(badge()).toBe('×6 on next scan');
+        await type('3*milk');
+        expect(badge()).toBeNull();
+        input().value = MILK.EAN;
+        input().dispatchEvent(new Event('input'));
+        await pressEnter();
+        expect(cartNames()).toEqual(['1x milk']);
+        expect(badge()).toBeNull();
+    });
+
+    it('treats 24*<barcode> as text, never a multiplied scan', async () => {
+        serve(() => Promise.resolve([]));
+        mount();
+        input().value = `24*${MILK.EAN}`;
+        input().dispatchEvent(new Event('input'));
+        await pressEnter();
+        expect(cartNames()).toEqual([]);
+        expect(text('scan-alert')).toContain(
+            `No item matching "24*${MILK.EAN}"`,
+        );
     });
 });
 
@@ -1665,15 +1671,6 @@ describe('Sell barcode-length scans (#87)', () => {
             expect(text('scan-status')).toContain(`Scanned: ${name}`);
         },
     );
-
-    it('applies the quantity shorthand to an EAN-8', async () => {
-        serveStored();
-        mount();
-
-        await scan(`3*${EAN_8}`);
-
-        expect(cartNames()).toEqual(['3x gum']);
-    });
 
     it.each([
         ['12', LONG_12.slice(0, 12), 'soap'],
@@ -2465,8 +2462,8 @@ describe('Sell Delete only on a ticket line (#23 review)', () => {
     });
 });
 
-describe('Sell multiplier on a clicked match (#23 review)', () => {
-    it('adds the typed N* quantity when a match is clicked', async () => {
+describe('Sell clicked match adds one (#550)', () => {
+    it('adds 1 when a match is clicked after a typed 12*', async () => {
         serve(() => Promise.resolve([MILK]));
         mount();
         await type('12*milk');
@@ -2476,7 +2473,7 @@ describe('Sell multiplier on a clicked match (#23 review)', () => {
                 '[data-testid="search-match"]',
             )!,
         );
-        expect(cartNames()).toEqual(['12x milk']);
+        expect(cartNames()).toEqual(['1x milk']);
         expect(
             document.querySelector('[data-testid="multiplier-badge"]'),
         ).toBeNull();
@@ -2484,18 +2481,6 @@ describe('Sell multiplier on a clicked match (#23 review)', () => {
 });
 
 describe('Sell quantity cap (#23 review)', () => {
-    it('reports a huge multiplier as an error and adds nothing', async () => {
-        serve(() => Promise.resolve([]));
-        mount();
-        input().value = `99999999999999999999*${MILK.EAN}`;
-        input().dispatchEvent(new Event('input'));
-        await pressEnter();
-
-        expect(cartNames()).toEqual([]);
-        expect(text('scan-alert')).toContain("a sale can't exceed");
-        expect(text('scan-status')?.trim()).toBe('');
-    });
-
     it('refuses a typed quantity that takes the sale past the limit', async () => {
         withTicket();
         mount();

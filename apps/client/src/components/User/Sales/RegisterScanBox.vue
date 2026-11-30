@@ -59,20 +59,6 @@
     </form>
 
     <!--
-        A typed "12*" multiplies the next scan or pick only (#23);
-        the Qty picker is gone (#323).
-    -->
-    <div role="status" aria-live="polite">
-        <p
-            v-if="nextScanQty > 1"
-            data-testid="multiplier-badge"
-            class="mt-2.5 inline-flex items-center gap-1.5 px-3 py-1 rounded-full num bg-warning-bg border border-warning-border text-warning-fg text-sm font-bold"
-        >
-            ×{{ nextScanQty }} on next scan
-        </p>
-    </div>
-
-    <!--
         Scan results are announced (#23): a success politely and
         it fades; an error assertively and it stays until the
         next scan. Both regions are always present, so a screen
@@ -109,7 +95,7 @@
 <script setup lang="ts">
 /**
  * The register's scan box (#163): the scan/search input,
- * the next-scan badge and the scan result regions. State lives in Sell.vue.
+ * and the scan result regions. State lives in Sell.vue.
  */
 import { useTemplateRef } from 'vue';
 import {
@@ -127,7 +113,6 @@ const props = defineProps<{
     matchCount: number;
     /** The matches answer the current text (`settled`), #322 review. */
     matchesSettled: boolean;
-    nextScanQty: number;
     scanFeedback: { type: 'success' | 'error'; message: string } | null;
     /** Non-blocking: a line asks for more than the known stock (#422). */
     stockWarning?: { message: string } | null;

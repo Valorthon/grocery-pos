@@ -44,7 +44,6 @@ it('scan box: two-way query, no Qty picker, actions emitted, input exposed', asy
             locked: false,
             matchCount: 2,
             matchesSettled: true,
-            nextScanQty: 3,
             scanFeedback: { type: 'error', message: 'Nope' },
             onSubmit: on.submit,
             onSearchChange: on.searchChange,
@@ -58,7 +57,10 @@ it('scan box: two-way query, no Qty picker, actions emitted, input exposed', asy
     // Real focus moves into the matches (#322): no active descendant.
     expect(input.hasAttribute('aria-activedescendant')).toBe(false);
     expect(input.getAttribute('aria-expanded')).toBe('true');
-    expect(q('[data-testid="multiplier-badge"]').textContent).toContain('×3');
+    // No N* multiplier badge (#550).
+    expect(
+        document.querySelector('[data-testid="multiplier-badge"]'),
+    ).toBeNull();
     expect(q('[data-testid="scan-alert"]').textContent).toContain('Nope');
 
     input.value = 'milk';
@@ -425,7 +427,6 @@ it('scan box design (#164): prominent field with a visible focus state', () => {
             locked: false,
             matchCount: 0,
             matchesSettled: true,
-            nextScanQty: 1,
             scanFeedback: null,
             modelValue: '',
         }),
