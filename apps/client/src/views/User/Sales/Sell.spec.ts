@@ -1089,6 +1089,59 @@ describe('Sell toasts keep clear of the Undo bar (#85)', () => {
     });
 });
 
+describe('Sell keeps the focused line in view (#559)', () => {
+    const scroll = vi.fn();
+    beforeEach(() => {
+        scroll.mockClear();
+        Element.prototype.scrollIntoView = scroll;
+    });
+    afterEach(() => {
+        delete (Element.prototype as Partial<Element>).scrollIntoView;
+    });
+    function lastScrolled(): unknown {
+        const contexts = scroll.mock.contexts as unknown[];
+        return contexts[contexts.length - 1];
+    }
+    function ticketScroll() {
+        return document.querySelector('[data-testid="ticket-scroll"]')!;
+    }
+
+    it('the rows scroller has a spacer and scroll padding of the same size', async () => {
+        withTicket();
+        mount();
+        const scroller = ticketScroll() as HTMLElement;
+        const spacer = scroller.querySelector<HTMLElement>(
+            '[data-testid="ticket-spacer"]',
+        )!;
+        expect(scroller.classList).toContain('overflow-x-auto');
+        expect(scroller.contains(line(1))).toBe(true);
+        // Last in the scrolled content, so the last row can scroll clear.
+        expect(scroller.lastElementChild).toBe(spacer);
+        expect(spacer.style.height).toBe('16px');
+        expect(scroller.style.scrollPaddingBottom).toBe('16px');
+    });
+
+    it('F4 on the last line scrolls it into view (nearest)', async () => {
+        withTicket();
+        mount();
+        input().focus();
+        scroll.mockClear();
+        await press('F4');
+        expect(scroll).toHaveBeenCalledWith({ block: 'nearest' });
+        expect(lastScrolled()).toBe(line(1));
+    });
+
+    it('arrow keys in the ticket scroll the next line into view', async () => {
+        withTicket();
+        mount();
+        await clickLine(0);
+        scroll.mockClear();
+        await press('ArrowDown');
+        expect(lastScrolled()).toBe(line(1));
+        expect(scroll).toHaveBeenCalledWith({ block: 'nearest' });
+    });
+});
+
 describe('Sell Void Ticket (decision 2026-09-25)', () => {
     it('asks first, and Keep Ticket keeps it', async () => {
         withTicket();

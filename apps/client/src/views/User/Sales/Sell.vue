@@ -184,6 +184,7 @@
                 :qty-errors="qtyErrors"
                 :stock-hints="stockHints"
                 :undo="undo"
+                :bottom-space="toastRoom.clearance.value"
                 :set-line-el="setLineEl"
                 :set-qty-el="setQtyEl"
                 @void="voidTicket"
@@ -452,6 +453,7 @@ import { useStickyFocus } from '@/composables/useStickyFocus';
 import { useIsLarge } from '@/composables/useMediaQuery';
 import { useTenderSheet } from '@/composables/useTenderSheet';
 import { useElementBox } from '@/composables/useElementBox';
+import { useToastClearance } from '@/components/User/Sales/toast-clearance';
 import { useConfirm } from '@/composables/useConfirm';
 import {
     DiscountType,
@@ -761,7 +763,28 @@ function moveSelection(delta: number) {
     const next = Math.min(Math.max(at + delta, 0), items.length - 1);
     selectedLine.value = lineKey(items[next]);
     lineEls.get(lineKey(items[next]))?.focus({ preventScroll: true });
+    revealLine(lineKey(items[next]));
 }
+
+/**
+ * Keeps a focused line clear of the toasts (#559): the ticket's
+ * scroll-padding-bottom makes `nearest` stop above them.
+ */
+function revealLine(product: string) {
+    lineEls.get(product)?.scrollIntoView?.({ block: 'nearest' });
+}
+
+// A toast stack that grows over a focused row: scroll it clear again.
+const toastRoom = useToastClearance(
+    () => document.querySelector<HTMLElement>('[data-testid="ticket-scroll"]'),
+    () => {
+        const row =
+            document.activeElement?.closest<HTMLElement>('[data-ticket-line]');
+        const key = row?.dataset.product;
+        if (key) revealLine(key);
+    },
+    () => cartStore.items.length > 0,
+);
 
 function onQtyInput(product: string, event: Event) {
     qtyDrafts[product] = (event.target as HTMLInputElement).value;
@@ -867,6 +890,7 @@ function focusLineQuantity() {
     const qty = qtyEls.get(product);
     qty?.focus();
     qty?.select();
+    revealLine(product);
 }
 
 function increment(item: CartItem) {
@@ -1405,6 +1429,7 @@ async function focusQuantityAfterAdd(product: string, from: Element | null) {
     }
     qty.focus();
     qty.select();
+    revealLine(product);
 }
 
 // ---- Discount actions
