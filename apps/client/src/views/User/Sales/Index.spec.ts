@@ -12,6 +12,7 @@ import {
 import { AxiosError, AxiosHeaders, type AxiosResponse } from 'axios';
 import { openDates, openMoreFilters } from '@/testing/form-dom';
 import { useAuthStore } from '@/stores/auth';
+import { useOfflineStore } from '@/stores/offline';
 import { useShiftStore } from '@/stores/shift';
 import { Color, useUIStore } from '@/stores/ui';
 import Index from './Index.vue';
@@ -1444,6 +1445,38 @@ describe('sale details receipt (#218)', () => {
         expect(
             document.querySelector<HTMLInputElement>('#reversal-reason')!.value,
         ).toBe('');
+    });
+
+    it('moves the focus into the panel and back to its opener (#561)', async () => {
+        await openSale(CASH_SALE, [openShift(OTHER_SHIFT, 'ben')]);
+        byTestId('sale-void')!.focus();
+        byTestId('sale-void')!.click();
+        await flush();
+        expect(document.activeElement?.id).toBe('reversal-reason');
+
+        byTestId('reversal-back')!.focus();
+        byTestId('reversal-back')!.click();
+        await flush();
+        expect(document.activeElement).toBe(byTestId('sale-void'));
+
+        byTestId('sale-refund')!.click();
+        await flush();
+        expect(document.activeElement?.id).toBe('reversal-reason');
+        byTestId('reversal-back')!.click();
+        await flush();
+        expect(document.activeElement).toBe(byTestId('sale-refund'));
+    });
+
+    it('Back focuses Close when the opener is gone (#561)', async () => {
+        await openSale(CASH_SALE, [openShift(OTHER_SHIFT, 'ben')]);
+        byTestId('sale-void')!.click();
+        await flush();
+        useOfflineStore().connected = false;
+        await flush();
+        byTestId('reversal-back')!.click();
+        await flush();
+        expect(byTestId('sale-void')).toBeNull();
+        expect(document.activeElement).toBe(byTestId('sale-close'));
     });
 
     /** `/shifts` answers held until the test resolves them, in call order. */

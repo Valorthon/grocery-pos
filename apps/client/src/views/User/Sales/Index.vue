@@ -613,6 +613,7 @@
 
                 <template #footer>
                     <div
+                        ref="saleFooter"
                         class="flex w-full flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between"
                         data-testid="sale-footer"
                     >
@@ -647,12 +648,14 @@
                                 <BaseButton
                                     variant="danger"
                                     class="min-h-11 border border-danger-border bg-danger-bg"
+                                    data-testid="sale-void"
                                     @click="startReversal(ReversalType.VOID)"
                                     >Void sale</BaseButton
                                 >
                                 <BaseButton
                                     variant="danger"
                                     class="min-h-11 border border-danger-border bg-danger-bg"
+                                    data-testid="sale-refund"
                                     @click="startReversal(ReversalType.REFUND)"
                                     >Refund sale</BaseButton
                                 >
@@ -705,7 +708,7 @@ import {
     UnitOfMeasure,
     unitLabel,
 } from '@grocery-pos/contracts';
-import { computed, reactive, ref, toRef } from 'vue';
+import { computed, nextTick, reactive, ref, toRef } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import PageFrame from '@/components/ui/PageFrame.vue';
 import { Copy, Plus } from '@lucide/vue';
@@ -1236,11 +1239,45 @@ function startReversal(type: ReversalType) {
     shiftsError.value = '';
     payoutRequired.value = false;
     void loadPayoutShifts();
+    // The clicked button unmounts with the receipt (#561): the reason takes
+    // the focus so it never drops to the panel or <body>.
+    void focusAfterRender('#reversal-reason');
 }
 
-/** Back to the receipt, keeping the reason and chosen shift. */
+/** The details dialog's footer; its dialog scopes the focus lookups. */
+const saleFooter = ref<HTMLElement | null>(null);
+
+/**
+ * Once the view has swapped, focuses the first of `selectors` found in the
+ * details dialog, so the focus never drops to the panel or <body>.
+ */
+async function focusAfterRender(...selectors: string[]) {
+    await nextTick();
+    const dialog = saleFooter.value?.closest<HTMLElement>('[role="dialog"]');
+    if (!dialog) return;
+    for (const selector of selectors) {
+        const el = dialog.querySelector<HTMLElement>(selector);
+        if (el) {
+            el.focus();
+            return;
+        }
+    }
+}
+
+/**
+ * Back to the receipt, keeping the reason and chosen shift. The focus
+ * returns to the Void or Refund button that opened the panel (#561).
+ */
 function backToReceipt() {
+    const type = pendingReversal.value;
     pendingReversal.value = null;
+    void focusAfterRender(
+        type === ReversalType.REFUND
+            ? '[data-testid="sale-refund"]'
+            : '[data-testid="sale-void"]',
+        // The opener is gone when the sale can no longer be reversed here.
+        '[data-testid="sale-close"]',
+    );
 }
 
 function cancelReversal() {
