@@ -2751,7 +2751,7 @@ describe('Sell below lg: sticky footer and tender sheet (#26)', () => {
         expect((await altU()).defaultPrevented).toBe(false);
         expect(sheetOpen()).toBe(true);
 
-        useTenderClose();
+        closeSheetWithEscape();
         await clickButton(buttonNamed('Remove milk'));
         openButton().click();
         await flush();
@@ -2760,7 +2760,7 @@ describe('Sell below lg: sticky footer and tender sheet (#26)', () => {
         expect(sheetOpen()).toBe(false);
         expect(cartNames()).toEqual(['2x milk', '1x mints']);
 
-        function useTenderClose() {
+        function closeSheetWithEscape() {
             document.dispatchEvent(
                 new KeyboardEvent('keydown', { key: 'Escape' }),
             );
