@@ -44,7 +44,6 @@ it('scan box: two-way query, no Qty picker, actions emitted, input exposed', asy
             locked: false,
             matchCount: 2,
             matchesSettled: true,
-            nextScanQty: 3,
             scanFeedback: { type: 'error', message: 'Nope' },
             onSubmit: on.submit,
             onSearchChange: on.searchChange,
@@ -58,7 +57,10 @@ it('scan box: two-way query, no Qty picker, actions emitted, input exposed', asy
     // Real focus moves into the matches (#322): no active descendant.
     expect(input.hasAttribute('aria-activedescendant')).toBe(false);
     expect(input.getAttribute('aria-expanded')).toBe('true');
-    expect(q('[data-testid="multiplier-badge"]').textContent).toContain('×3');
+    // No N* multiplier badge (#550).
+    expect(
+        document.querySelector('[data-testid="multiplier-badge"]'),
+    ).toBeNull();
     expect(q('[data-testid="scan-alert"]').textContent).toContain('Nope');
 
     input.value = 'milk';
@@ -212,6 +214,7 @@ it('ticket: renders lines and drafts, reports every line action', () => {
             qtyErrors: { p1: 'Must be at least 1' },
             stockHints: { p1: 'Low stock (2 pc left)' },
             undo: { item: { ...item, product: 'p9', name: 'eggs' }, index: 1 },
+            bottomSpace: 16,
             setLineEl,
             setQtyEl,
             ...on,
@@ -251,11 +254,11 @@ it('ticket: renders lines and drafts, reports every line action', () => {
     q<HTMLButtonElement>('[aria-label="Remove milk"]').click();
     expect(on.onRemove).toHaveBeenCalledWith('p1');
     [...document.querySelectorAll('button')]
-        .find((b) => b.textContent?.trim() === 'Void Ticket')!
+        .find((b) => b.textContent?.trim().startsWith('Void Ticket'))!
         .click();
     expect(on.onVoid).toHaveBeenCalledOnce();
     [...document.querySelectorAll('button')]
-        .find((b) => b.textContent?.trim() === 'Undo')!
+        .find((b) => b.textContent?.trim().startsWith('Undo'))!
         .click();
     expect(on.onUndo).toHaveBeenCalledOnce();
 });
@@ -353,6 +356,7 @@ it('ticket design (#164): two-line item cell, no EAN or # column, tabular totals
             qtyDrafts: {},
             qtyErrors: {},
             undo: null,
+            bottomSpace: 16,
             setLineEl: () => {},
             setQtyEl: () => {},
         }),
@@ -425,7 +429,6 @@ it('scan box design (#164): prominent field with a visible focus state', () => {
             locked: false,
             matchCount: 0,
             matchesSettled: true,
-            nextScanQty: 1,
             scanFeedback: null,
             modelValue: '',
         }),

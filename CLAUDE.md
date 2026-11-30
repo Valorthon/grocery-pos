@@ -117,6 +117,16 @@ Rules:
   float accumulation. 450 grams at 18,000 centavos/kg totals 8,100 centavos.
 - Missing unit means legacy PIECE; existing quantities need no migration.
   Unit is immutable after product creation; sale/restock details snapshot it.
+- Register (#547): every KG/G/L scan or pick adds a new line (one per
+  piece, cart `line` key via `lineKey`; PIECE still merges by product)
+  with quantity 0 and an empty, focused weight field ("Enter weight" on
+  the line). Enter is refused while it is empty; a scan (box or burst)
+  or a match pick, Park and Tender & Charge/F9 are refused with "Enter
+  the weight for <PRODUCT> first", focusing that field. Letters, `*` and
+  Escape leave it waiting. A waiting line survives a reload but is never
+  parked. A sale (online and offline, #547 lifted the offline duplicate
+  check) may repeat a product; stock is netted. "At most" names display
+  units.
   Approval context binds unit; parked tickets reject incompatible measures.
 - Stock filters and dashboard low-stock thresholds compare displayed units.
   Optional PACK and embedded scale-label parsing are deferred; no generated
@@ -844,8 +854,24 @@ requestId}`. A 5xx never carries details or internals.
 **Register (Phase 6)** (#22–#26)
 
 - Keys (`useRegisterShortcuts`): F2 scan box, F4 selected line's quantity,
-  F8 discount, F9 Tender & Charge. F5 is never bound. Keys are off while a
-  modal is open (except the tender sheet). In Complete Payment (#324) the
+  F8 discount, F9 Tender & Charge. A "Keyboard shortcuts" dialog (#557)
+  lists every register key in groups (Register, Ticket line / quantity,
+  Matches, Payment, Other), built from `REGISTER_KEYS`/`METHOD_KEYS` in
+  `Sales/shortcuts-list.ts` (`shortcuts-list.spec.ts` fails on a missing
+  key); the seller profile menu and Alt+K (every seller page) open it.
+  F5 is never bound. Keys are off while a modal is open (except the
+  tender sheet). Occasional actions are Alt +
+  letter (#556, owner decisions 2026-11-30; `REGISTER_KEYS` +
+  `REGISTER_KEY_LABELS`, read by the shortcuts list #557): Alt+P park,
+  Alt+R parked, Alt+V void (asks), Alt+U undo (while the bar shows),
+  Alt+I Cash In, Alt+O Cash Drop, Alt+S End shift, Alt+M seller menu
+  (every seller page: drawer below `lg`, else focus the current sidebar
+  link), Alt+K shortcuts list. Matched on `event.code`; never Alt+D/E/F.
+  They work from text fields, first press only, default prevented, and do
+  nothing (not prevented) where the button wouldn't work. Each button has
+  a `KeyHint` (hidden below `sm`) and `aria-keyshortcuts`. Over the
+  tender sheet an applicable Alt key closes it first, as F2/F4 do.
+  In Complete Payment (#324) the
   methods are a `radiogroup` (roving tabindex, ←/→ move and select, no
   wrap) and F1 Cash, F3 GCash, F6 Split work anywhere in the dialog
   (default prevented, `KeyHint` from `sm`, `aria-keyshortcuts`), focusing
@@ -861,33 +887,57 @@ requestId}`. A 5xx never carries details or internals.
   has the focus. Listbox with roving `tabindex` and `aria-selected`
   following focus; the box has no `aria-activedescendant`. Delete never
   removes a line from a match; a typed key/scan goes to the box.
+- Parked tickets and Pending offline cash sales (#562): each list is one
+  Tab stop (`useRovingList`, roving `tabindex`), the first item focused
+  on open; ↑/↓ move (no wrap), Enter resumes / reconciles (with no
+  reason typed it focuses the reason field), Delete on a parked ticket
+  asks to discard. Keys count on the item only, not its buttons/fields.
 - Delete (#85) removes the focused ticket line, or, from the scan box
   while it is empty, the highlighted line (the one just scanned or
   selected; else the last line). With text in the box (or mid-IME
   composition) Delete edits the text. Both have the 5s Undo. Only the
   first press counts (a held key's repeats are ignored). Never while the
-  tender sheet or a modal is on top, or from the discount or a quantity
-  field.
+  tender sheet or a modal is on top, or from the discount. In a
+  quantity field Delete removes that line (#549), first press only,
+  with the 5s Undo.
 - `BaseModal` is a labelled `role=dialog`; `modal-stack.ts` owns Escape
   (topmost only), the focus trap, `inert` background, scroll lock and focus
   return. The scan box takes the focus back after clicks and modals.
+- A scanned miss (#545): a scanner burst (at least 8 digits, our choice as
+  the shortest code is EAN-8, each `SCAN_KEY_INTERVAL_MS` apart, then Enter
+  with its submit right after, `RegisterScanBox`) that finds nothing ("not
+  found", "No item matching", or "Could not look up that code") selects the
+  whole scan box text, so the next scan replaces it. Bursts from a quantity
+  field (`qty-burst.ts`) and from the sale summary count as scans; the focus
+  then moves to the scan box. A typed miss keeps its text unselected; "N
+  items match…" is unchanged.
 - While a receipt shows, a stray Enter does nothing and a scan starts the
   next sale with that item.
 - Void Ticket asks first, with lines and units ("Void this ticket (2
   lines, 5 items)?", singular for 1). A removed line has a 5s Undo. Quantities are
-  editable. A typed `12*` prefix multiplies the next scan or pick only and
-  shows a badge; there is no Qty select (#323).
+  editable. There is no quantity multiplier (#550, owner decision
+  2026-11-30, removing #323's `12*` prefix) and no Qty select: a `*` in
+  the scan box is ordinary search text, and every add is 1.
 - Every successful add (scan or match pick, Enter/Space in the matches
-  too) keeps or returns the focus to the scan box and selects the new or
-  incremented line (#421, owner decision 2026-11-21, supersedes #323's
-  rule). F4 focuses the selected line's quantity with its value selected;
-  Enter commits and returns to the scan box, Escape cancels; a failed add
-  moves no focus. In a quantity field every digit is held back (`qty-burst.ts`)
-  and typed after 200 ms without another; a held run of a valid
+  too, offline as well) selects the new or incremented line and focuses
+  its quantity with the value selected (#549, owner decision 2026-11-30,
+  supersedes #421's scan-box rule); a slow lookup leaves text typed in the
+  box, or a field moved to meanwhile, alone. In a quantity field digits
+  replace it; Enter commits and returns to the scan box (Enter alone just
+  returns); Escape drops the typed text and returns; Delete removes the
+  line (5s Undo; Backspace edits); any other printable key (letters, `*`,
+  space; not `.` on KG/L) leaves the quantity unchanged and goes to the
+  scan box with that key typed. F4 focuses the selected line's quantity;
+  a failed add moves no focus (except a scanned miss, #545). Digits show in the field at once
+  (#548, owner decision 2026-11-30; `qty-burst.ts`). A run of a valid
   EAN-13/UPC-A/EAN-8 (check digit) at most 200 ms apart, then Enter, is
-  a scan: the typed quantity is committed (a refused one keeps its error)
-  and the code goes through the scan box's normal flow, never showing in
-  the field. Same code again is +1.
+  a scan: the field goes back to its value from before the code's first
+  digit (digits typed before it are kept and committed; a refused one
+  keeps its error), and the code goes through the scan box's normal
+  flow. The code may show for a moment; while a fast run of two or more
+  digits is in progress, the field's inline error (and its block on
+  Tender) waits until the run ends, and the next item's quantity takes the focus. Same code
+  again is +1.
 - Stock warning (#422, owner-unavailable assumption 2026-11-22,
   reversible): the register's scan/pick lookup sends `?withStock=true`, so
   `GET /products/:EAN` adds `stock` (sellable minor units: unexpired lots
@@ -930,7 +980,9 @@ requestId}`. A 5xx never carries details or internals.
   (API) and `role-pages` (client) specs keep it in step.
 - Denominations are unchanged. Shift In refuses a ₱0/empty float with an
   inline reason. `BillCountInput` counts on input, flags bad entries inline
-  and reports them via `v-model:invalid`.
+  and reports them via `v-model:invalid`. Only its count fields are Tab
+  stops (#558): − and + are `tabindex="-1"` (still 44px, clickable), and
+  ↑/↓ in a field add/remove one piece (floor 0).
 - Toasts (#85): top-right in the admin layout; bottom-center in the seller
   layout (`uiStore.toastPlacement`, set by `SellerLayout`). On the
   register (`uiStore.registerToast`, set by `Sell.vue`;
@@ -941,6 +993,17 @@ requestId}`. A 5xx never carries details or internals.
   the sheet). They never cover the Undo bar or Tender & Charge, nor the
   scan box except behind an open sheet; they may cover the last ticket
   rows, and a tall stack the sheet's header.
+- Focus not obscured (#559): focusing a ticket line or quantity (F4,
+  after an add, ↑/↓) scrolls it into view (`block: 'nearest'`). The
+  ticket rows' wrapper (`overflow-x-auto`, the real vertical scroller;
+  the card is `h-full`) ends with a spacer and has scroll padding of the
+  same size, `useToastClearance` (`toast-clearance.ts`): how far the
+  toast stack's top edge reaches into the scroller from below, plus 8px,
+  at least 16px; a stack at the top (modal or tender sheet open) counts
+  as none. It re-measures when toasts come or go, the Undo bar, a modal
+  or the sheet shows or hides, the ticket gains or loses its first line,
+  the stack resizes or the window does (any stack size up to the cap of
+  5), and a focused row is revealed again when it grows.
 - Touch layout (#26): below `lg` (64rem, `useIsLarge`) the register has a
   sticky footer (total + Tender) that opens the tender panel as a sheet on
   the modal stack (`useTenderSheet`); the basket scrolls on its own. From
@@ -954,7 +1017,11 @@ requestId}`. A 5xx never carries details or internals.
   the admin sidebar (`focus-ring-inverse`, `UserProfileMenu tone="dark"`).
   From `lg` it starts expanded; collapsed/expanded is kept
   in localStorage `grocery_pos_sidebar_v1:<userId>` (the only preference
-  there; storage errors fall back to expanded). Below `lg` it is a modal
+  there; storage errors fall back to expanded). The rail's expand icon
+  also shows on `group-focus-visible`, and collapsed rail links (here and
+  in the admin `UserSidebar`) show their label on keyboard focus as a
+  top-layer `RailLabel` popover (`aria-hidden`; the link's `aria-label`
+  names it; a pointer press shows none) (#560). Below `lg` it is a modal
   drawer on the modal stack (menu button, backdrop, X, Escape, navigation
   close it); the register behind it is inert and its keys pause.
 - The admin `UserSidebar` is the same drawer below `lg`. Both are

@@ -509,8 +509,8 @@ export class OfflineService {
             product: canonicalId(line.product),
             attested: this.proof(line.proof, lease, line.product, soldAt),
         }));
-        if (new Set(lines.map((l) => l.product)).size !== lines.length)
-            throw invalid();
+        // A product may be on several lines: weighed items ring one line per
+        // piece (#547). Stock is written line by line and the ledger nets.
         let subtotal = 0;
         for (const line of lines) {
             if (

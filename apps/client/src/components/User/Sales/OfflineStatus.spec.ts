@@ -391,3 +391,98 @@ it('stops measuring on focus after unmount (#533)', () => {
     window.dispatchEvent(new Event('focus'));
     expect(status.remeasureClock).not.toHaveBeenCalled();
 });
+const keydown = (el: Element, key: string) =>
+    el.dispatchEvent(
+        new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }),
+    );
+const entries = () => [
+    ...document.querySelectorAll<HTMLElement>(
+        '[data-testid="offline-pending-entry"]',
+    ),
+];
+it('moves between pending sales with the arrows, first focused (#562)', async () => {
+    status.pending = [
+        pending(),
+        {
+            ...pending(),
+            request: { ...pending().request, idempotencyKey: 'k2' },
+        },
+    ];
+    status.pendingOpen = true;
+    mount();
+    await flush();
+    const [a, b] = entries();
+    expect(document.activeElement).toBe(a);
+    keydown(a, 'ArrowUp');
+    expect(document.activeElement).toBe(a);
+    keydown(a, 'ArrowDown');
+    await flush();
+    expect(document.activeElement).toBe(b);
+    expect([a.tabIndex, b.tabIndex]).toEqual([-1, 0]);
+    keydown(b, 'ArrowDown');
+    expect(document.activeElement).toBe(b);
+    keydown(b, 'Enter');
+    await flush();
+    expect(status.reconcileEntry).not.toHaveBeenCalled();
+});
+it('reconciles on Enter, focusing the reason first when empty (#562)', async () => {
+    status.admin = true;
+    status.pending = [pending()];
+    status.pendingOpen = true;
+    mount();
+    await flush();
+    const [item] = entries();
+    expect(document.activeElement).toBe(item);
+    keydown(item, 'Enter');
+    await flush();
+    const input = item.querySelector('input')!;
+    expect(document.activeElement).toBe(input);
+    expect(status.reconcileEntry).not.toHaveBeenCalled();
+    input.value = 'Counted';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    keydown(input, 'Enter');
+    await flush();
+    expect(status.reconcileEntry).not.toHaveBeenCalled();
+    item.focus();
+    keydown(item, 'Enter');
+    await flush();
+    expect(status.reconcileEntry).toHaveBeenCalledWith(
+        status.pending[0],
+        'Counted',
+    );
+});
+it('keeps the focus in the dialog after a keyboard reconcile (#562)', async () => {
+    status.admin = true;
+    status.pending = [
+        pending(),
+        {
+            ...pending(),
+            request: { ...pending().request, idempotencyKey: 'k2' },
+        },
+    ];
+    status.reconcileEntry.mockImplementation(
+        (entry: { request: { idempotencyKey: string } }) => {
+            status.pending = status.pending.filter((e) => e !== entry);
+            return Promise.resolve();
+        },
+    );
+    status.pendingOpen = true;
+    mount();
+    await flush();
+    for (const left of [1, 0]) {
+        const [item] = entries();
+        const input = item.querySelector('input')!;
+        input.value = 'Counted';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        item.focus();
+        keydown(item, 'Enter');
+        await flush();
+        expect(status.pending).toHaveLength(left);
+        expect(document.activeElement).not.toBe(document.body);
+        if (left) expect(document.activeElement).toBe(entries()[0]);
+        else
+            expect(
+                document.activeElement?.closest('[role="dialog"]'),
+            ).not.toBeNull();
+    }
+});

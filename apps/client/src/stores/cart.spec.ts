@@ -5,8 +5,10 @@ import {
     CART_STORAGE_VERSION,
     TICKET_AMOUNT_MAX,
     cartStorageKey,
+    lineKey,
     parseStoredCart,
     useCartStore,
+    weightMissing,
 } from './cart';
 
 const MILK = {
@@ -479,7 +481,7 @@ describe('ticket amount cap (#23 review)', () => {
         expect(cart.setQuantity('p1', 2)).toBe(true);
     });
 
-    it('refuses an unsafe multiplier outright', () => {
+    it('refuses an unsafe quantity outright', () => {
         const cart = useCartStore();
         expect(cart.add(MILK, 1e20)).toBe(false);
         expect(cart.items).toEqual([]);
@@ -741,5 +743,80 @@ describe('measured cart minor units (#36)', () => {
         cart.setOwner('legacy');
         expect(cart.items[0]).toEqual({ ...MILK, quantity: 3 });
         expect(cart.subtotal).toBe(28500);
+    });
+});
+
+describe('weighed lines, one per piece (#547)', () => {
+    const KG = 'KG' as import('@grocery-pos/contracts').UnitOfMeasure;
+    const RICE = {
+        product: 'rice',
+        EAN: '1',
+        name: 'RICE',
+        unitPrice: 18000,
+        unit: KG,
+    };
+
+    it('adds a new line per piece, waiting for its weight', () => {
+        const cart = useCartStore();
+        const a = cart.addWeighed(RICE)!;
+        const b = cart.addWeighed(RICE)!;
+        expect(a).not.toBe(b);
+        expect(cart.items.map((i) => i.quantity)).toEqual([0, 0]);
+        expect(weightMissing(cart.items[0])).toBe(true);
+        expect(cart.setQuantity(a, 500)).toBe(true);
+        expect(cart.setQuantity(b, 450)).toBe(true);
+        expect(cart.subtotal).toBe(9000 + 8100);
+        expect(cart.totalUnits).toBe(2);
+        expect(lineKey(cart.items[1])).toBe(b);
+        const removed = cart.remove(a)!;
+        expect(cart.items).toHaveLength(1);
+        expect(cart.restore(removed.item, removed.index)).toBe(true);
+        expect(cart.items.map((i) => i.quantity)).toEqual([500, 450]);
+    });
+
+    it('restores a line still without its weight after a reload', () => {
+        const cart = useCartStore();
+        cart.setOwner('weigher');
+        cart.addWeighed(RICE);
+        cart.setQuantity(cart.addWeighed(RICE)!, 300);
+        const parsed = parseStoredCart(
+            localStorage.getItem(cartStorageKey('weigher')),
+        )!;
+        expect(parsed.dropped.unreadable).toBe(0);
+        expect(parsed.items.map((i) => i.quantity)).toEqual([0, 300]);
+        expect(parsed.items.map(lineKey)).toEqual(cart.items.map(lineKey));
+    });
+
+    it('never reads a zero quantity on a piece line', () => {
+        const parsed = parseStoredCart(
+            JSON.stringify({
+                version: CART_STORAGE_VERSION,
+                items: [{ ...MILK, line: 'x', quantity: 0 }],
+                discount: null,
+                attempt: null,
+            }),
+        )!;
+        expect(parsed.items).toHaveLength(0);
+        expect(parsed.dropped.unreadable).toBe(1);
+    });
+
+    it('parks only weighed tickets, pieces kept apart', () => {
+        const cart = useCartStore();
+        cart.setOwner('weigher');
+        const a = cart.addWeighed(RICE)!;
+        expect(() => cart.park('', 'shift')).toThrow(
+            'Enter the weight for RICE first',
+        );
+        expect(cart.parked).toHaveLength(0);
+        cart.setQuantity(a, 480);
+        cart.setQuantity(cart.addWeighed(RICE)!, 520);
+        cart.park('', 'shift');
+        expect(cart.parked[0].items.map((i) => i.quantity)).toEqual([480, 520]);
+        const reread = parseStoredCart(
+            localStorage.getItem(cartStorageKey('weigher')),
+        )!;
+        expect(reread.parked[0].items.map((i) => i.quantity)).toEqual([
+            480, 520,
+        ]);
     });
 });

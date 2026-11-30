@@ -1,5 +1,5 @@
 <template>
-    <form class="mt-3" @submit.prevent="emit('submit')">
+    <form class="mt-3" @submit.prevent="onSubmit">
         <div class="relative flex-1">
             <div
                 class="absolute left-3.5 top-1/2 -translate-y-1/2 flex items-center gap-1.5 text-leaf-600 pointer-events-none"
@@ -30,6 +30,7 @@
                 class="w-full min-h-14 pl-12 py-3 bg-surface text-ink placeholder:text-muted text-base font-mono font-bold rounded-card border-2 border-line-strong shadow-card focus:border-leaf-600 focus:outline-3 focus:outline-offset-0 focus:outline-leaf-500 disabled:opacity-60 transition-colors"
                 @input="emit('search-change')"
                 @keydown.down="onDown"
+                @keydown="trackBurst"
             />
             <div
                 class="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-1"
@@ -57,20 +58,6 @@
             </div>
         </div>
     </form>
-
-    <!--
-        A typed "12*" multiplies the next scan or pick only (#23);
-        the Qty picker is gone (#323).
-    -->
-    <div role="status" aria-live="polite">
-        <p
-            v-if="nextScanQty > 1"
-            data-testid="multiplier-badge"
-            class="mt-2.5 inline-flex items-center gap-1.5 px-3 py-1 rounded-full num bg-warning-bg border border-warning-border text-warning-fg text-sm font-bold"
-        >
-            ×{{ nextScanQty }} on next scan
-        </p>
-    </div>
 
     <!--
         Scan results are announced (#23): a success politely and
@@ -109,7 +96,7 @@
 <script setup lang="ts">
 /**
  * The register's scan box (#163): the scan/search input,
- * the next-scan badge and the scan result regions. State lives in Sell.vue.
+ * and the scan result regions. State lives in Sell.vue.
  */
 import { useTemplateRef } from 'vue';
 import {
@@ -121,20 +108,21 @@ import {
 } from '@lucide/vue';
 import KeyHint from '@/components/ui/KeyHint.vue';
 import { REGISTER_KEYS } from '@/composables/useRegisterShortcuts';
+import { SCAN_KEY_INTERVAL_MS } from '@/composables/scan-timing';
 
 const props = defineProps<{
     locked: boolean;
     matchCount: number;
     /** The matches answer the current text (`settled`), #322 review. */
     matchesSettled: boolean;
-    nextScanQty: number;
     scanFeedback: { type: 'success' | 'error'; message: string } | null;
     /** Non-blocking: a line asks for more than the known stock (#422). */
     stockWarning?: { message: string } | null;
 }>();
 const query = defineModel<string>({ required: true });
 const emit = defineEmits<{
-    submit: [];
+    /** `scanned`: a scanner burst ended with this Enter (#545). */
+    submit: [scanned: boolean];
     'search-change': [];
     /** ↓ with matches listed: the focus goes to the first one (#322). */
     'enter-matches': [];
@@ -150,6 +138,42 @@ function onDown(event: KeyboardEvent) {
     event.preventDefault();
     if (!props.matchesSettled) return;
     emit('enter-matches');
+}
+
+/*
+ * Scanner burst (#545): at least 8 digits, each at most
+ * SCAN_KEY_INTERVAL_MS after the previous key, then Enter as fast.
+ */
+let run = 0;
+let last = 0;
+let scanned = false;
+/** When the burst's Enter came: its submit must follow at once. */
+let enterAt = 0;
+
+function trackBurst(event: KeyboardEvent) {
+    if (event.repeat) return;
+    const now = performance.now();
+    const fast = now - last <= SCAN_KEY_INTERVAL_MS;
+    if (event.key === 'Enter') {
+        scanned = run >= 8 && fast;
+        enterAt = now;
+        run = 0;
+        return;
+    }
+    scanned = false;
+    if (/^\d$/.test(event.key) && !event.isComposing) {
+        run = fast ? run + 1 : 1;
+    } else {
+        run = 0;
+    }
+    last = now;
+}
+
+function onSubmit() {
+    const wasScanned =
+        scanned && performance.now() - enterAt <= SCAN_KEY_INTERVAL_MS;
+    scanned = false;
+    emit('submit', wasScanned);
 }
 
 const input = useTemplateRef<HTMLInputElement>('input');

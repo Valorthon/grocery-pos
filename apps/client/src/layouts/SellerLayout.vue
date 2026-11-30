@@ -16,14 +16,18 @@
                 >
                     <button
                         type="button"
-                        class="min-h-11 min-w-11 flex items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 transition-colors focus-ring"
+                        class="min-h-11 min-w-11 px-2 flex items-center justify-center gap-1.5 rounded-lg text-slate-600 hover:bg-slate-100 transition-colors focus-ring"
                         aria-label="Open navigation menu"
                         aria-controls="seller-sidebar"
                         :aria-expanded="drawer"
+                        :aria-keyshortcuts="REGISTER_KEYS.MENU"
                         data-testid="seller-menu"
                         @click="drawer = true"
                     >
                         <Menu class="w-6 h-6" aria-hidden="true" />
+                        <span class="hidden sm:inline-flex"
+                            ><KeyHint>{{ REGISTER_KEYS.MENU }}</KeyHint></span
+                        >
                     </button>
                     <span
                         class="text-base font-extrabold tracking-tight text-slate-900"
@@ -44,6 +48,7 @@
         <DrawerActionModal />
         <ShiftOutModal />
         <ZReadModal />
+        <KeyboardShortcutsDialog />
     </div>
 </template>
 
@@ -53,11 +58,19 @@ useStoreSettings();
 import { onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { Menu } from '@lucide/vue';
+import KeyHint from '@/components/ui/KeyHint.vue';
+import { useIsLarge } from '@/composables/useMediaQuery';
+import {
+    REGISTER_KEYS,
+    useRegisterShortcuts,
+} from '@/composables/useRegisterShortcuts';
 import CollapsibleSidebar from '@/components/User/Sales/CollapsibleSidebar.vue';
 import ShiftInModal from '@/components/User/Sales/ShiftInModal.vue';
 import DrawerActionModal from '@/components/User/Sales/DrawerActionModal.vue';
 import ShiftOutModal from '@/components/User/Sales/ShiftOutModal.vue';
 import ZReadModal from '@/components/User/Sales/ZReadModal.vue';
+import KeyboardShortcutsDialog from '@/components/User/Sales/KeyboardShortcutsDialog.vue';
+import { shortcutsListOpen } from '@/components/User/Sales/shortcuts-list';
 import OfflineStatus from '@/components/User/Sales/OfflineStatus.vue';
 import { useOfflineStore } from '@/stores/offline';
 import { useAuthStore } from '@/stores/auth';
@@ -71,6 +84,31 @@ const uiStore = useUIStore();
 
 /** The sidebar drawer below lg (#26). */
 const drawer = ref(false);
+const isLarge = useIsLarge();
+
+/**
+ * Alt+M (#556) on every seller page: below lg it opens the drawer (the
+ * modal stack keeps it off while a dialog or the drawer is on top); from
+ * lg it moves the focus to the sidebar's current link. Alt+K (#557)
+ * opens the keyboard shortcuts list.
+ */
+useRegisterShortcuts({
+    [REGISTER_KEYS.MENU]: () => {
+        if (!isLarge.value) {
+            drawer.value = true;
+            return;
+        }
+        const sidebar = document.getElementById('seller-sidebar');
+        (
+            sidebar?.querySelector<HTMLElement>('a[aria-current="page"]') ??
+            sidebar?.querySelector<HTMLElement>('a, button')
+        )?.focus();
+    },
+    // The keyboard shortcuts list (#557), on every seller page.
+    [REGISTER_KEYS.SHORTCUTS]: () => {
+        shortcutsListOpen.value = true;
+    },
+});
 
 // Toasts sit bottom-center here, clear of the register's scan box and
 // ticket; on the register, above its sticky Tender footer (#85). The admin

@@ -105,6 +105,7 @@
                         >
                             <button
                                 type="button"
+                                tabindex="-1"
                                 class="w-11 h-11 shrink-0 flex items-center justify-center text-muted hover:bg-leaf-50 active:bg-leaf-100 rounded-control disabled:opacity-30 text-sm font-bold transition-colors focus-ring"
                                 :aria-label="`One less ${d.label} ${d.kind}`"
                                 :data-testid="`count-minus-${d.id}`"
@@ -134,9 +135,12 @@
                                 :value="drafts[d.id] ?? ''"
                                 placeholder="0"
                                 @input="set(d.id, $event)"
+                                @keydown.up.exact="arrow($event, d.id, 1)"
+                                @keydown.down.exact="arrow($event, d.id, -1)"
                             />
                             <button
                                 type="button"
+                                tabindex="-1"
                                 class="w-11 h-11 shrink-0 flex items-center justify-center rounded-control text-sm font-bold transition-colors disabled:opacity-30 focus-ring"
                                 :class="group.plusClass"
                                 :aria-label="`One more ${d.label} ${d.kind}`"
@@ -185,6 +189,9 @@ import { formatCurrency } from '@/utils/currency';
  * number of pieces (0 to PIECES_MAX, like the API's `IsBillCounts`) is
  * flagged under it, counts as nothing, and sets `invalid` so the parent
  * refuses to submit.
+ *
+ * Keyboard (#558): only the count fields are Tab stops; − and + stay
+ * clickable but out of the Tab order, and ↑/↓ in a field add/remove one.
  */
 const props = defineProps<{
     modelValue: BillCounts;
@@ -292,6 +299,13 @@ function setError(id: string, message: string) {
     if (message) errors[id] = message;
     else delete errors[id];
     invalid.value = Object.values(errors).some(Boolean);
+}
+
+/** ↑/↓ in a count field (#558); never mid-IME composition. */
+function arrow(event: KeyboardEvent, id: string, delta: number) {
+    if (event.isComposing) return;
+    event.preventDefault();
+    adjust(id, delta);
 }
 
 function adjust(id: string, delta: number) {

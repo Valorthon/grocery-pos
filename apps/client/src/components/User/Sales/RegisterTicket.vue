@@ -29,10 +29,15 @@
                         v-if="items.length"
                         type="button"
                         :disabled="locked"
-                        class="min-h-11 text-xs font-bold text-danger-fg hover:bg-danger-bg px-3 py-2 rounded-control transition-colors focus-ring disabled:opacity-40"
+                        class="min-h-11 text-xs font-bold text-danger-fg hover:bg-danger-bg px-3 py-2 rounded-control transition-colors focus-ring disabled:opacity-40 inline-flex items-center gap-1.5"
+                        :aria-keyshortcuts="REGISTER_KEYS.VOID"
+                        data-testid="void-ticket"
                         @click="emit('void')"
                     >
                         Void Ticket
+                        <span class="hidden sm:inline-flex"
+                            ><KeyHint>{{ REGISTER_KEYS.VOID }}</KeyHint></span
+                        >
                     </button>
                 </div>
             </div>
@@ -57,7 +62,21 @@
                 </p>
             </div>
 
-            <div v-else class="overflow-x-auto">
+            <!--
+                The rows' wrapper is the ticket's real vertical scroller
+                (overflow-x: auto makes overflow-y auto; the card is
+                h-full). Focus not obscured (#559): a spacer under the
+                rows gives real room to scroll the last row clear of the
+                toast stack, and scroll padding of the same size stops a
+                row scrolled into view above it. Sell.vue measures the
+                stack (useToastClearance).
+            -->
+            <div
+                v-else
+                data-testid="ticket-scroll"
+                class="overflow-x-auto"
+                :style="{ scrollPaddingBottom: `${bottomSpace}px` }"
+            >
                 <table class="w-full text-left border-collapse">
                     <thead>
                         <tr
@@ -81,20 +100,20 @@
                         -->
                         <tr
                             v-for="(item, index) in items"
-                            :key="item.product"
+                            :key="lineKey(item)"
                             :ref="
                                 (el) =>
                                     setLineEl(
-                                        item.product,
+                                        lineKey(item),
                                         el as HTMLElement | null,
                                     )
                             "
                             tabindex="-1"
                             data-ticket-line
-                            :data-product="item.product"
+                            :data-product="lineKey(item)"
                             :data-testid="`ticket-line-${index}`"
                             :aria-current="
-                                selectedLine === item.product
+                                selectedLine === lineKey(item)
                                     ? 'true'
                                     : undefined
                             "
@@ -104,12 +123,12 @@
                                  * The selected line (#164): a leaf tint and
                                  * a leaf bar on its leading edge.
                                  */
-                                selectedLine === item.product
+                                selectedLine === lineKey(item)
                                     ? 'bg-leaf-50 shadow-[inset_4px_0_0_var(--color-leaf-600)]'
                                     : 'hover:bg-paper'
                             "
-                            @click="emit('line-click', item.product, $event)"
-                            @focusin="emit('select', item.product)"
+                            @click="emit('line-click', lineKey(item), $event)"
+                            @focusin="emit('select', lineKey(item))"
                             @keydown.up.self.prevent="emit('move', -1)"
                             @keydown.down.self.prevent="emit('move', 1)"
                         >
@@ -139,6 +158,13 @@
                                 >
                                     {{ stockHints[item.product] }}
                                 </div>
+                                <div
+                                    v-if="weightMissing(item)"
+                                    data-testid="line-weight-missing"
+                                    class="mt-0.5 text-xs font-semibold text-warning-fg"
+                                >
+                                    Enter weight
+                                </div>
                             </td>
                             <td class="py-3 px-3 text-center">
                                 <div
@@ -160,7 +186,7 @@
                                         :ref="
                                             (el) =>
                                                 setQtyEl(
-                                                    item.product,
+                                                    lineKey(item),
                                                     el as HTMLInputElement | null,
                                                 )
                                         "
@@ -172,59 +198,74 @@
                                         "
                                         autocomplete="off"
                                         :value="
-                                            qtyDrafts[item.product] ??
-                                            quantityInput(
-                                                item.quantity,
-                                                item.unit,
-                                            )
+                                            qtyDrafts[lineKey(item)] ??
+                                            (weightMissing(item)
+                                                ? ''
+                                                : quantityInput(
+                                                      item.quantity,
+                                                      item.unit,
+                                                  ))
                                         "
                                         :disabled="locked"
+                                        :placeholder="
+                                            weightMissing(item)
+                                                ? 'Weight'
+                                                : undefined
+                                        "
                                         :aria-label="`Quantity of ${item.name}`"
                                         :aria-keyshortcuts="
                                             REGISTER_KEYS.LINE_QUANTITY
                                         "
                                         :aria-invalid="
-                                            !!qtyErrors[item.product]
+                                            !!qtyErrors[lineKey(item)]
                                         "
                                         :aria-describedby="
-                                            qtyErrors[item.product]
+                                            qtyErrors[lineKey(item)]
                                                 ? `qty-error-${index}`
                                                 : undefined
                                         "
                                         data-testid="line-quantity"
-                                        :data-product="item.product"
+                                        :data-product="lineKey(item)"
                                         class="num w-14 h-11 text-center font-bold text-ink text-sm rounded border focus:outline-2 focus:outline-offset-0 focus:outline-leaf-500"
                                         :class="
-                                            qtyErrors[item.product]
+                                            qtyErrors[lineKey(item)]
                                                 ? 'border-danger-border bg-danger-bg'
                                                 : 'border-transparent'
                                         "
-                                        @focus="emit('select', item.product)"
-                                        @keydown="burst.onKeydown"
+                                        @focus="emit('select', lineKey(item))"
+                                        @keydown="
+                                            onQtyKeydown(
+                                                $event,
+                                                lineKey(item),
+                                                item.unit,
+                                            )
+                                        "
                                         @blur="
-                                            burst.flush();
-                                            emit('qty-commit', item.product);
+                                            burst.reset();
+                                            emit('qty-commit', lineKey(item));
                                         "
                                         @input="
                                             emit(
                                                 'qty-input',
-                                                item.product,
+                                                lineKey(item),
                                                 $event,
                                             )
                                         "
                                         @change="
-                                            emit('qty-commit', item.product)
+                                            emit('qty-commit', lineKey(item))
                                         "
                                         @keydown.enter.prevent="
-                                            emit('qty-enter', item.product)
+                                            emit('qty-enter', lineKey(item))
                                         "
                                         @keydown.esc.prevent.stop="
-                                            emit('qty-cancel', item.product)
+                                            emit('qty-cancel', lineKey(item))
                                         "
                                     />
                                     <button
                                         type="button"
-                                        :disabled="locked"
+                                        :disabled="
+                                            locked || weightMissing(item)
+                                        "
                                         :aria-label="`One more ${item.name}`"
                                         class="w-11 h-11 rounded flex items-center justify-center text-muted hover:bg-paper hover:text-ink transition-colors focus-ring disabled:opacity-40"
                                         @click="emit('increment', item)"
@@ -236,12 +277,12 @@
                                     </button>
                                 </div>
                                 <p
-                                    v-if="qtyErrors[item.product]"
+                                    v-if="qtyErrors[lineKey(item)]"
                                     :id="`qty-error-${index}`"
                                     data-testid="line-quantity-error"
                                     class="mt-1 text-xs font-semibold text-danger-fg"
                                 >
-                                    {{ qtyErrors[item.product] }}
+                                    {{ qtyErrors[lineKey(item)] }}
                                 </p>
                             </td>
                             <td
@@ -267,7 +308,7 @@
                                         REGISTER_KEYS.REMOVE_LINE
                                     "
                                     class="min-h-11 min-w-11 inline-flex items-center justify-center text-muted hover:text-danger-fg hover:bg-danger-bg rounded-control transition-colors focus-ring disabled:opacity-40"
-                                    @click="emit('remove', item.product)"
+                                    @click="emit('remove', lineKey(item))"
                                 >
                                     <Trash2
                                         class="w-4 h-4"
@@ -278,6 +319,11 @@
                         </tr>
                     </tbody>
                 </table>
+                <div
+                    aria-hidden="true"
+                    data-testid="ticket-spacer"
+                    :style="{ height: `${bottomSpace}px` }"
+                />
             </div>
 
             <!--
@@ -291,16 +337,29 @@
                     class="m-3 p-3 rounded-card bg-ink text-white flex items-center justify-between gap-3 text-sm font-semibold"
                 >
                     <span
-                        >Removed {{ undo.item.quantity }}×
+                        >Removed
+                        {{
+                            isWeighed(undo.item.unit)
+                                ? formatQuantity(
+                                      undo.item.quantity,
+                                      undo.item.unit,
+                                  )
+                                : `${undo.item.quantity}×`
+                        }}
                         {{ undo.item.name }}</span
                     >
                     <button
                         type="button"
                         :disabled="locked"
-                        class="min-h-11 px-4 py-2 rounded-control bg-surface text-ink text-sm font-bold hover:bg-paper focus-ring-inverse"
+                        class="min-h-11 px-4 py-2 rounded-control bg-surface text-ink text-sm font-bold hover:bg-paper focus-ring-inverse inline-flex items-center gap-1.5"
+                        :aria-keyshortcuts="REGISTER_KEYS.UNDO"
+                        data-testid="undo-button"
                         @click="emit('undo')"
                     >
                         Undo
+                        <span class="hidden sm:inline-flex"
+                            ><KeyHint>{{ REGISTER_KEYS.UNDO }}</KeyHint></span
+                        >
                     </button>
                 </div>
             </div>
@@ -317,14 +376,22 @@
  */
 import { Barcode, Minus, Plus, ShoppingBag, Trash2 } from '@lucide/vue';
 import {
+    formatQuantity,
     quantityAmount,
     quantityInput,
     quantityScale,
     unitLabel,
 } from '@grocery-pos/contracts';
-import type { CartItem } from '@/stores/cart';
+import {
+    isWeighed,
+    lineKey,
+    weightMissing,
+    type CartItem,
+} from '@/stores/cart';
+import type { UnitOfMeasure } from '@grocery-pos/contracts';
 import { createQtyBurst } from './qty-burst';
 import { REGISTER_KEYS } from '@/composables/useRegisterShortcuts';
+import KeyHint from '@/components/ui/KeyHint.vue';
 import { formatCurrency as currency } from '@/utils/currency';
 
 defineProps<{
@@ -334,9 +401,11 @@ defineProps<{
     selectedLine: string | null;
     qtyDrafts: Readonly<Record<string, string>>;
     qtyErrors: Readonly<Record<string, string>>;
-    /** Low-stock hints by product id from the online lookup (#482). */
+    /** Low-stock hints by product id (not line) from the online lookup (#482). */
     stockHints?: Readonly<Record<string, string>>;
     undo: { item: CartItem; index: number } | null;
+    /** Room under the rows, clear of the toasts (#559), in px. */
+    bottomSpace: number;
     setLineEl: (product: string, el: HTMLElement | null) => void;
     setQtyEl: (product: string, el: HTMLInputElement | null) => void;
 }>();
@@ -353,11 +422,49 @@ const emit = defineEmits<{
     /** A scanner burst while this line's quantity had the focus (#323). */
     'qty-scan': [product: string, code: string];
     'qty-cancel': [product: string];
+    /** A non-digit printable key: it goes to the scan box (#549). */
+    'qty-leave': [product: string, key: string];
+    /** A possible scan is in this line's quantity, or none (#548). */
+    'qty-run': [product: string | null];
+    /** Delete in a quantity removes the line (#549). */
+    'qty-delete': [product: string];
     remove: [product: string];
     undo: [];
 }>();
-const burst = createQtyBurst((input, code) => {
-    const product = input.dataset.product;
-    if (product) emit('qty-scan', product, code);
-});
+const burst = createQtyBurst(
+    (input, code) => {
+        const product = input.dataset.product;
+        if (product) emit('qty-scan', product, code);
+    },
+    undefined,
+    (input) => emit('qty-run', input?.dataset.product ?? null),
+);
+
+/**
+ * A quantity field's keys (#549): the scan burst first (#323); Delete
+ * removes the line; a printable key that isn't a digit (or `.` in a KG/L
+ * weight) goes to the scan box, leaving the quantity unchanged.
+ */
+function onQtyKeydown(
+    event: KeyboardEvent,
+    product: string,
+    unit: UnitOfMeasure | undefined,
+) {
+    burst.onKeydown(event);
+    if (event.defaultPrevented) return;
+    if (event.isComposing || event.ctrlKey || event.altKey || event.metaKey)
+        return;
+    if (event.key === 'Delete') {
+        if (event.repeat) return;
+        event.preventDefault();
+        emit('qty-delete', product);
+        return;
+    }
+    if (event.key.length !== 1 || /^\d$/.test(event.key)) return;
+    if (event.key === '.' && quantityScale(unit) === 1000) return;
+    // A digit typed just before (already in the draft) is dropped with
+    // the draft: intended for a name like "7up" (#549).
+    event.preventDefault();
+    emit('qty-leave', product, event.key);
+}
 </script>

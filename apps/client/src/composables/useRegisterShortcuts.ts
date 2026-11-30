@@ -20,7 +20,53 @@ export const REGISTER_KEYS = {
      * empty scan box (#85), with Undo. Never while typing text.
      */
     REMOVE_LINE: 'Delete',
+    // Alt + letter for the occasional actions (#556, owner decisions
+    // 2026-11-30). Never Alt+D, E or F: Chrome owns those.
+    /** Park the ticket. */
+    PARK: 'Alt+P',
+    /** Open the parked tickets (resume). */
+    PARKED: 'Alt+R',
+    /** Void the ticket (asks first). */
+    VOID: 'Alt+V',
+    /** Undo the last line removal, while the Undo bar shows. */
+    UNDO: 'Alt+U',
+    /** Cash In. */
+    CASH_IN: 'Alt+I',
+    /** Cash Drop. */
+    CASH_DROP: 'Alt+O',
+    /** End shift. */
+    END_SHIFT: 'Alt+S',
+    /** The seller menu: the drawer below lg, else focus the sidebar. */
+    MENU: 'Alt+M',
+    /** The keyboard shortcuts list (#557). */
+    SHORTCUTS: 'Alt+K',
 } as const;
+
+export type RegisterKey = (typeof REGISTER_KEYS)[keyof typeof REGISTER_KEYS];
+
+/**
+ * What each register key does, in words, for the shortcuts list (#557).
+ * Typed by `REGISTER_KEYS`, so a new key without a label fails to compile.
+ */
+export const REGISTER_KEY_LABELS: Record<keyof typeof REGISTER_KEYS, string> = {
+    SCAN: 'Scan box',
+    DISCOUNT: 'Discount',
+    CHARGE: 'Tender & Charge',
+    LINE_QUANTITY: 'Quantity of the selected line',
+    REMOVE_LINE: 'Remove the selected line',
+    PARK: 'Park ticket',
+    PARKED: 'Parked tickets',
+    VOID: 'Void ticket',
+    UNDO: 'Undo the last removal',
+    CASH_IN: 'Cash In',
+    CASH_DROP: 'Cash Drop',
+    END_SHIFT: 'End shift',
+    MENU: 'Seller menu',
+    SHORTCUTS: 'Keyboard shortcuts',
+};
+
+/** Alt + one of these letters is never bound: the browser's menus. */
+export const RESERVED_ALT_LETTERS = ['D', 'E', 'F'] as const;
 
 export interface Shortcut {
     /** May be async: the handler is not awaited (fire and forget). */
@@ -67,12 +113,30 @@ export function isTextEntry(el: Element | null): boolean {
 const isFunctionKey = (key: string) => /^F\d{1,2}$/.test(key);
 
 /**
+ * `Alt+<LETTER>` for an Alt + letter press (Ctrl, Meta and Shift not
+ * held), read from the physical key (`code`), since Alt changes `key` on
+ * some layouts (macOS Option); else null.
+ */
+export function altLetterKey(event: KeyboardEvent): string | null {
+    if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+        return null;
+    const match = /^Key([A-Z])$/.exec(event.code);
+    if (!match) return null;
+    const letter = match[1];
+    if ((RESERVED_ALT_LETTERS as readonly string[]).includes(letter))
+        return null;
+    return `Alt+${letter}`;
+}
+
+/**
  * Page-level shortcuts, active while the calling component is mounted
  * (the register only). They are off while any modal is open: a modal
  * answers its own keys (the checkout's Enter and Escape). `activeWhile`
  * names the exception: the register's own tender sheet below lg (#26),
  * which is a modal but part of the register. A key with
- * Ctrl, Alt, Meta or Shift held, or one already handled, is left alone.
+ * Ctrl, Alt, Meta or Shift held, or one already handled, is left alone,
+ * except Alt + letter (`Alt+P`, #556): it types nothing, so it works from
+ * text fields too, and only its first press counts (repeats ignored).
  * A handled key's default is prevented.
  */
 export function useRegisterShortcuts(
@@ -85,16 +149,21 @@ export function useRegisterShortcuts(
     function onKeydown(event: KeyboardEvent) {
         if (event.defaultPrevented) return;
         if (anyModalOpen.value && !options.activeWhile?.()) return;
-        if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) {
+        const alt = altLetterKey(event);
+        if (
+            !alt &&
+            (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey)
+        ) {
             return;
         }
-        const binding = shortcuts[event.key];
+        const name = alt ?? event.key;
+        const binding = shortcuts[name];
         if (!binding) return;
         const {
             run,
-            whileTyping = isFunctionKey(event.key),
+            whileTyping = alt !== null || isFunctionKey(name),
             when,
-            once = false,
+            once = alt !== null,
         }: Shortcut = typeof binding === 'function'
             ? { run: binding }
             : binding;

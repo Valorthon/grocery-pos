@@ -1,3 +1,4 @@
+import { shortcutsListOpen } from '@/components/User/Sales/shortcuts-list';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
     type App,
@@ -108,6 +109,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+    shortcutsListOpen.value = false;
     app?.unmount();
     app = null;
     document.body.innerHTML = '';
@@ -321,6 +323,42 @@ describe('SellerLayout sidebar (issue #26)', () => {
             expect(sidebar().className).toContain('lg:w-64');
         });
 
+        it('shows the expand icon and rail labels on keyboard focus (#560)', async () => {
+            signIn('u1');
+            await mountAt('/seller/register');
+            document
+                .querySelector<HTMLButtonElement>(
+                    '[data-testid="sidebar-collapse"]',
+                )!
+                .click();
+            await flush();
+
+            const expand = document.querySelector(
+                '[data-testid="sidebar-expand"]',
+            )!;
+            const [store, panel] = Array.from(expand.querySelectorAll('svg'));
+            expect(store.getAttribute('class')).toContain(
+                'group-focus-visible:hidden',
+            );
+            expect(panel.getAttribute('class')).toContain(
+                'group-focus-visible:block',
+            );
+
+            const link = Array.from(sidebar().querySelectorAll('a')).find(
+                (a) => a.getAttribute('aria-label') === 'Register (Sale)',
+            )!;
+            const label = link.querySelector('[data-testid="rail-label"]')!;
+            expect(label.hasAttribute('data-shown')).toBe(false);
+            link.focus();
+            await flush();
+            expect(label.getAttribute('data-shown')).toBe('true');
+            expect(label.textContent).toBe('Register (Sale)');
+            expect(label.getAttribute('aria-hidden')).toBe('true');
+            link.blur();
+            await flush();
+            expect(label.hasAttribute('data-shown')).toBe(false);
+        });
+
         it('is expanded when localStorage fails', async () => {
             signIn('u1');
             localStorage.setItem('grocery_pos_sidebar_v1:u1', 'collapsed');
@@ -339,6 +377,111 @@ describe('SellerLayout sidebar (issue #26)', () => {
             expect(sidebar().className).toContain('lg:w-64');
             expect(sidebar().textContent).toContain('Register (Sale)');
         });
+    });
+
+    /** Alt+M (#556), by its physical key. */
+    function altM() {
+        const event = new KeyboardEvent('keydown', {
+            key: 'm',
+            code: 'KeyM',
+            altKey: true,
+            bubbles: true,
+            cancelable: true,
+        });
+        (document.activeElement ?? document.body).dispatchEvent(event);
+        return event;
+    }
+
+    it('Alt+M from lg moves the focus to the current sidebar link (#556)', async () => {
+        media = stubMatchMedia(true);
+        signIn('u1');
+        await mountAt('/seller/register');
+
+        expect(altM().defaultPrevented).toBe(true);
+        await flush();
+        expect(sidebar().contains(document.activeElement)).toBe(true);
+        expect(document.activeElement?.getAttribute('aria-current')).toBe(
+            'page',
+        );
+    });
+
+    it('Alt+M from lg falls back to the first sidebar item without a current link (#556)', async () => {
+        media = stubMatchMedia(true);
+        signIn('u1');
+        await mountAt('/seller/register');
+        for (const el of sidebar().querySelectorAll('[aria-current]'))
+            el.removeAttribute('aria-current');
+
+        altM();
+        await flush();
+        expect(document.activeElement).toBe(
+            sidebar().querySelector('a, button'),
+        );
+    });
+
+    it('Alt+M below lg opens the drawer; the menu button shows the key (#556)', async () => {
+        media = stubMatchMedia(false);
+        signIn('u1');
+        await mountAt('/seller/register');
+        expect(menuButton().getAttribute('aria-keyshortcuts')).toBe('Alt+M');
+        expect(menuButton().querySelector('kbd')?.textContent).toBe('Alt+M');
+
+        altM();
+        await flush();
+        expect(menuButton().getAttribute('aria-expanded')).toBe('true');
+        // Open, the drawer is a modal: Alt+M is left alone.
+        expect(altM().defaultPrevented).toBe(false);
+    });
+
+    /** The keyboard shortcuts dialog (#557). */
+    const shortcutsDialog = () =>
+        document.querySelector<HTMLElement>('[data-testid="shortcuts-list"]');
+
+    it('Alt+K opens the keyboard shortcuts list; Escape closes it (#557)', async () => {
+        media = stubMatchMedia(true);
+        signIn('u1');
+        await mountAt('/seller/register');
+        expect(shortcutsDialog()).toBeNull();
+
+        const event = new KeyboardEvent('keydown', {
+            key: 'k',
+            code: 'KeyK',
+            altKey: true,
+            bubbles: true,
+            cancelable: true,
+        });
+        (document.activeElement ?? document.body).dispatchEvent(event);
+        await flush();
+        expect(event.defaultPrevented).toBe(true);
+        expect(shortcutsDialog()?.textContent).toContain('Tender & Charge');
+
+        document.activeElement!.dispatchEvent(
+            new KeyboardEvent('keydown', {
+                key: 'Escape',
+                bubbles: true,
+                cancelable: true,
+            }),
+        );
+        await flush();
+        expect(shortcutsListOpen.value).toBe(false);
+    });
+
+    it('the profile menu opens the keyboard shortcuts list (#557)', async () => {
+        media = stubMatchMedia(true);
+        signIn('u1');
+        await mountAt('/seller/register');
+
+        sidebar()
+            .querySelector<HTMLButtonElement>('[data-dropdown-trigger]')!
+            .click();
+        await flush();
+        const item = document.querySelector<HTMLButtonElement>(
+            '[data-testid="keyboard-shortcuts"]',
+        )!;
+        expect(item.getAttribute('aria-keyshortcuts')).toBe('Alt+K');
+        item.click();
+        await flush();
+        expect(shortcutsDialog()).not.toBeNull();
     });
 
     describe('below lg: a drawer', () => {
