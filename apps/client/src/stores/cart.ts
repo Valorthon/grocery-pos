@@ -16,12 +16,45 @@ import { Color, useUIStore } from './ui';
 
 export interface CartItem {
     unit?: UnitOfMeasure;
+    /**
+     * A weighed line's own key (#547): KG, G and L items add one line per
+     * piece, so a product can be on the ticket more than once. PIECE lines
+     * have none and are keyed by `product` (see `lineKey`).
+     */
+    line?: string;
     product: string;
     EAN: string;
     name: string;
     /** Centavos, as priced when scanned; the server re-prices the sale. */
     unitPrice: number;
+    /** Minor units; 0 only on a weighed line whose weight isn't typed yet (#547). */
     quantity: number;
+}
+
+/** A ticket line's key: its own `line` (weighed) or its product (#547). */
+export function lineKey(item: Pick<CartItem, 'line' | 'product'>): string {
+    return item.line ?? item.product;
+}
+
+/** KG, G and L are weighed: one line per piece, weight first (#547). */
+export function isWeighed(unit?: UnitOfMeasure): boolean {
+    return unit !== undefined && unit !== UnitOfMeasure.PIECE;
+}
+
+/** A weighed line still waiting for its weight (#547). */
+export function weightMissing(item: CartItem): boolean {
+    return item.quantity === 0 && isWeighed(item.unit);
+}
+
+/** Why a ticket with this line can't be parked or charged yet (#547). */
+export function weightMissingMessage(item: Pick<CartItem, 'name'>): string {
+    return `Enter the weight for ${item.name} first`;
+}
+
+let lineCounter = 0;
+function newLineKey(): string {
+    lineCounter += 1;
+    return `w${Date.now().toString(36)}-${lineCounter}`;
 }
 
 /**
@@ -108,7 +141,7 @@ export function isValidQuantity(quantity: unknown): quantity is number {
 
 function parseItem(raw: unknown): CartItem | null {
     if (!isObject(raw)) return null;
-    const { product, EAN, name, unitPrice, quantity, unit } = raw;
+    const { product, EAN, name, unitPrice, quantity, unit, line } = raw;
     if (
         unit !== undefined &&
         !Object.values(UnitOfMeasure).includes(unit as UnitOfMeasure)
@@ -124,8 +157,14 @@ function parseItem(raw: unknown): CartItem | null {
     ) {
         return null;
     }
-    if (!isValidQuantity(quantity)) return null;
+    if (line !== undefined && !isText(line, 100)) return null;
+    const pending =
+        quantity === 0 &&
+        line !== undefined &&
+        isWeighed(unit as UnitOfMeasure | undefined);
+    if (!pending && !isValidQuantity(quantity)) return null;
     return {
+        ...(line !== undefined ? { line } : {}),
         product,
         EAN,
         name,
@@ -201,7 +240,7 @@ export function parseStoredCart(json: string | null): {
     let total = 0;
     for (const entry of raw.items.slice(0, BATCH_LIMITS.SALE_LINES)) {
         const item = parseItem(entry);
-        if (!item || items.some((i) => i.product === item.product)) {
+        if (!item || items.some((i) => lineKey(i) === lineKey(item))) {
             dropped.unreadable++;
             continue;
         }
@@ -250,7 +289,9 @@ export function parseStoredCart(json: string | null): {
                 !draft ||
                 !draft.items.length ||
                 draft.dropped.unreadable ||
-                draft.dropped.overCap
+                draft.dropped.overCap ||
+                // A parked ticket never holds a line without its weight.
+                draft.items.some(weightMissing)
             ) {
                 droppedParked++;
                 continue;
@@ -391,7 +432,8 @@ export const useCartStore = defineStore('cart', () => {
         const stored: StoredCart = {
             version: CART_STORAGE_VERSION,
             items: items.value.map(
-                ({ product, EAN, name, unitPrice, quantity, unit }) => ({
+                ({ line, product, EAN, name, unitPrice, quantity, unit }) => ({
+                    ...(line && { line }),
                     product,
                     EAN,
                     name,
@@ -503,14 +545,14 @@ export const useCartStore = defineStore('cart', () => {
      * other lines as they are: the ticket may not exceed TICKET_AMOUNT_MAX.
      */
     function maxQuantity(
-        productId: string,
+        key: string,
         unitPrice: number,
         unit?: UnitOfMeasure,
     ): number {
-        unit ??= items.value.find((i) => i.product === productId)?.unit;
+        unit ??= items.value.find((i) => lineKey(i) === key)?.unit;
         const others = items.value.reduce(
             (sum, item) =>
-                item.product === productId
+                lineKey(item) === key
                     ? sum
                     : sum +
                       quantityAmount(item.unitPrice, item.quantity, item.unit),
@@ -561,6 +603,25 @@ export const useCartStore = defineStore('cart', () => {
     }
 
     /**
+     * Adds a new weighed line (KG, G or L) with no weight yet (#547): one
+     * line per piece, never merged. Returns its key, or null when locked
+     * or the ticket is full.
+     */
+    function addWeighed(product: {
+        product: string;
+        EAN: string;
+        name: string;
+        unitPrice: number;
+        unit: UnitOfMeasure;
+    }): string | null {
+        if (locked.value || items.value.length >= BATCH_LIMITS.SALE_LINES)
+            return null;
+        const line = newLineKey();
+        items.value.push({ ...product, line, quantity: 0 });
+        return line;
+    }
+
+    /**
      * Sets a line's quantity: a whole number of at least 1 (`@IsInt()
      * @Min(QUANTITY_MIN)` on the API). Anything else is refused and the
      * line is left as it was; removing a line is `remove`. The client does
@@ -569,11 +630,11 @@ export const useCartStore = defineStore('cart', () => {
      * ticket exceed TICKET_AMOUNT_MAX (see there). Returns whether the
      * quantity was set.
      */
-    function setQuantity(productId: string, quantity: number): boolean {
+    function setQuantity(key: string, quantity: number): boolean {
         if (locked.value || !isValidQuantity(quantity)) return false;
-        const item = items.value.find((c) => c.product === productId);
+        const item = items.value.find((c) => lineKey(c) === key);
         if (!item) return false;
-        if (quantity > maxQuantity(productId, item.unitPrice)) return false;
+        if (quantity > maxQuantity(key, item.unitPrice)) return false;
         item.quantity = quantity;
         return true;
     }
@@ -582,11 +643,9 @@ export const useCartStore = defineStore('cart', () => {
      * Removes a line, returning it and where it was so it can be put back
      * (`restore`), or null when nothing was removed.
      */
-    function remove(
-        productId: string,
-    ): { item: CartItem; index: number } | null {
+    function remove(key: string): { item: CartItem; index: number } | null {
         if (locked.value) return null;
-        const index = items.value.findIndex((c) => c.product === productId);
+        const index = items.value.findIndex((c) => lineKey(c) === key);
         if (index === -1) return null;
         const [item] = items.value.splice(index, 1);
         return { item: { ...item }, index };
@@ -599,8 +658,8 @@ export const useCartStore = defineStore('cart', () => {
      */
     function restore(item: CartItem, index: number): boolean {
         if (locked.value) return false;
-        if (items.value.some((c) => c.product === item.product)) return false;
-        if (item.quantity > maxQuantity(item.product, item.unitPrice)) {
+        if (items.value.some((c) => lineKey(c) === lineKey(item))) return false;
+        if (item.quantity > maxQuantity(lineKey(item), item.unitPrice)) {
             return false;
         }
         const at = Math.min(Math.max(index, 0), items.value.length);
@@ -765,6 +824,8 @@ export const useCartStore = defineStore('cart', () => {
             );
         if (!items.value.length)
             throw new Error('Add items before parking a ticket.');
+        const unweighed = items.value.find(weightMissing);
+        if (unweighed) throw new Error(weightMissingMessage(unweighed));
         if (parked.value.length >= PARKED_TICKETS_MAX)
             throw new Error(
                 `At most ${PARKED_TICKETS_MAX} tickets can be parked. Resume or discard one first.`,
@@ -891,6 +952,7 @@ export const useCartStore = defineStore('cart', () => {
         onStorage,
         maxQuantity,
         add,
+        addWeighed,
         setQuantity,
         remove,
         restore,

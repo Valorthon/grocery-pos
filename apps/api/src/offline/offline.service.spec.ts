@@ -518,6 +518,21 @@ describe('offline cash synchronization', () => {
             expect.anything(),
         );
     });
+    it('records one line per weighed piece of the same product (#547)', async () => {
+        f.body.lines.push({ ...f.body.lines[0]!, quantity: 500 });
+        f.body.amountTendered = 20000;
+        await f.service.sync(f.actor, f.body);
+        expect(f.sales.create.mock.calls[0]?.[0][0]).toMatchObject({
+            amount: 17100,
+            changeGiven: 2900,
+        });
+        expect(
+            f.details.insertMany.mock.calls[0]?.[0].map(
+                (d: { quantity: number }) => d.quantity,
+            ),
+        ).toEqual([450, 500]);
+        expect(f.inventory.updateOne).toHaveBeenCalledTimes(2);
+    });
     it('records stock shortfalls and upserts missing inventory', async () => {
         f.inventory.findOne.mockReturnValue(new Query(null));
         await f.service.sync(f.actor, f.body);
@@ -534,7 +549,6 @@ describe('offline cash synchronization', () => {
         'past',
         'future',
         'expired',
-        'duplicates',
         'quantity',
         'large',
         'empty-total',
@@ -547,7 +561,6 @@ describe('offline cash synchronization', () => {
             f.body.soldAt = new Date(Date.now() + 300000).toISOString();
         if (mode === 'expired')
             f.body.soldAt = new Date(Date.now() + 7200000).toISOString();
-        if (mode === 'duplicates') f.body.lines.push(f.body.lines[0]!);
         if (mode === 'quantity') f.body.lines[0]!.quantity = 0;
         if (mode === 'large')
             f.body.lines[0]!.quantity = Number.MAX_SAFE_INTEGER;

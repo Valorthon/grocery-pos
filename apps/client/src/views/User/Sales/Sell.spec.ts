@@ -1503,6 +1503,8 @@ describe('Sell stock warning (#422)', () => {
         mount();
         await scanMilk();
         expect(lineHint()).toBeNull();
+        // A weighed line takes its weight before the charge (#547).
+        await typeQty(qtyInputs()[0], '1');
         await chargeCash();
         expect(lineHint()).toBe('Low stock (0.450 kg left)');
     });
@@ -3200,12 +3202,13 @@ describe('weighed register quantities (#36)', () => {
         await type(MILK.EAN);
         await pressEnter();
         const cart = useCartStore();
+        // Weight first (#547): the line starts without one.
         expect(cart.items[0]).toMatchObject({
             product: 'rice',
-            quantity: 1000,
+            quantity: 0,
             unit: 'KG',
         });
-        expect(qtyInputs()[0].value).toBe('1.000');
+        expect(qtyInputs()[0].value).toBe('');
         expect(qtyInputs()[0].getAttribute('inputmode')).toBe('decimal');
         await typeQty(qtyInputs()[0], '0.450');
         expect(cart.items[0].quantity).toBe(450);
@@ -3755,5 +3758,199 @@ describe('Sell a scanned miss selects the code (#545)', () => {
         await wedge(UNKNOWN, 20);
         expect(text('scan-alert')).toContain('Could not look up that code');
         expect(selectedAll()).toBe(true);
+    });
+});
+
+describe('weighed items: one line per piece, weight first (#547)', () => {
+    beforeEach(() => {
+        vi.spyOn(performance, 'now').mockImplementation(() => Date.now());
+    });
+
+    const weighed = (unit: UnitOfMeasure) => ({
+        _id: 'rice',
+        EAN: MILK.EAN,
+        name: 'RICE',
+        price: 18000,
+        unit,
+    });
+
+    function serveWeighed(unit = UnitOfMeasure.KG) {
+        serve(
+            () => Promise.resolve([{ ...MILK, product: 'rice', name: 'RICE' }]),
+            (EAN) =>
+                EAN === MILK.EAN
+                    ? Promise.resolve(weighed(unit))
+                    : Promise.resolve({
+                          _id: MINTS.product,
+                          EAN: MINTS.EAN,
+                          name: 'mints',
+                          price: 100,
+                      }),
+        );
+    }
+
+    async function scanBox(code: string) {
+        input().value = code;
+        input().dispatchEvent(new Event('input'));
+        await pressEnter();
+    }
+
+    function weightNotes() {
+        return document.querySelectorAll('[data-testid="line-weight-missing"]')
+            .length;
+    }
+
+    it.each([
+        [UnitOfMeasure.KG, '0.5', 500],
+        [UnitOfMeasure.G, '450', 450],
+        [UnitOfMeasure.L, '1.25', 1250],
+    ])(
+        'a %s scan adds a new empty, focused line each time',
+        async (unit, typed, minor) => {
+            serveWeighed(unit);
+            mount();
+            await scanBox(MILK.EAN);
+            const cart = useCartStore();
+            expect(cart.items).toHaveLength(1);
+            expect(cart.items[0].quantity).toBe(0);
+            expect(qtyInputs()[0].value).toBe('');
+            expect(document.activeElement).toBe(qtyInputs()[0]);
+            expect(weightNotes()).toBe(1);
+            await typeQty(qtyInputs()[0], typed);
+            await press('Enter');
+            expect(cart.items[0].quantity).toBe(minor);
+            expect(document.activeElement).toBe(input());
+            await scanBox(MILK.EAN);
+            expect(cart.items).toHaveLength(2);
+            expect(cart.items[1].quantity).toBe(0);
+            expect(qtyInputs()[1].value).toBe('');
+            expect(document.activeElement).toBe(qtyInputs()[1]);
+            expect(cart.items[0].quantity).toBe(minor);
+        },
+    );
+
+    it('a typed 0.5 kg totals by quantityAmount and keeps both pieces', async () => {
+        serveWeighed();
+        mount();
+        await scanBox(MILK.EAN);
+        await typeQty(qtyInputs()[0], '0.5');
+        await press('Enter');
+        await scanBox(MILK.EAN);
+        await typeQty(qtyInputs()[1], '0.45');
+        await press('Enter');
+        const cart = useCartStore();
+        expect(cart.items.map((i) => i.quantity)).toEqual([500, 450]);
+        expect(cart.subtotal).toBe(9000 + 8100);
+        expect(line(1).textContent).toContain('₱81.00');
+    });
+
+    it('refuses Enter while the weight is empty', async () => {
+        serveWeighed();
+        mount();
+        await scanBox(MILK.EAN);
+        await press('Enter');
+        expect(document.activeElement).toBe(qtyInputs()[0]);
+        expect(useCartStore().items[0].quantity).toBe(0);
+        expect(weightNotes()).toBe(1);
+    });
+
+    it('refuses a scanner burst into the empty weight field', async () => {
+        serveWeighed();
+        mount();
+        await scanBox(MILK.EAN);
+        const qty = qtyInputs()[0];
+        for (const k of MINTS.EAN) {
+            await press(k);
+            await vi.advanceTimersByTimeAsync(20);
+        }
+        await press('Enter');
+        await flush();
+        expect(useCartStore().items).toHaveLength(1);
+        expect(text('scan-alert')).toContain('Enter the weight for RICE first');
+        expect(document.activeElement).toBe(qty);
+        expect(qty.value).toBe('');
+    });
+
+    it('refuses a scan box scan or a match pick while a weight is missing', async () => {
+        serveWeighed();
+        mount();
+        await scanBox(MILK.EAN);
+        await press('Escape');
+        expect(document.activeElement).toBe(input());
+        expect(weightNotes()).toBe(1);
+        await scanBox(MINTS.EAN);
+        expect(useCartStore().items).toHaveLength(1);
+        expect(text('scan-alert')).toContain('Enter the weight for RICE first');
+        expect(document.activeElement).toBe(qtyInputs()[0]);
+
+        await press('r');
+        expect(document.activeElement).toBe(input());
+        expect(weightNotes()).toBe(1);
+        await type('ri');
+        const match = document.querySelector<HTMLElement>(
+            '[data-testid="search-match"]',
+        );
+        expect(match).not.toBeNull();
+        await clickButton(match!);
+        expect(useCartStore().items).toHaveLength(1);
+        expect(document.activeElement).toBe(qtyInputs()[0]);
+    });
+
+    it('a letter or * in the empty weight leaves "Enter weight" on the line', async () => {
+        serveWeighed();
+        mount();
+        await scanBox(MILK.EAN);
+        await press('*');
+        expect(document.activeElement).toBe(input());
+        expect(input().value).toBe('*');
+        expect(qtyInputs()[0].value).toBe('');
+        expect(weightNotes()).toBe(1);
+    });
+
+    it('Tender & Charge and F9 are held until every line has a weight', async () => {
+        serveWeighed();
+        mount();
+        await scanBox(MILK.EAN);
+        await press('Escape');
+        await clickButton(buttonNamed('Tender & Charge'));
+        await settleTransitions();
+        expect(dialog('Complete Payment')).toBeNull();
+        expect(document.activeElement).toBe(qtyInputs()[0]);
+        expect(text('scan-alert')).toContain('Enter the weight for RICE first');
+        await press('Escape');
+        await press('F9');
+        await settleTransitions();
+        expect(dialog('Complete Payment')).toBeNull();
+        expect(document.activeElement).toBe(qtyInputs()[0]);
+        expect(post).not.toHaveBeenCalled();
+    });
+
+    it('a line without a weight is not parked', async () => {
+        useShiftStore().activeShift = {
+            _id: 'shift1',
+            cashierName: 'cashier',
+            status: ShiftStatus.OPEN,
+            terminal: 'Lane 1',
+            openedAt: new Date().toISOString(),
+            openingFloat: 10000,
+            movements: [],
+            onThisTerminal: true,
+        };
+        serveWeighed();
+        mount();
+        await scanBox(MILK.EAN);
+        await press('Escape');
+        await clickButton(buttonNamed('Park Ticket'));
+        expect(dialog('Park ticket')).toBeNull();
+        expect(text('scan-alert')).toContain('Enter the weight for RICE first');
+        expect(useCartStore().parked).toHaveLength(0);
+    });
+
+    it('says the "At most" limit in display units', async () => {
+        serveWeighed();
+        mount();
+        await scanBox(MILK.EAN);
+        await typeQty(qtyInputs()[0], '999999');
+        expect(text('line-quantity-error')).toMatch(/^At most [\d,.]+ kg:/);
     });
 });

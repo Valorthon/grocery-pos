@@ -252,7 +252,7 @@
                         :total-units="cartStore.totalUnits"
                         :subtotal="subtotal"
                         :total="total"
-                        :can-checkout="canCheckout"
+                        :can-checkout="canCheckout || !!unweighedLine"
                         @close="tender.hide()"
                         @toggle-discount="showDiscount = !showDiscount"
                         @apply-discount="applyDiscount"
@@ -325,6 +325,7 @@
 import { quantityError as quantityFieldError } from '@/utils/rules';
 import {
     lowStockHint,
+    formatQuantity,
     quantityInput,
     quantityScale,
     parseQuantity,
@@ -360,9 +361,13 @@ import { useManagerApproval } from '@/composables/useManagerApproval';
 
 import {
     type CartItem,
+    isWeighed,
+    lineKey,
     PARKED_LABEL_MAX,
     TICKET_AMOUNT_MAX,
     useCartStore,
+    weightMissing,
+    weightMissingMessage,
 } from '@/stores/cart';
 import { useShiftStore } from '@/stores/shift';
 import { apiErrorBody, apiErrorCode } from '@/utils/api-error';
@@ -505,11 +510,14 @@ const stockHints = ref<Record<string, string>>({});
 
 /** Warns (or clears the warning) for one line against its known stock. */
 function checkStock(product: string) {
-    const item = cartStore.items.find((i) => i.product === product);
+    // Weighed pieces are separate lines (#547): the product's total counts.
+    const lines = cartStore.items.filter((i) => i.product === product);
+    const item = lines[0];
+    const quantity = lines.reduce((sum, i) => sum + i.quantity, 0);
     const stock = knownStock.get(product);
     const message =
         item && stock !== undefined
-            ? stockWarningText(item.name, item.quantity, stock, item.unit)
+            ? stockWarningText(item.name, quantity, stock, item.unit)
             : null;
     if (message) stockWarning.value = { product, message };
     else if (stockWarning.value?.product === product) stockWarning.value = null;
@@ -632,17 +640,27 @@ const needsReason = computed(
 
 // ---- Ticket lines (#23)
 
-/** The selected line's product: scanned last, or clicked. */
+/** The selected line's key (`lineKey`): scanned last, or clicked. */
 const selectedLine = ref<string | null>(null);
-/** Quantities being typed, by product, until they are committed. */
+/** Quantities being typed, by line key, until they are committed. */
 const qtyDrafts = reactive<Record<string, string>>({});
 const lineEls = new Map<string, HTMLElement>();
 const qtyEls = new Map<string, HTMLInputElement>();
 
+/** The ticket line with this key (`lineKey`). */
+function lineOf(key: string): CartItem | undefined {
+    return cartStore.items.find((i) => lineKey(i) === key);
+}
+
+/** The first weighed line still without its weight (#547). */
+const unweighedLine = computed(() => cartStore.items.find(weightMissing));
+
 /** Why a typed quantity is refused (`@IsInt() @Min(1)`), or ''. */
 function quantityError(product: string, text: string): string {
-    const item = cartStore.items.find((i) => i.product === product);
+    const item = lineOf(product);
     if (!item) return '';
+    // An empty weight is "Enter weight" on the line, not an error (#547).
+    if (weightMissing(item) && text.trim() === '') return '';
     const error = quantityFieldError(text, item.unit);
     if (error) return error;
     const value = parseQuantity(text, item.unit)!;
@@ -650,7 +668,7 @@ function quantityError(product: string, text: string): string {
     if (!item) return '';
     const max = cartStore.maxQuantity(product, item.unitPrice);
     return value > max
-        ? `At most ${max}: a sale can't exceed ${formatCurrency(TICKET_AMOUNT_MAX)}`
+        ? `At most ${formatQuantity(max, item.unit)}: a sale can't exceed ${formatCurrency(TICKET_AMOUNT_MAX)}`
         : '';
 }
 
@@ -668,6 +686,7 @@ const qtyErrors = computed<Record<string, string>>(() =>
 const canCheckout = computed(
     () =>
         cartStore.items.length > 0 &&
+        !unweighedLine.value &&
         !needsReason.value &&
         !fixedError.value &&
         Object.keys(qtyErrors.value).length === 0 &&
@@ -697,10 +716,10 @@ function onLineClick(product: string, event: MouseEvent) {
 function moveSelection(delta: number) {
     const items = cartStore.items;
     if (!items.length) return;
-    const at = items.findIndex((i) => i.product === selectedLine.value);
+    const at = items.findIndex((i) => lineKey(i) === selectedLine.value);
     const next = Math.min(Math.max(at + delta, 0), items.length - 1);
-    selectedLine.value = items[next].product;
-    lineEls.get(items[next].product)?.focus({ preventScroll: true });
+    selectedLine.value = lineKey(items[next]);
+    lineEls.get(lineKey(items[next]))?.focus({ preventScroll: true });
 }
 
 function onQtyInput(product: string, event: Event) {
@@ -711,21 +730,29 @@ function onQtyInput(product: string, event: Event) {
 function commitQuantity(product: string): boolean {
     const text = qtyDrafts[product];
     if (text === undefined) return true;
+    const item = lineOf(product);
+    // An emptied weight field leaves the line waiting for its weight.
+    if (item && weightMissing(item) && text.trim() === '') {
+        delete qtyDrafts[product];
+        return true;
+    }
     if (quantityError(product, text)) return false;
-    cartStore.setQuantity(
-        product,
-        parseQuantity(
-            text,
-            cartStore.items.find((i) => i.product === product)?.unit,
-        )!,
-    );
+    cartStore.setQuantity(product, parseQuantity(text, item?.unit)!);
     delete qtyDrafts[product];
-    checkStock(product);
+    if (item) checkStock(item.product);
     return true;
 }
 
+/** Whether this line still waits for its weight (#547). */
+function stillUnweighed(key: string): boolean {
+    const item = lineOf(key);
+    return !!item && weightMissing(item);
+}
+
 function onQtyEnter(product: string) {
-    if (commitQuantity(product)) scanInput.value?.focus();
+    // Enter is refused while the weight is empty (#547).
+    if (commitQuantity(product) && !stillUnweighed(product))
+        scanInput.value?.focus();
 }
 
 /**
@@ -735,6 +762,13 @@ function onQtyEnter(product: string) {
  */
 function onQtyScan(product: string, code: string) {
     commitQuantity(product);
+    // No next item before this one's weight (#547): the code is dropped
+    // and the focus stays in the weight field.
+    const unweighed = lineOf(product);
+    if (unweighed && weightMissing(unweighed)) {
+        showFeedback('error', weightMissingMessage(unweighed));
+        return;
+    }
     searchQuery.value = code;
     void onScanSubmit(qtyEls.get(product) ?? null, true);
 }
@@ -743,8 +777,11 @@ function onQtyScan(product: string, code: string) {
 function discardQuantity(product: string) {
     delete qtyDrafts[product];
     const qty = qtyEls.get(product);
-    const item = cartStore.items.find((i) => i.product === product);
-    if (qty && item) qty.value = quantityInput(item.quantity, item.unit);
+    const item = lineOf(product);
+    if (qty && item)
+        qty.value = weightMissing(item)
+            ? ''
+            : quantityInput(item.quantity, item.unit);
 }
 
 /**
@@ -780,9 +817,9 @@ function onQtyDelete(product: string) {
 function focusLineQuantity() {
     const items = cartStore.items;
     if (!items.length || isTicketLocked.value) return;
-    const product = items.some((i) => i.product === selectedLine.value)
+    const product = items.some((i) => lineKey(i) === selectedLine.value)
         ? selectedLine.value!
-        : items[items.length - 1].product;
+        : lineKey(items[items.length - 1]);
     selectedLine.value = product;
     // F4 on the field being typed in commits it first (#323 review).
     commitQuantity(product);
@@ -792,25 +829,19 @@ function focusLineQuantity() {
 }
 
 function increment(item: CartItem) {
-    selectedLine.value = item.product;
-    delete qtyDrafts[item.product];
-    cartStore.setQuantity(
-        item.product,
-        item.quantity + quantityScale(item.unit),
-    );
+    const key = lineKey(item);
+    selectedLine.value = key;
+    delete qtyDrafts[key];
+    cartStore.setQuantity(key, item.quantity + quantityScale(item.unit));
     checkStock(item.product);
 }
 
 function decrement(item: CartItem) {
-    selectedLine.value = item.product;
-    delete qtyDrafts[item.product];
-    if (item.quantity <= quantityScale(item.unit))
-        removeLine(item.product, true);
-    else
-        cartStore.setQuantity(
-            item.product,
-            item.quantity - quantityScale(item.unit),
-        );
+    const key = lineKey(item);
+    selectedLine.value = key;
+    delete qtyDrafts[key];
+    if (item.quantity <= quantityScale(item.unit)) removeLine(key, true);
+    else cartStore.setQuantity(key, item.quantity - quantityScale(item.unit));
     checkStock(item.product);
 }
 
@@ -852,12 +883,12 @@ function removeLine(product: string, toScanBox = false) {
     // before), so Delete can go on removing.
     const items = cartStore.items;
     const next = items[removed.index] ?? items[removed.index - 1] ?? null;
-    selectedLine.value = next?.product ?? null;
+    selectedLine.value = next ? lineKey(next) : null;
     if (toScanBox) {
         void nextTick(() => scanInput.value?.focus());
     } else if (hadFocus) {
         void nextTick(() => {
-            const el = next && lineEls.get(next.product);
+            const el = next && lineEls.get(lineKey(next));
             if (el) el.focus({ preventScroll: true });
             else scanInput.value?.focus();
         });
@@ -881,8 +912,9 @@ function deleteTarget(): string | null {
         // a repeat scan too (it merges in place). New lines are appended,
         // so the last one is the fallback.
         const items = cartStore.items;
-        const selected = items.find((i) => i.product === selectedLine.value);
-        return (selected ?? items[items.length - 1])?.product ?? null;
+        const selected = items.find((i) => lineKey(i) === selectedLine.value);
+        const target = selected ?? items[items.length - 1];
+        return target ? lineKey(target) : null;
     }
     if (isTextEntry(active)) return null;
     // The line the focus is on, which focusing it also selected.
@@ -902,10 +934,8 @@ function undoRemove() {
     dismissUndo();
     if (!removed) return;
     if (cartStore.restore(removed.item, removed.index)) {
-        selectedLine.value = removed.item.product;
-    } else if (
-        !cartStore.items.some((i) => i.product === removed.item.product)
-    ) {
+        selectedLine.value = lineKey(removed.item);
+    } else if (!lineOf(lineKey(removed.item))) {
         uiStore.queueMessage(
             Color.ERROR,
             `Couldn't put back ${removed.item.quantity}x ${removed.item.name}: a sale can't exceed ${formatCurrency(TICKET_AMOUNT_MAX)}.`,
@@ -921,7 +951,7 @@ function undoRemove() {
  * selection and a pending Undo.
  */
 watch(
-    () => cartStore.items.map((i) => i.product),
+    () => cartStore.items.map(lineKey),
     (products) => {
         const onTicket = new Set(products);
         for (const product of Object.keys(qtyDrafts)) {
@@ -1067,10 +1097,27 @@ watch(
 /** The quantity field a burst scan came from, which may give the focus up. */
 let scanSource: Element | null = null;
 
+/**
+ * A weighed line without its weight holds the next scan or pick (#547):
+ * nothing is added, the message names it and its weight field takes the
+ * focus. True when refused.
+ */
+function refuseWhileUnweighed(): boolean {
+    const item = unweighedLine.value;
+    if (!item) return false;
+    showFeedback('error', weightMissingMessage(item));
+    const key = lineKey(item);
+    selectedLine.value = key;
+    const qty = qtyEls.get(key);
+    qty?.focus();
+    return true;
+}
+
 async function onScanSubmit(source: Element | null = null, scanned = false) {
     scanSource = source;
     if (cartStore.locked) return;
     const submitted = searchQuery.value;
+    if (submitted.trim() && refuseWhileUnweighed()) return;
     // A `*` is ordinary text: there is no `N*` multiplier (#550).
     const qty = 1;
     const query = submitted.trim();
@@ -1189,7 +1236,7 @@ async function selectMatch(
     qty: number,
     submitted = searchQuery.value,
 ) {
-    if (cartStore.locked) return;
+    if (cartStore.locked || refuseWhileUnweighed()) return;
     const basket = cartStore.items;
     clearFeedback();
     try {
@@ -1212,17 +1259,24 @@ function addProduct(product: ProductView, quantity: number, submitted: string) {
         showFeedback('error', 'Wait for the sale to finish recording');
         return;
     }
-    const added = cartStore.add(
-        {
-            product: product._id,
-            EAN: product.EAN,
-            name: product.name,
-            unitPrice: product.price,
-            ...(product.unit && { unit: product.unit }),
-        },
-        quantity * quantityScale(product.unit),
-    );
-    if (!added) {
+    // Another weighed line went unweighed during the lookup (#547).
+    if (refuseWhileUnweighed()) return;
+    const line = {
+        product: product._id,
+        EAN: product.EAN,
+        name: product.name,
+        unitPrice: product.price,
+    };
+    // A weighed item is a new line per piece, weight first (#547).
+    const key = isWeighed(product.unit)
+        ? cartStore.addWeighed({ ...line, unit: product.unit! })
+        : cartStore.add(
+                { ...line, ...(product.unit && { unit: product.unit }) },
+                quantity * quantityScale(product.unit),
+            )
+          ? product._id
+          : null;
+    if (!key) {
         // Nothing was added: the text stays for a retry.
         showFeedback(
             'error',
@@ -1231,8 +1285,8 @@ function addProduct(product: ProductView, quantity: number, submitted: string) {
         return;
     }
     // Rung up again: the removed line is not put back on top of it.
-    if (undo.value?.item.product === product._id) dismissUndo();
-    selectedLine.value = product._id;
+    if (undo.value && lineKey(undo.value.item) === key) dismissUndo();
+    selectedLine.value = key;
     if (!offline.offline && product.stock !== undefined) {
         knownStock.set(product._id, product.stock);
         knownReorderLevel.set(product._id, product.reorderLevel);
@@ -1253,7 +1307,7 @@ function addProduct(product: ProductView, quantity: number, submitted: string) {
         focusIsScanOrMatches() ||
         (from !== null && document.activeElement === from);
     resetQuery(submitted);
-    if (canRefocus) void focusQuantityAfterAdd(product._id, from);
+    if (canRefocus) void focusQuantityAfterAdd(key, from);
 }
 
 function qtyFields(): Element[] {
@@ -1353,6 +1407,8 @@ const parkError = ref('');
 function openPark() {
     if (cartStore.locked || !shiftStore.activeShift) return;
     if (!Object.keys(qtyDrafts).map(commitQuantity).every(Boolean)) return;
+    // A line without its weight can't be parked (#547).
+    if (refuseWhileUnweighed()) return;
     parkNote.value = '';
     parkError.value = '';
     parkOpen.value = true;
@@ -1430,9 +1486,14 @@ function openCheckout(method: PaymentType = PaymentType.CASH) {
     // A quantity still being typed (F9 from its field) counts first; the
     // checkout must tender the ticket as it will be sent.
     const typing = Object.keys(qtyDrafts);
-    if (!typing.map(commitQuantity).every(Boolean) || !canCheckout.value) {
+    if (!typing.map(commitQuantity).every(Boolean)) return;
+    // The backstop (#547): no charge while a line has no weight; the
+    // sheet (below lg) closes so its weight field can take the focus.
+    if (unweighedLine.value) {
+        void backToTicket().then(refuseWhileUnweighed);
         return;
     }
+    if (!canCheckout.value) return;
     checkoutMethod.value = method;
     isCheckoutOpen.value = true;
 }
@@ -1657,7 +1718,9 @@ useRegisterShortcuts(
             )?.focus();
         },
         [REGISTER_KEYS.CHARGE]: async () => {
-            if (canCheckout.value && !isTicketLocked.value) {
+            if (unweighedLine.value && !isTicketLocked.value) {
+                openCheckout();
+            } else if (canCheckout.value && !isTicketLocked.value) {
                 await tender.show();
                 openCheckout();
             } else if (needsReason.value) {
