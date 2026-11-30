@@ -222,7 +222,7 @@
                                             )
                                         "
                                         @blur="
-                                            burst.flush();
+                                            burst.reset();
                                             emit('qty-commit', lineKey(item));
                                         "
                                         @input="
@@ -392,15 +392,21 @@ const emit = defineEmits<{
     'qty-cancel': [product: string];
     /** A non-digit printable key: it goes to the scan box (#549). */
     'qty-leave': [product: string, key: string];
+    /** A possible scan is in this line's quantity, or none (#548). */
+    'qty-run': [product: string | null];
     /** Delete in a quantity removes the line (#549). */
     'qty-delete': [product: string];
     remove: [product: string];
     undo: [];
 }>();
-const burst = createQtyBurst((input, code) => {
-    const product = input.dataset.product;
-    if (product) emit('qty-scan', product, code);
-});
+const burst = createQtyBurst(
+    (input, code) => {
+        const product = input.dataset.product;
+        if (product) emit('qty-scan', product, code);
+    },
+    undefined,
+    (input) => emit('qty-run', input?.dataset.product ?? null),
+);
 
 /**
  * A quantity field's keys (#549): the scan burst first (#323); Delete
@@ -424,7 +430,7 @@ function onQtyKeydown(
     }
     if (event.key.length !== 1 || /^\d$/.test(event.key)) return;
     if (event.key === '.' && quantityScale(unit) === 1000) return;
-    // A digit typed just before (flushed above as a draft) is dropped with
+    // A digit typed just before (already in the draft) is dropped with
     // the draft: intended for a name like "7up" (#549).
     event.preventDefault();
     emit('qty-leave', product, event.key);

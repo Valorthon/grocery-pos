@@ -360,6 +360,36 @@ async function press(name: string, init: KeyboardEventInit = {}) {
     return event;
 }
 
+/**
+ * A key as a person types it: keydown, then, unless prevented, the
+ * character goes into the focused field with an `input` event, as a
+ * browser does (jsdom doesn't).
+ */
+async function typeKey(name: string) {
+    const target = document.activeElement;
+    const event = new KeyboardEvent('keydown', {
+        key: name,
+        bubbles: true,
+        cancelable: true,
+    });
+    (target ?? document.body).dispatchEvent(event);
+    if (
+        !event.defaultPrevented &&
+        name.length === 1 &&
+        target instanceof HTMLInputElement
+    ) {
+        target.setRangeText(
+            name,
+            target.selectionStart ?? target.value.length,
+            target.selectionEnd ?? target.value.length,
+            'end',
+        );
+        target.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    await flush();
+    return event;
+}
+
 function buttonNamed(name: string) {
     const found = [...document.querySelectorAll('button')].find(
         (b) =>
@@ -3252,15 +3282,28 @@ describe('Sell add focuses the quantity (#549); F4 edits the quantity (#323)', (
         seen: string[] = [],
     ): Promise<void> {
         for (const k of text) {
-            await press(k);
+            await typeKey(k);
             seen.push((document.activeElement as HTMLInputElement).value);
             await vi.advanceTimersByTimeAsync(gap);
         }
     }
 
     /** A wedge burst: digits 20 ms apart, then Enter. */
-    async function burst(code: string, seen: string[] = []) {
-        await keys(code, 20, seen);
+    async function burst(
+        code: string,
+        seen: string[] = [],
+        quiet: boolean[] = [],
+    ) {
+        for (const k of code) {
+            await typeKey(k);
+            seen.push((document.activeElement as HTMLInputElement).value);
+            quiet.push(
+                !document.querySelector(
+                    '[data-testid="line-quantity-error"]',
+                ) && !buttonNamed('Tender & Charge').hasAttribute('disabled'),
+            );
+            await vi.advanceTimersByTimeAsync(20);
+        }
         await press('Enter');
         await flush();
     }
@@ -3326,19 +3369,46 @@ describe('Sell add focuses the quantity (#549); F4 edits the quantity (#323)', (
         expect(document.activeElement).toBe(input());
     });
 
-    it('a burst of another code adds it; the field never shows it', async () => {
+    it('a typed digit shows at once, no timer needed (#548)', async () => {
+        serve(() => Promise.resolve([]));
+        mount();
+        await scanAndEdit(MILK.EAN);
+        await typeKey('3');
+        expect(qtyInputs()[0].value).toBe('3');
+        await typeKey('4');
+        expect(qtyInputs()[0].value).toBe('34');
+    });
+
+    it('a burst of another code adds it; the field goes back to 1', async () => {
         serve(() => Promise.resolve([]));
         mount();
         await scanAndEdit(MILK.EAN);
         const seen: string[] = [];
-        await burst(MINTS.EAN, seen);
+        const quiet: boolean[] = [];
+        await burst(MINTS.EAN, seen, quiet);
 
-        expect(seen.every((v) => v === '1')).toBe(true);
+        // The digits show while they come (#548), then are undone.
+        expect(seen[seen.length - 1]).toBe(MINTS.EAN);
+        // No over-cap error or disabled Tender while it might be a scan.
+        expect(quiet.every(Boolean)).toBe(true);
         expect(cartNames()).toEqual(['1x milk', '1x mints']);
         expect(qtyInputs()[0].value).toBe('1');
         // The next item's quantity has the focus (#549).
         expect(document.activeElement).toBe(qtyInputs()[1]);
         expect(input().value).toBe('');
+    });
+
+    it('a fast over-cap quantity shows its error once the run ends', async () => {
+        serve(() => Promise.resolve([]));
+        mount();
+        await scanAndEdit(MILK.EAN);
+        await keys('99999999', 20);
+        await vi.advanceTimersByTimeAsync(300);
+        await flush();
+        expect(
+            document.querySelector('[data-testid="line-quantity-error"]')
+                ?.textContent,
+        ).toContain('At most');
     });
 
     it('the same code three times gives 3, its quantity focused', async () => {
@@ -3359,8 +3429,9 @@ describe('Sell add focuses the quantity (#549); F4 edits the quantity (#323)', (
         await keys('3', 250);
         const seen: string[] = [];
         await burst(MINTS.EAN, seen);
-        expect(seen.every((v) => v === '3')).toBe(true);
+        expect(seen[0]).toBe(`3${MINTS.EAN[0]}`);
         expect(cartNames()).toEqual(['3x milk', '1x mints']);
+        expect(qtyInputs()[0].value).toBe('3');
         expect(document.activeElement).toBe(qtyInputs()[1]);
     });
 
@@ -3410,8 +3481,10 @@ describe('Sell add focuses the quantity (#549); F4 edits the quantity (#323)', (
         await scanAndEdit(MILK.EAN);
         const seen: string[] = [];
         await burst(`3${MINTS.EAN}`, seen);
-        expect(seen.every((v) => v.length < 8)).toBe(true);
+        // The selected 1 was replaced by 3; only the code is undone.
+        expect(seen[0]).toBe('3');
         expect(cartNames()).toEqual(['3x milk', '1x mints']);
+        expect(qtyInputs()[0].value).toBe('3');
         expect(document.activeElement).toBe(qtyInputs()[1]);
     });
 
@@ -3551,7 +3624,7 @@ describe('Sell add focuses the quantity (#549); F4 edits the quantity (#323)', (
             serve(() => Promise.resolve([]));
             mount();
             await scanAndEdit(MILK.EAN);
-            await press('3');
+            await typeKey('3');
             await press(next);
             if (next === 'Tab') qtyInputs()[0].blur();
             await flush();
@@ -3860,9 +3933,10 @@ describe('weighed items: one line per piece, weight first (#547)', () => {
         await scanBox(MILK.EAN);
         const qty = qtyInputs()[0];
         for (const k of MINTS.EAN) {
-            await press(k);
+            await typeKey(k);
             await vi.advanceTimersByTimeAsync(20);
         }
+        expect(qty.value).toBe(MINTS.EAN);
         await press('Enter');
         await flush();
         expect(useCartStore().items).toHaveLength(1);
