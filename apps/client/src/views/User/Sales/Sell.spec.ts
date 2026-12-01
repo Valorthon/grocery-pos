@@ -20,6 +20,7 @@ import { anyModalOpen } from '@/components/ui/modal-stack';
 import { REGISTER_TOAST_IDLE, useUIStore } from '@/stores/ui';
 import {
     MATCHES_DELAY_MS,
+    MATCHES_PREFETCH_MS,
     SCAN_KEY_INTERVAL_MS,
 } from '@/composables/scan-timing';
 import Sell from './Sell.vue';
@@ -4379,6 +4380,66 @@ describe('Sell matches dialog (#572)', () => {
 
     it('waits longer than a scanner key gap', () => {
         expect(MATCHES_DELAY_MS).toBeGreaterThan(SCAN_KEY_INTERVAL_MS);
+    });
+
+    it('says so under the box when a pause in typing finds nothing', async () => {
+        serve((name) => Promise.resolve(name === 'mi' ? [MILK] : []));
+        mount();
+        input().focus();
+        input().value = '123';
+        input().dispatchEvent(new Event('input'));
+        await vi.advanceTimersByTimeAsync(MATCHES_DELAY_MS - 1);
+        await flush();
+        expect(document.querySelector('[data-testid="no-match"]')).toBeNull();
+        await vi.advanceTimersByTimeAsync(1);
+        await flush();
+        expect(matchesOpen()).toBe(false);
+        const note = document.querySelector('[data-testid="no-match"]');
+        expect(note?.textContent).toContain('No products match "123"');
+        expect(note?.closest('[role="status"]')).not.toBeNull();
+
+        input().value = 'mi';
+        input().dispatchEvent(new Event('input'));
+        await flush();
+        expect(document.querySelector('[data-testid="no-match"]')).toBeNull();
+    });
+
+    it('closes when its field is emptied, focusing the scan box', async () => {
+        serve(() => Promise.resolve([MILK, MINTS]));
+        mount();
+        input().focus();
+        await type('mi');
+        expect(matchesOpen()).toBe(true);
+        const field = matchesField()!;
+        field.value = '';
+        field.dispatchEvent(new Event('input'));
+        await flush();
+        expect(matchesOpen()).toBe(false);
+        expect(input().value).toBe('');
+        expect(document.activeElement).toBe(input());
+    });
+
+    it('starts the search before the dialog may open', async () => {
+        expect(MATCHES_PREFETCH_MS).toBeLessThan(MATCHES_DELAY_MS);
+        const asked: string[] = [];
+        serve((name) => {
+            asked.push(name);
+            return Promise.resolve([MILK, MINTS]);
+        });
+        mount();
+        input().focus();
+        input().value = 'mi';
+        input().dispatchEvent(new Event('input'));
+        await vi.advanceTimersByTimeAsync(MATCHES_PREFETCH_MS);
+        await flush();
+        expect(asked).toEqual(['mi']);
+        expect(matchesOpen()).toBe(false);
+        await vi.advanceTimersByTimeAsync(
+            MATCHES_DELAY_MS - MATCHES_PREFETCH_MS,
+        );
+        await flush();
+        expect(matchesOpen()).toBe(true);
+        expect(asked).toEqual(['mi']);
     });
 
     it('opens after a pause in typing, with the text in its focused field', async () => {

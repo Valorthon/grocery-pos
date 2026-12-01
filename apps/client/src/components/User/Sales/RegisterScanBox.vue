@@ -62,6 +62,19 @@
     -->
     <div role="status" aria-live="polite" data-testid="scan-status">
         <div
+            v-if="noMatch"
+            class="mt-2.5 p-2.5 rounded-card flex items-start gap-2 text-sm bg-info-bg border border-info-border text-info-fg"
+            data-testid="no-match"
+        >
+            <SearchX class="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>
+                <span class="font-bold">No products match "{{ noMatch }}"</span>
+                <span class="block text-xs">
+                    Check the spelling or the barcode, or search by name.
+                </span>
+            </span>
+        </div>
+        <div
             v-if="scanFeedback?.type === 'success'"
             class="mt-2.5 p-2.5 rounded-card flex items-center gap-2 text-sm font-bold bg-success-bg border border-success-border text-success-fg"
         >
@@ -96,6 +109,7 @@
 import { useTemplateRef } from 'vue';
 import {
     AlertCircle,
+    SearchX,
     Barcode,
     CheckCircle2,
     TriangleAlert,
@@ -110,6 +124,8 @@ defineProps<{
     scanFeedback: { type: 'success' | 'error'; message: string } | null;
     /** Non-blocking: a line asks for more than the known stock (#422). */
     stockWarning?: { message: string } | null;
+    /** A live search found nothing for this typed text. */
+    noMatch?: string | null;
 }>();
 const query = defineModel<string>({ required: true });
 const emit = defineEmits<{

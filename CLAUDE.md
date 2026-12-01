@@ -880,14 +880,18 @@ requestId}`. A 5xx never carries details or internals.
   that method's field; ↓/↑ in the Cash or Split cash field step through
   its quick amounts from the field's value (no wrap, value selected) and
   the matching quick button is `aria-pressed`, so exact cash is ↓ Enter.
-- Product matches (#322, #572, owner decisions 2026-12-01): the matches
-  are a `BaseModal` (`RegisterMatches`), never a grid under the scan box.
-  It opens when the debounced live search (`MATCHES_DELAY_MS`, 300 ms,
-  asserted > `SCAN_KEY_INTERVAL_MS`) settles with a match while the box
+- Product matches (#322, #572, #576, owner decisions 2026-12-01): the
+  matches are a `BaseModal` (`RegisterMatches`), never a grid under the
+  scan box. The live search starts after an 80 ms pause
+  (`MATCHES_PREFETCH_MS`); the dialog opens at `MATCHES_DELAY_MS` (250 ms,
+  asserted > `SCAN_KEY_INTERVAL_MS`) once a match is back while the box
   has the focus, or on a typed (not scanned) Enter that leaves matches to
   pick from (replacing "N items match…"); never for a scanner burst
   (online or offline), while the ticket is locked, or under another
-  modal/the tender sheet. No match opens nothing. Its own search field
+  modal/the tender sheet. No match opens nothing and shows an info note
+  under the scan box (`No products match "<term>"`, not for bursts,
+  cleared on the next key). Emptying its search field closes it and
+  focuses the empty scan box. Its own search field
   shares the box's text (focused, caret at the end) and searches live
   through the same fetcher (offline too, stale answers dropped); Enter
   there adds the only match, else focuses the first; a burst typed there
