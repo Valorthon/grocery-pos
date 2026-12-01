@@ -38,6 +38,7 @@
             </span>
         </div>
 
+        <!-- grid-cols-3 is Sell.vue's DISCOUNT_COLUMNS (↑/↓ by row). -->
         <div
             v-if="showDiscount"
             id="discount-options"

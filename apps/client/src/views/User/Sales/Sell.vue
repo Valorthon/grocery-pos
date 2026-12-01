@@ -1929,10 +1929,6 @@ function onNewSale() {
     scanInput.value?.focus();
 }
 
-/**
- * The ticket is behind the tender sheet (below lg, #26): close it first,
- * so the focus can go to the scan box or a line.
- */
 /** The discount toggle, choices, amount or reason. */
 function inDiscount(target: EventTarget | null): boolean {
     if (!(target instanceof HTMLElement)) return false;
@@ -2020,6 +2016,10 @@ function onTenderKeydown(event: KeyboardEvent) {
     controls[at + (up ? -1 : 1)]?.focus();
 }
 
+/**
+ * The ticket is behind the tender sheet (below lg, #26): close it first,
+ * so the focus can go to the scan box or a line.
+ */
 async function backToTicket() {
     await closeMatchesFirst();
     if (!tender.isSheet.value) return;
