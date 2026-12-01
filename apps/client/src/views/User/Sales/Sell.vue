@@ -150,7 +150,8 @@
                     :locked="isTicketLocked"
                     :scan-feedback="scanFeedback"
                     :stock-warning="stockWarning"
-                    @submit="(scanned: boolean) => onScanSubmit(null, scanned)"
+                    :no-match="noMatch"
+                    @submit="onScanBoxSubmit"
                     @search-change="onSearchChange"
                     @clear="clearQuery"
                 />
@@ -202,6 +203,8 @@
                 @qty-cancel="cancelQuantity"
                 @qty-leave="onQtyLeave"
                 @qty-delete="onQtyDelete"
+                @qty-move="onQtyMove"
+                @qty-step="onQtyStep"
                 @remove="removeWithTrash"
                 @undo="undoRemove"
             />
@@ -271,7 +274,8 @@
                     :aria-modal="isLarge ? undefined : 'true'"
                     :aria-label="isLarge ? undefined : 'Tender'"
                     :tabindex="isLarge ? undefined : -1"
-                    class="w-full lg:w-[400px] bg-surface lg:border-l border-line flex flex-col justify-between shrink-0 shadow-xs z-30 max-h-[90vh] overflow-y-auto rounded-t-2xl lg:max-h-none lg:overflow-visible lg:rounded-none focus:outline-none"
+                    class="w-full lg:w-[400px] bg-surface lg:border-l border-line flex flex-col justify-between shrink-0 shadow-xs z-30 max-h-[90vh] overflow-y-auto rounded-t-2xl lg:max-h-none lg:overflow-visible lg:rounded-none focus:outline-none focus-within:ring-2 focus-within:ring-inset focus-within:ring-leaf-400"
+                    @keydown="onTenderKeydown"
                 >
                     <RegisterTenderPanel
                         ref="tenderControls"
@@ -367,6 +371,8 @@ import {
     quantityInput,
     quantityScale,
     parseQuantity,
+    UnitOfMeasure,
+    unitOf,
 } from '@grocery-pos/contracts';
 import {
     computed,
@@ -454,7 +460,10 @@ import { useStickyFocus } from '@/composables/useStickyFocus';
 import { useIsLarge } from '@/composables/useMediaQuery';
 import { useTenderSheet } from '@/composables/useTenderSheet';
 import { useElementBox } from '@/composables/useElementBox';
-import { MATCHES_DELAY_MS } from '@/composables/scan-timing';
+import {
+    MATCHES_DELAY_MS,
+    MATCHES_PREFETCH_MS,
+} from '@/composables/scan-timing';
 import { useToastClearance } from '@/components/User/Sales/toast-clearance';
 import { useConfirm } from '@/composables/useConfirm';
 import {
@@ -491,10 +500,11 @@ const matchesList = useTemplateRef<{
 const matchesOpen = ref(false);
 /** Side by side from lg up; below lg the tender panel is a sheet (#26). */
 const isLarge = useIsLarge();
+const tenderPanel = useTemplateRef<HTMLElement>('tenderPanel');
 const tender = useTenderSheet(
     isLarge,
     useTemplateRef<HTMLElement>('tenderRoot'),
-    useTemplateRef<HTMLElement>('tenderPanel'),
+    tenderPanel,
 );
 const tenderControls = useTemplateRef<{
     discountOptionsEl: HTMLElement | null;
@@ -549,6 +559,8 @@ const knownReorderLevel = new Map<string, number | undefined>();
 /** The register's lookups ask for the stock hint; other callers don't. */
 const STOCK_LOOKUP = { params: { withStock: true } };
 const stockWarning = ref<{ product: string; message: string } | null>(null);
+/** The typed text a settled live search found nothing for, shown under the box. */
+const noMatch = ref<string | null>(null);
 /** Low-stock hints per ticket line from the online lookup (#482). */
 const stockHints = ref<Record<string, string>>({});
 
@@ -622,9 +634,14 @@ const fixedError = computed(() =>
         ? fixedDiscountError(fixedText.value, cartStore.subtotal)
         : '',
 );
-/** Shown once something is typed: an untouched field is only "required". */
+/**
+ * The amount's inline error. An empty amount says so too (owner decision
+ * 2026-12-01): otherwise Tender & Charge is disabled with no reason shown.
+ */
 const fixedErrorShown = computed(() =>
-    fixedText.value.trim() ? fixedError.value : '',
+    fixedText.value.trim() || !fixedError.value
+        ? fixedError.value
+        : 'Enter the discount amount, or pick None',
 );
 
 watch(fixedText, (text) => {
@@ -882,20 +899,70 @@ function onQtyDelete(product: string) {
     removeLine(product, true);
 }
 
-/** F4: the selected line's quantity, else the last line's. */
-function focusLineQuantity() {
-    const items = cartStore.items;
-    if (!items.length || isTicketLocked.value) return;
-    const product = items.some((i) => lineKey(i) === selectedLine.value)
-        ? selectedLine.value!
-        : lineKey(items[items.length - 1]);
+/** Focuses a line's quantity, value selected, and selects the line. */
+function focusQuantity(product: string) {
     selectedLine.value = product;
-    // F4 on the field being typed in commits it first (#323 review).
-    commitQuantity(product);
     const qty = qtyEls.get(product);
     qty?.focus();
     qty?.select();
     revealLine(product);
+}
+
+/**
+ * ↑/↓ in a quantity: the typed value is committed first, as Enter does
+ * (owner decision 2026-12-01); a refused one keeps its error and the
+ * focus, and a line still waiting for its weight blocks the move (#547).
+ * No wrap: the arrows stay inside the ticket.
+ */
+function onQtyMove(product: string, delta: number) {
+    if (!commitQuantity(product)) return;
+    const waiting = lineOf(product);
+    if (waiting && weightMissing(waiting)) {
+        showFeedback('error', weightMissingMessage(waiting));
+        return;
+    }
+    const items = cartStore.items;
+    const at = items.findIndex((i) => lineKey(i) === product);
+    const next = at + delta;
+    if (at < 0 || next < 0 || next >= items.length) return;
+    focusQuantity(lineKey(items[next]));
+}
+
+/**
+ * + / − in a quantity (owner decision 2026-12-01): the typed value is
+ * committed first, then one piece more or less. − stops at 1 (Delete
+ * removes a line); weighed lines (KG/G/L) ignore both.
+ */
+function onQtyStep(product: string, delta: number) {
+    const item = lineOf(product);
+    if (!item || unitOf(item.unit) !== UnitOfMeasure.PIECE) return;
+    if (!commitQuantity(product)) return;
+    const quantity = lineOf(product)!.quantity + delta;
+    if (quantity < 1) return;
+    cartStore.setQuantity(product, quantity);
+    checkStock(item.product);
+    const qty = qtyEls.get(product);
+    if (qty) {
+        qty.value = quantityInput(quantity, item.unit);
+        qty.select();
+    }
+}
+
+/**
+ * F4 (owner decision 2026-12-01): the top line's quantity. A quantity
+ * being typed in is committed first (#323 review); a refused one keeps
+ * the focus.
+ */
+function focusLineQuantity() {
+    const items = cartStore.items;
+    if (!items.length || isTicketLocked.value) return;
+    const active = document.activeElement as HTMLElement | null;
+    const typing =
+        active?.dataset.testid === 'line-quantity'
+            ? active.dataset.product
+            : undefined;
+    if (typing && !commitQuantity(typing)) return;
+    focusQuantity(lineKey(items[0]));
 }
 
 function increment(item: CartItem) {
@@ -1062,6 +1129,7 @@ watch(() => cartStore.remoteChanges, dismissUndo);
 // ---- Scanning
 
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
+let matchesGateTimer: ReturnType<typeof setTimeout> | undefined;
 let feedbackTimer: ReturnType<typeof setTimeout> | undefined;
 
 function currency(value: number): string {
@@ -1088,8 +1156,11 @@ function clearFeedback() {
 }
 
 function cancelPendingSearch() {
+    noMatch.value = null;
     if (searchTimer) clearTimeout(searchTimer);
     searchTimer = undefined;
+    if (matchesGateTimer) clearTimeout(matchesGateTimer);
+    matchesGateTimer = undefined;
 }
 
 /**
@@ -1198,22 +1269,33 @@ function onSearchChange() {
     const term = searchTerm.value;
     if (!term) {
         search.reset();
+        // Emptying the dialog's field closes it, back to the scan box.
+        if (matchesOpen.value) void onMatchesDismissed();
         return;
     }
-    // A pause in typing, never a scanner's burst (MATCHES_DELAY_MS >
-    // SCAN_KEY_INTERVAL_MS): Enter cancels it, and a match opens the
-    // dialog (#572).
+    // The search starts after a short pause (MATCHES_PREFETCH_MS); the
+    // dialog opens only after a pause no scanner's burst makes
+    // (MATCHES_DELAY_MS > SCAN_KEY_INTERVAL_MS) and once a match is back,
+    // whichever comes last. Enter cancels both (#572).
+    let gatePassed = false;
+    let found: Match[] | null = null;
+    const openIfReady = () => {
+        if (!gatePassed || !found || searchTerm.value !== term) return;
+        if (!canOpenMatches()) return;
+        if (found.length > 0) matchesOpen.value = true;
+        else noMatch.value = term;
+    };
     searchTimer = setTimeout(() => {
         searchTimer = undefined;
-        void search.search(term).then((found) => {
-            if (
-                found &&
-                found.length > 0 &&
-                searchTerm.value === term &&
-                canOpenMatches()
-            )
-                matchesOpen.value = true;
+        void search.search(term).then((result) => {
+            found = result;
+            openIfReady();
         });
+    }, MATCHES_PREFETCH_MS);
+    matchesGateTimer = setTimeout(() => {
+        matchesGateTimer = undefined;
+        gatePassed = true;
+        openIfReady();
     }, MATCHES_DELAY_MS);
 }
 
@@ -1264,6 +1346,18 @@ function refuseWhileUnweighed(): boolean {
     const qty = qtyEls.get(key);
     qty?.focus();
     return true;
+}
+
+/**
+ * A scanner burst after typed text (#576): only the burst's barcode is
+ * scanned; the text before it is dropped.
+ */
+function onScanBoxSubmit(scanned: boolean, code: string | null) {
+    if (scanned && code && searchQuery.value.trim() !== code) {
+        cancelPendingSearch();
+        searchQuery.value = code;
+    }
+    void onScanSubmit(null, scanned);
 }
 
 async function onScanSubmit(source: Element | null = null, scanned = false) {
@@ -1706,6 +1800,10 @@ const checkout = useSaleCheckout({
 
 /** True while `POST /sales` is in flight: the ticket cannot be edited. */
 const isTicketLocked = computed(() => cartStore.locked);
+// The no-match note goes once the ticket locks or a modal opens (#576).
+watch([isTicketLocked, anyModalOpen], ([locked, modal]) => {
+    if (locked || modal) noMatch.value = null;
+});
 
 // Nothing on the ticket may be undone or typed over once it is being sold.
 watch(isTicketLocked, (locked) => {
@@ -1829,6 +1927,93 @@ function onNewSale() {
     receipt.value = null;
     receiptNotice.value = null;
     scanInput.value?.focus();
+}
+
+/** The discount toggle, choices, amount or reason. */
+function inDiscount(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLElement)) return false;
+    return (
+        target.getAttribute('aria-controls') === 'discount-options' ||
+        !!discountOptionsEl.value?.contains(target) ||
+        target === fixedInput.value ||
+        target === reasonInput.value
+    );
+}
+
+/**
+ * Escape in the discount (owner decision 2026-12-01): the discount is
+ * dropped (as None: amount and reason cleared) and the focus goes back to
+ * the scan box, closing the tender sheet below lg.
+ */
+async function cancelDiscount() {
+    applyDiscount(0);
+    await backToTicket();
+    scanInput.value?.focus();
+}
+
+/** The discount grid's columns (RegisterTenderPanel's `grid-cols-3`). */
+const DISCOUNT_COLUMNS = 3;
+
+/** The enabled discount choices, in order. */
+function discountChoices(): HTMLElement[] {
+    return [
+        ...(discountOptionsEl.value?.querySelectorAll<HTMLElement>(
+            'button:not([disabled])',
+        ) ?? []),
+    ];
+}
+
+/** The tender panel's enabled controls, in order (↑/↓). */
+function tenderFocusables(): HTMLElement[] {
+    return [
+        ...(tenderPanel.value?.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), input:not([disabled])',
+        ) ?? []),
+    ];
+}
+
+/**
+ * ↑/↓ inside the tender panel (owner decision 2026-12-01): the previous
+ * or next control, no wrap; they never leave the panel. ←/→ move through
+ * the discount choices.
+ */
+function onTenderKeydown(event: KeyboardEvent) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+        return;
+    if (event.defaultPrevented || event.isComposing) return;
+    if (event.key === 'Escape' && inDiscount(event.target)) {
+        // Before the modal stack (it skips a prevented Escape).
+        event.preventDefault();
+        void cancelDiscount();
+        return;
+    }
+    // ←/→ step through the discount choices (no wrap); Enter/Space apply.
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        const options = discountChoices();
+        const at = options.indexOf(document.activeElement as HTMLElement);
+        if (at < 0) return;
+        event.preventDefault();
+        options[at + (event.key === 'ArrowLeft' ? -1 : 1)]?.focus();
+        return;
+    }
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+    const up = event.key === 'ArrowUp';
+    const controls = tenderFocusables();
+    const at = controls.indexOf(document.activeElement as HTMLElement);
+    if (at < 0) return;
+    event.preventDefault();
+    // In the discount grid ↑/↓ go up or down a row; off its top or bottom
+    // row, to the control before or after the grid.
+    const options = discountChoices();
+    const inGrid = options.indexOf(controls[at]);
+    if (inGrid >= 0) {
+        const row = options[inGrid + (up ? -1 : 1) * DISCOUNT_COLUMNS];
+        if (row) return row.focus();
+        const edge = up ? options[0] : options[options.length - 1];
+        controls[controls.indexOf(edge) + (up ? -1 : 1)]?.focus();
+        return;
+    }
+    controls[at + (up ? -1 : 1)]?.focus();
 }
 
 /**

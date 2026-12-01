@@ -853,8 +853,25 @@ requestId}`. A 5xx never carries details or internals.
 
 **Register (Phase 6)** (#22–#26)
 
-- Keys (`useRegisterShortcuts`): F2 scan box, F4 selected line's quantity,
-  F8 discount, F9 Tender & Charge. A "Keyboard shortcuts" dialog (#557)
+- Keys (`useRegisterShortcuts`): F2 scan box, F4 the top line's
+  quantity, F8 discount, F9 Tender & Charge. Sections (owner decisions
+  2026-12-01): the scan box, the ticket and the tender panel; arrows stay
+  inside the focused one, which shows a ring (`focus-within`). In a
+  quantity ↑/↓ commit the typed value as Enter does (a refused or
+  still-unweighed one keeps the focus), then go to the line above/below
+  (selected, value selected, no wrap); the Ticket header shows an F4
+  hint. In a PIECE quantity + / − (held keys repeat) commit the typed
+  value, then add or take one piece; − stops at 1 (Delete removes);
+  KG/G/L lines ignore both. The tender panel has no key of its own (F8 reaches it, owner
+  decision); ↑/↓ there move between its enabled controls, no wrap; the discount
+  choices are a 3-column grid with no "Discount:" label, and ←/→ step
+  through them, ↑/↓ by row (off the top/bottom row to the control
+  before/after; no wrap, Enter/Space apply). Escape in the discount
+  (toggle, choices, amount, reason) drops it as None and focuses the
+  scan box (closing the sheet below `lg`). An empty ₱ amount shows "Enter
+  the discount amount, or pick None", so a disabled Tender & Charge has a
+  reason on screen. The
+  header buttons are no section (each has its Alt key). A "Keyboard shortcuts" dialog (#557)
   lists every register key in groups (Register, Ticket line / quantity,
   Matches, Payment, Other), built from `REGISTER_KEYS`/`METHOD_KEYS` in
   `Sales/shortcuts-list.ts` (`shortcuts-list.spec.ts` fails on a missing
@@ -880,14 +897,18 @@ requestId}`. A 5xx never carries details or internals.
   that method's field; ↓/↑ in the Cash or Split cash field step through
   its quick amounts from the field's value (no wrap, value selected) and
   the matching quick button is `aria-pressed`, so exact cash is ↓ Enter.
-- Product matches (#322, #572, owner decisions 2026-12-01): the matches
-  are a `BaseModal` (`RegisterMatches`), never a grid under the scan box.
-  It opens when the debounced live search (`MATCHES_DELAY_MS`, 300 ms,
-  asserted > `SCAN_KEY_INTERVAL_MS`) settles with a match while the box
+- Product matches (#322, #572, #576, owner decisions 2026-12-01): the
+  matches are a `BaseModal` (`RegisterMatches`), never a grid under the
+  scan box. The live search starts after an 80 ms pause
+  (`MATCHES_PREFETCH_MS`); the dialog opens at `MATCHES_DELAY_MS` (250 ms,
+  asserted > `SCAN_KEY_INTERVAL_MS`) once a match is back while the box
   has the focus, or on a typed (not scanned) Enter that leaves matches to
   pick from (replacing "N items match…"); never for a scanner burst
   (online or offline), while the ticket is locked, or under another
-  modal/the tender sheet. No match opens nothing. Its own search field
+  modal/the tender sheet. No match opens nothing and shows an info note
+  under the scan box (`No products match "<term>"`, not for bursts,
+  cleared on the next key). Emptying its search field closes it and
+  focuses the empty scan box. Its own search field
   shares the box's text (focused, caret at the end) and searches live
   through the same fetcher (offline too, stale answers dropped); Enter
   there adds the only match, else focuses the first; a burst typed there
@@ -923,7 +944,10 @@ requestId}`. A 5xx never carries details or internals.
   found", "No item matching", or "Could not look up that code") selects the
   whole scan box text, so the next scan replaces it. Bursts from a quantity
   field (`qty-burst.ts`) and from the sale summary count as scans; the focus
-  then moves to the scan box. A typed miss keeps its text unselected; a
+  then moves to the scan box. A burst that is a valid barcode (check
+  digit, `isScannedCode`) after typed text in the box drops that text and
+  scans just the code (#576); an invalid one stays a scanned miss. A
+  typed miss keeps its text unselected; a
   scanned fragment with matches says "N items match…" and opens no
   matches dialog (#572).
 - While a receipt shows, a stray Enter does nothing and a scan starts the
@@ -941,8 +965,8 @@ requestId}`. A 5xx never carries details or internals.
   replace it; Enter commits and returns to the scan box (Enter alone just
   returns); Escape drops the typed text and returns; Delete removes the
   line (5s Undo; Backspace edits); any other printable key (letters, `*`,
-  space; not `.` on KG/L) leaves the quantity unchanged and goes to the
-  scan box with that key typed. F4 focuses the selected line's quantity;
+  space; not `.` on KG/L, not + / −) leaves the quantity unchanged and goes to the
+  scan box with that key typed. F4 focuses the top line's quantity;
   a failed add moves no focus (except a scanned miss, #545). Digits show in the field at once
   (#548, owner decision 2026-11-30; `qty-burst.ts`). A run of a valid
   EAN-13/UPC-A/EAN-8 (check digit) at most 200 ms apart, then Enter, is

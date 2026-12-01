@@ -6,8 +6,16 @@
 export const SCAN_KEY_INTERVAL_MS = 200;
 
 /**
- * The pause in typing after which the register's live search runs and,
- * with a match, opens the matches dialog (#572). Longer than
- * `SCAN_KEY_INTERVAL_MS`, so a scanner's burst never opens it.
+ * The pause in typing after which the register's matches dialog may open
+ * (#572). Longer than `SCAN_KEY_INTERVAL_MS`, so a scanner's burst never
+ * opens it; the search itself starts earlier (`MATCHES_PREFETCH_MS`).
  */
-export const MATCHES_DELAY_MS = 300;
+export const MATCHES_DELAY_MS = 250;
+
+/**
+ * The pause in typing after which the register's live search request goes
+ * out, ahead of `MATCHES_DELAY_MS`, so the answer is usually back by the
+ * time the dialog may open. A scanner's burst that pauses this long only
+ * costs a request that its Enter aborts.
+ */
+export const MATCHES_PREFETCH_MS = 80;
