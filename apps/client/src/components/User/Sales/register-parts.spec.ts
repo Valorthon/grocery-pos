@@ -321,11 +321,9 @@ it('tender panel: discount and charge actions, fields exposed', async () => {
     buttons.find((b) => b.textContent?.trim() === '₱ Amount')!.click();
     expect(on.onApplyDiscount.mock.calls).toEqual([[5], [DiscountType.FIXED]]);
     buttons.find((b) => b.textContent?.includes('Tender & Charge'))!.click();
-    buttons.find((b) => b.textContent?.includes('Split Payment'))!.click();
-    expect(on.onCheckout.mock.calls).toEqual([
-        [PaymentType.CASH],
-        [PaymentType.SPLIT],
-    ]);
+    expect(on.onCheckout.mock.calls).toEqual([[PaymentType.CASH]]);
+    // #571: no Split Payment button; split is chosen in Complete Payment.
+    expect(buttons.some((b) => /split/i.test(b.textContent ?? ''))).toBe(false);
 });
 
 const classesOf = (el: Element) => el.className.split(/\s+/);
