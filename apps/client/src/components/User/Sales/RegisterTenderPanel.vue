@@ -44,9 +44,8 @@
             ref="discountOptionsEl"
             role="group"
             aria-label="Discount"
-            class="flex flex-wrap items-center gap-2 p-2 bg-paper rounded-card border border-line"
+            class="grid grid-cols-3 gap-2 p-2 bg-paper rounded-card border border-line"
         >
-            <span class="text-xs font-bold text-muted">Discount:</span>
             <button
                 v-for="d in discountOptions"
                 :key="d"

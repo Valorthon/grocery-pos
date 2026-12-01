@@ -853,8 +853,25 @@ requestId}`. A 5xx never carries details or internals.
 
 **Register (Phase 6)** (#22–#26)
 
-- Keys (`useRegisterShortcuts`): F2 scan box, F4 selected line's quantity,
-  F8 discount, F9 Tender & Charge. A "Keyboard shortcuts" dialog (#557)
+- Keys (`useRegisterShortcuts`): F2 scan box, F4 the top line's
+  quantity, F8 discount, F9 Tender & Charge. Sections (owner decisions
+  2026-12-01): the scan box, the ticket and the tender panel; arrows stay
+  inside the focused one, which shows a ring (`focus-within`). In a
+  quantity ↑/↓ commit the typed value as Enter does (a refused or
+  still-unweighed one keeps the focus), then go to the line above/below
+  (selected, value selected, no wrap); the Ticket header shows an F4
+  hint. In a PIECE quantity + / − (held keys repeat) commit the typed
+  value, then add or take one piece; − stops at 1 (Delete removes);
+  KG/G/L lines ignore both. The tender panel has no key of its own (F8 reaches it, owner
+  decision); ↑/↓ there move between its enabled controls, no wrap; the discount
+  choices are a 3-column grid with no "Discount:" label, and ←/→ step
+  through them, ↑/↓ by row (off the top/bottom row to the control
+  before/after; no wrap, Enter/Space apply). Escape in the discount
+  (toggle, choices, amount, reason) drops it as None and focuses the
+  scan box (closing the sheet below `lg`). An empty ₱ amount shows "Enter
+  the discount amount, or pick None", so a disabled Tender & Charge has a
+  reason on screen. The
+  header buttons are no section (each has its Alt key). A "Keyboard shortcuts" dialog (#557)
   lists every register key in groups (Register, Ticket line / quantity,
   Matches, Payment, Other), built from `REGISTER_KEYS`/`METHOD_KEYS` in
   `Sales/shortcuts-list.ts` (`shortcuts-list.spec.ts` fails on a missing
@@ -948,8 +965,8 @@ requestId}`. A 5xx never carries details or internals.
   replace it; Enter commits and returns to the scan box (Enter alone just
   returns); Escape drops the typed text and returns; Delete removes the
   line (5s Undo; Backspace edits); any other printable key (letters, `*`,
-  space; not `.` on KG/L) leaves the quantity unchanged and goes to the
-  scan box with that key typed. F4 focuses the selected line's quantity;
+  space; not `.` on KG/L, not + / −) leaves the quantity unchanged and goes to the
+  scan box with that key typed. F4 focuses the top line's quantity;
   a failed add moves no focus (except a scanned miss, #545). Digits show in the field at once
   (#548, owner decision 2026-11-30; `qty-burst.ts`). A run of a valid
   EAN-13/UPC-A/EAN-8 (check digit) at most 200 ms apart, then Enter, is

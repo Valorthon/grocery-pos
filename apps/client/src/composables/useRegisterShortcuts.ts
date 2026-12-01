@@ -13,7 +13,7 @@ export const REGISTER_KEYS = {
     DISCOUNT: 'F8',
     /** Open Tender & Charge. */
     CHARGE: 'F9',
-    /** Edit the quantity of the selected (else the last) ticket line. */
+    /** The top ticket line's quantity; ↑/↓ then move between lines. */
     LINE_QUANTITY: 'F4',
     /**
      * Remove the focused ticket line, or the highlighted line from an
@@ -52,7 +52,7 @@ export const REGISTER_KEY_LABELS: Record<keyof typeof REGISTER_KEYS, string> = {
     SCAN: 'Scan box',
     DISCOUNT: 'Discount',
     CHARGE: 'Tender & Charge',
-    LINE_QUANTITY: 'Quantity of the selected line',
+    LINE_QUANTITY: 'Quantity of the top line',
     REMOVE_LINE: 'Remove the selected line',
     PARK: 'Park ticket',
     PARKED: 'Parked tickets',

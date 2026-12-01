@@ -3,7 +3,8 @@
         class="flex-1 overflow-y-auto p-4 sm:p-6 bg-paper flex flex-col justify-between"
     >
         <div
-            class="bg-surface rounded-card border border-line shadow-card overflow-hidden flex flex-col h-full"
+            data-testid="ticket-section"
+            class="bg-surface rounded-card border border-line shadow-card overflow-hidden flex flex-col h-full focus-within:ring-2 focus-within:ring-leaf-400"
         >
             <div
                 class="px-5 py-3 border-b border-line flex items-center justify-between gap-3"
@@ -18,6 +19,15 @@
                     >
                         Ticket
                     </h2>
+                    <span
+                        v-if="items.length"
+                        class="hidden sm:inline-flex"
+                        aria-hidden="true"
+                        data-testid="ticket-key-hint"
+                        ><KeyHint>{{
+                            REGISTER_KEYS.LINE_QUANTITY
+                        }}</KeyHint></span
+                    >
                 </div>
                 <div class="flex items-center gap-3">
                     <span
@@ -428,6 +438,10 @@ const emit = defineEmits<{
     'qty-run': [product: string | null];
     /** Delete in a quantity removes the line (#549). */
     'qty-delete': [product: string];
+    /** ↑/↓ in a quantity: the previous or next line's quantity. */
+    'qty-move': [product: string, delta: number];
+    /** + / − in a quantity: one more or one less (pieces only). */
+    'qty-step': [product: string, delta: number];
     remove: [product: string];
     undo: [];
 }>();
@@ -458,6 +472,17 @@ function onQtyKeydown(
         if (event.repeat) return;
         event.preventDefault();
         emit('qty-delete', product);
+        return;
+    }
+    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+        event.preventDefault();
+        emit('qty-move', product, event.key === 'ArrowUp' ? -1 : 1);
+        return;
+    }
+    if (event.key === '+' || event.key === '-') {
+        // Held keys count too: + held is a quick 24.
+        event.preventDefault();
+        emit('qty-step', product, event.key === '+' ? 1 : -1);
         return;
     }
     if (event.key.length !== 1 || /^\d$/.test(event.key)) return;
