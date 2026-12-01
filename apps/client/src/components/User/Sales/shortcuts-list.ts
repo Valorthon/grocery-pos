@@ -40,6 +40,10 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
             reg('SCAN'),
             reg('DISCOUNT'),
             reg('CHARGE'),
+            {
+                keys: '↑ ↓',
+                label: 'In the tender panel: move between its controls',
+            },
             reg('PARK'),
             reg('PARKED'),
             reg('VOID'),
@@ -54,6 +58,10 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
         rows: [
             reg('LINE_QUANTITY'),
             reg('REMOVE_LINE'),
+            {
+                keys: '↑ ↓',
+                label: 'Keep the quantity, go to the line above or below',
+            },
             { keys: 'Enter', label: 'Keep the quantity, back to the scan box' },
             {
                 keys: 'Escape',

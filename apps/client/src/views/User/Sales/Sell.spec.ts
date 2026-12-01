@@ -842,24 +842,85 @@ describe('Sell ticket quantity (#23)', () => {
         expect(dialog('Complete Payment')?.textContent).toContain('₱265.00');
     });
 
-    it('F4 focuses the quantity of the last line, from the scan box', async () => {
+    it('F4 focuses the quantity of the top line, from the scan box', async () => {
         withTicket();
         mount();
         expect(document.activeElement).toBe(input());
 
         const event = await press('F4');
         expect(event.defaultPrevented).toBe(true);
+        expect(document.activeElement).toBe(qtyInputs()[0]);
+        expect(line(0).getAttribute('aria-current')).toBe('true');
+    });
+
+    it('F4 goes to the top line even when another line is selected', async () => {
+        withTicket();
+        mount();
+        await clickLine(1);
+        await press('F4');
+        expect(document.activeElement).toBe(qtyInputs()[0]);
+    });
+
+    it('↑/↓ in a quantity move to the next line, selecting it; no wrap', async () => {
+        withTicket();
+        mount();
+        await press('F4');
+        const up = await press('ArrowUp');
+        expect(up.defaultPrevented).toBe(true);
+        expect(document.activeElement).toBe(qtyInputs()[0]);
+
+        await press('ArrowDown');
+        expect(document.activeElement).toBe(qtyInputs()[1]);
+        expect(line(1).getAttribute('aria-current')).toBe('true');
+        await press('ArrowDown');
         expect(document.activeElement).toBe(qtyInputs()[1]);
     });
 
-    it('F4 focuses the quantity of the selected line', async () => {
+    it('↓ commits the typed quantity first, as Enter does', async () => {
         withTicket();
         mount();
-        await clickLine(0);
-        expect(line(0).getAttribute('aria-current')).toBe('true');
-
         await press('F4');
+        qtyInputs()[0].value = '5';
+        qtyInputs()[0].dispatchEvent(new Event('input'));
+        await press('ArrowDown');
+        expect(cartNames()).toEqual(['5x milk', '1x mints']);
+        expect(document.activeElement).toBe(qtyInputs()[1]);
+    });
+
+    it('+ and − step a piece quantity; − stops at 1', async () => {
+        withTicket();
+        mount();
+        await press('F4');
+        expect((await press('+')).defaultPrevented).toBe(true);
+        expect(cartNames()).toEqual(['3x milk', '1x mints']);
         expect(document.activeElement).toBe(qtyInputs()[0]);
+        expect(qtyInputs()[0].value).toBe('3');
+        await press('-');
+        await press('-');
+        await press('-');
+        expect(cartNames()).toEqual(['1x milk', '1x mints']);
+        expect(input().value).toBe('');
+    });
+
+    it('+ commits a typed quantity first', async () => {
+        withTicket();
+        mount();
+        await press('F4');
+        qtyInputs()[0].value = '5';
+        qtyInputs()[0].dispatchEvent(new Event('input'));
+        await press('+');
+        expect(cartNames()).toEqual(['6x milk', '1x mints']);
+    });
+
+    it('↓ keeps the focus on a refused quantity', async () => {
+        withTicket();
+        mount();
+        await press('F4');
+        qtyInputs()[0].value = '0';
+        qtyInputs()[0].dispatchEvent(new Event('input'));
+        await press('ArrowDown');
+        expect(document.activeElement).toBe(qtyInputs()[0]);
+        expect(cartNames()).toEqual(['2x milk', '1x mints']);
     });
 
     it('selects the line just scanned', async () => {
@@ -1155,13 +1216,15 @@ describe('Sell keeps the focused line in view (#559)', () => {
         expect(scroller.style.scrollPaddingBottom).toBe('16px');
     });
 
-    it('F4 on the last line scrolls it into view (nearest)', async () => {
+    it('F4 then ↓ scrolls the next line into view (nearest)', async () => {
         withTicket();
         mount();
         input().focus();
         scroll.mockClear();
         await press('F4');
         expect(scroll).toHaveBeenCalledWith({ block: 'nearest' });
+        expect(lastScrolled()).toBe(line(0));
+        await press('ArrowDown');
         expect(lastScrolled()).toBe(line(1));
     });
 
@@ -2316,6 +2379,39 @@ describe('Sell discount (#23)', () => {
         expect(useCartStore().items).toHaveLength(2);
     });
 
+    it('says an empty fixed amount is why Tender & Charge is disabled', async () => {
+        withTicket();
+        mount();
+        const amount = await openFixed();
+        expect(
+            document.querySelector('[data-testid="discount-amount-error"]')
+                ?.textContent,
+        ).toContain('Enter the discount amount, or pick None');
+        expect(amount.getAttribute('aria-invalid')).toBe('true');
+        expect(buttonNamed('Tender & Charge').disabled).toBe(true);
+
+        await typeText(amount, '10');
+        expect(
+            document.querySelector('[data-testid="discount-amount-error"]'),
+        ).toBeNull();
+    });
+
+    it('Escape in the discount clears it and goes back to the scan box', async () => {
+        withTicket();
+        mount();
+        const amount = await openFixed();
+        await typeText(amount, '10');
+        const reason =
+            document.querySelector<HTMLInputElement>('#discount-reason')!;
+        await typeText(reason, 'loyalty');
+        reason.focus();
+        expect((await press('Escape')).defaultPrevented).toBe(true);
+        expect(useCartStore().discount).toBeNull();
+        expect(document.querySelector('#discount-amount')).toBeNull();
+        expect(document.querySelector('#discount-options')).toBeNull();
+        expect(document.activeElement).toBe(input());
+    });
+
     it('refuses a fixed amount above the subtotal, as the server does', async () => {
         withTicket();
         mount();
@@ -3425,8 +3521,8 @@ describe('Sell add focuses the quantity (#549); F4 edits the quantity (#323)', (
 
     /** A scan, then F4 to edit the added line's quantity. */
     async function scanAndEdit(code: string) {
+        // An add focuses the new line's quantity (#549).
         await scanBox(code);
-        await press('F4');
     }
 
     /** Keys on the focused element, `gap` ms apart, as a wedge types. */
@@ -3668,7 +3764,7 @@ describe('Sell add focuses the quantity (#549); F4 edits the quantity (#323)', (
         expect(document.activeElement).toBe(input());
     });
 
-    it.each(['*', '-', ' ', '.'])(
+    it.each(['*', ' ', '.'])(
         '%s in a PIECE quantity goes to the scan box, quantity unchanged',
         async (k) => {
             serve(() => Promise.resolve([]));
@@ -4265,6 +4361,19 @@ describe('weighed items: one line per piece, weight first (#547)', () => {
         expect(useCartStore().parked).toHaveLength(0);
     });
 
+    it('+ and − do nothing on a weighed line', async () => {
+        serveWeighed();
+        mount();
+        await scanBox(MILK.EAN);
+        await typeQty(qtyInputs()[0], '1.5');
+        qtyInputs()[0].focus();
+        const event = await press('+');
+        expect(event.defaultPrevented).toBe(true);
+        await press('-');
+        expect(document.activeElement).toBe(qtyInputs()[0]);
+        expect(input().value).toBe('');
+    });
+
     it('says the "At most" limit in display units', async () => {
         serveWeighed();
         mount();
@@ -4311,6 +4420,76 @@ describe('Sell Alt + letter shortcuts (#556)', () => {
         mount();
         expect((await alt('P')).defaultPrevented).toBe(false);
         expect(dialog('Park ticket')).toBeNull();
+    });
+
+    it('F8 then ↑/↓ move inside the tender panel, no wrap', async () => {
+        withMilkOnTicket();
+        mount();
+        await press('F8');
+        const panel = document.querySelector('[data-testid="tender-panel"]')!;
+        const start = document.activeElement as HTMLElement;
+        expect(panel.contains(start)).toBe(true);
+        expect((await press('ArrowDown')).defaultPrevented).toBe(true);
+        expect(document.activeElement).not.toBe(start);
+        expect(panel.contains(document.activeElement)).toBe(true);
+        await press('ArrowUp');
+        expect(document.activeElement).toBe(start);
+    });
+
+    it('←/→ move through the discount choices, no wrap', async () => {
+        withMilkOnTicket();
+        mount();
+        await press('F8');
+        const options = [
+            ...document.querySelectorAll<HTMLButtonElement>(
+                '#discount-options button',
+            ),
+        ];
+        options[0].focus();
+        expect((await press('ArrowLeft')).defaultPrevented).toBe(true);
+        expect(document.activeElement).toBe(options[0]);
+        await press('ArrowRight');
+        expect(document.activeElement).toBe(options[1]);
+        options[options.length - 1].focus();
+        await press('ArrowRight');
+        expect(document.activeElement).toBe(options[options.length - 1]);
+    });
+
+    it('↑/↓ in the discount grid move by row, then leave it', async () => {
+        withMilkOnTicket();
+        mount();
+        await press('F8');
+        const options = [
+            ...document.querySelectorAll<HTMLButtonElement>(
+                '#discount-options button',
+            ),
+        ];
+        options[1].focus();
+        await press('ArrowDown');
+        expect(document.activeElement).toBe(options[4]);
+        await press('ArrowUp');
+        expect(document.activeElement).toBe(options[1]);
+        await press('ArrowUp');
+        expect(document.activeElement?.getAttribute('aria-controls')).toBe(
+            'discount-options',
+        );
+        options[4].focus();
+        await press('ArrowDown');
+        expect(
+            options.includes(document.activeElement as HTMLButtonElement),
+        ).toBe(false);
+    });
+
+    it('Alt+T is not bound', async () => {
+        withMilkOnTicket();
+        mount();
+        expect((await alt('T')).defaultPrevented).toBe(false);
+    });
+
+    it('the Ticket header shows the F4 hint', () => {
+        withMilkOnTicket();
+        mount();
+        expect(text('ticket-key-hint')).toBe('F4');
     });
 
     it('Alt+R opens the parked tickets', async () => {
