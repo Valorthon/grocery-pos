@@ -148,21 +148,19 @@
                     ref="scanBox"
                     v-model="searchQuery"
                     :locked="isTicketLocked"
-                    :match-count="search.matches.value.length"
-                    :matches-settled="search.settled.value"
                     :scan-feedback="scanFeedback"
                     :stock-warning="stockWarning"
                     @submit="(scanned: boolean) => onScanSubmit(null, scanned)"
                     @search-change="onSearchChange"
-                    @enter-matches="matchesList?.focusOption(0)"
                     @clear="clearQuery"
                 />
             </div>
 
-            <!-- Live matches -->
+            <!-- Live matches, in a dialog (#572) -->
             <RegisterMatches
-                v-if="searchQuery.trim().length > 0"
                 ref="matchesList"
+                v-model:query="searchQuery"
+                :open="matchesOpen"
                 :matches="search.matches.value"
                 :highlighted="search.highlighted.value"
                 :settled="search.settled.value"
@@ -171,7 +169,10 @@
                 :locked="isTicketLocked"
                 @select="onMatchPicked"
                 @highlight="(i) => (search.highlighted.value = i)"
-                @exit="backToScanBox"
+                @search-change="onSearchChange"
+                @submit="onMatchesSubmit"
+                @scan="onMatchesScan"
+                @dismiss="onMatchesDismissed"
             />
 
             <!-- Ticket table -->
@@ -453,6 +454,7 @@ import { useStickyFocus } from '@/composables/useStickyFocus';
 import { useIsLarge } from '@/composables/useMediaQuery';
 import { useTenderSheet } from '@/composables/useTenderSheet';
 import { useElementBox } from '@/composables/useElementBox';
+import { MATCHES_DELAY_MS } from '@/composables/scan-timing';
 import { useToastClearance } from '@/components/User/Sales/toast-clearance';
 import { useConfirm } from '@/composables/useConfirm';
 import {
@@ -481,9 +483,12 @@ const shiftStore = useShiftStore();
 
 const scanBox = useTemplateRef<{ input: HTMLInputElement | null }>('scanBox');
 const scanInput = computed(() => scanBox.value?.input ?? null);
-const matchesList = useTemplateRef<{ focusOption: (index: number) => void }>(
-    'matchesList',
-);
+const matchesList = useTemplateRef<{
+    focusOption: (index: number) => void;
+    isTopmost: () => boolean;
+}>('matchesList');
+/** The matches dialog (#572): opened by a pause in typing, or a typed Enter. */
+const matchesOpen = ref(false);
 /** Side by side from lg up; below lg the tender panel is a sheet (#26). */
 const isLarge = useIsLarge();
 const tender = useTenderSheet(
@@ -1098,21 +1103,85 @@ function resetQuery(submitted: string) {
     cancelPendingSearch();
     search.reset();
     searchQuery.value = '';
+    // Nothing left to pick from (#572).
+    matchesOpen.value = false;
 }
 
 /**
- * A match clicked, or Enter/Space on the focused one (#322): the focus
- * waits in the scan box, and the scan box keeps it after the add (#421).
+ * A match clicked, or Enter/Space on the focused one (#322): the dialog
+ * closes (#572) and, once it is off the modal stack and the focus is back
+ * in the empty scan box, the new line's quantity takes it (#549).
  */
-function onMatchPicked(match: Match) {
+async function onMatchPicked(match: Match) {
+    await closeMatches();
     scanInput.value?.focus();
     void selectMatch(match, 1);
 }
 
-/** Escape, or ↑ from the top row of the matches: the text stays (#322). */
-function backToScanBox() {
-    search.highlighted.value = -1;
+/**
+ * Whether the matches dialog may open now (#572): the cashier is typing
+ * in the scan box, with no other dialog or the tender sheet on top and no
+ * checkout running.
+ */
+function canOpenMatches(typing = true): boolean {
+    return (
+        !matchesOpen.value &&
+        !isTicketLocked.value &&
+        !anyModalOpen.value &&
+        // A pause in typing counts only while the box has the focus.
+        (!typing || document.activeElement === scanInput.value)
+    );
+}
+
+/**
+ * Closes the matches dialog and empties the scan box (owner decision
+ * 2026-12-01): the text is never carried back. Resolves once the dialog
+ * is off the modal stack.
+ */
+async function closeMatches() {
+    if (!matchesOpen.value) return;
+    matchesOpen.value = false;
+    cancelPendingSearch();
+    search.reset();
+    searchQuery.value = '';
+    await nextTick();
+}
+
+/** Escape, × or the backdrop: back to the scan box, empty. */
+async function onMatchesDismissed() {
+    await closeMatches();
+    if (!anyModalOpen.value) scanInput.value?.focus();
+}
+
+/**
+ * Enter in the dialog's field: the one match is added at once; with
+ * several, the focus moves to the first (#572).
+ */
+async function onMatchesSubmit() {
+    const term = searchTerm.value;
+    if (!term) return;
+    let found: readonly Match[] | null = search.matches.value;
+    if (!search.settled.value) {
+        cancelPendingSearch();
+        found = await search.search(term);
+        if (searchTerm.value !== term || !matchesOpen.value) return;
+    }
+    if (!found || found.length === 0) return;
+    if (found.length === 1) await onMatchPicked(found[0]);
+    else matchesList.value?.focusOption(0);
+}
+
+/** A scanner burst in the dialog's field: closed, then a normal scan. */
+async function onMatchesScan(code: string) {
+    await closeMatches();
+    searchQuery.value = code;
     scanInput.value?.focus();
+    void onScanSubmit(null, true);
+}
+
+/** A register key over the dialog (F2, F4, F8, F9, Alt): it closes first. */
+async function closeMatchesFirst() {
+    if (matchesOpen.value) await closeMatches();
 }
 
 function clearQuery() {
@@ -1131,10 +1200,21 @@ function onSearchChange() {
         search.reset();
         return;
     }
+    // A pause in typing, never a scanner's burst (MATCHES_DELAY_MS >
+    // SCAN_KEY_INTERVAL_MS): Enter cancels it, and a match opens the
+    // dialog (#572).
     searchTimer = setTimeout(() => {
         searchTimer = undefined;
-        void search.search(term);
-    }, 250);
+        void search.search(term).then((found) => {
+            if (
+                found &&
+                found.length > 0 &&
+                searchTerm.value === term &&
+                canOpenMatches()
+            )
+                matchesOpen.value = true;
+        });
+    }, MATCHES_DELAY_MS);
 }
 
 // The register's own match list keeps the highlighted option in view (#23).
@@ -1161,8 +1241,9 @@ watch(
  *    is added straight away. A digits-only fragment is never auto-added,
  *    even with one match: it may be the tail of a scan that lost its first
  *    digits, or a short number that happens to hit one product;
- * 4. every other outcome (a digit fragment, no match, several matches, a
- *    failed search) gets a message, and the cashier picks from the list.
+ * 4. a typed Enter with matches left to pick from (several, or a digit
+ *    fragment) opens the matches dialog (#572); every other outcome (no
+ *    match, a failed search, a scanned fragment) gets a message.
  *    A barcode that missed and matches nothing says "Barcode … not found".
  * Nothing happens while the ticket is locked for checkout.
  */
@@ -1234,6 +1315,9 @@ async function onScanSubmit(source: Element | null = null, scanned = false) {
         if (scanned) selectScannedMiss(submitted);
     } else if (found.length === 1 && !/^\d+$/.test(query)) {
         await selectMatch(found[0], qty, submitted);
+    } else if (!scanned && canOpenMatches(false)) {
+        // A typed Enter: pick from the dialog (#572).
+        matchesOpen.value = true;
     } else {
         const count =
             found.length === 1
@@ -1241,7 +1325,7 @@ async function onScanSubmit(source: Element | null = null, scanned = false) {
                 : `${found.length} items match`;
         showFeedback(
             'error',
-            `${count} "${query}": pick it with ↓ and Enter, or click it`,
+            `${count} "${query}": type more of the name or code`,
         );
     }
 }
@@ -1752,6 +1836,7 @@ function onNewSale() {
  * so the focus can go to the scan box or a line.
  */
 async function backToTicket() {
+    await closeMatchesFirst();
     if (!tender.isSheet.value) return;
     tender.hide();
     await nextTick();
@@ -1778,6 +1863,7 @@ useRegisterShortcuts(
             scanInput.value?.select();
         },
         [REGISTER_KEYS.DISCOUNT]: async () => {
+            await closeMatchesFirst();
             await tender.show();
             showDiscount.value = true;
             await nextTick();
@@ -1791,6 +1877,7 @@ useRegisterShortcuts(
             )?.focus();
         },
         [REGISTER_KEYS.CHARGE]: async () => {
+            await closeMatchesFirst();
             // A weight still being typed counts first (#547 review): once
             // committed, the line is weighed and the normal path runs.
             if (
@@ -1876,7 +1963,10 @@ useRegisterShortcuts(
             when: (event) => !event.isComposing && deleteTarget() !== null,
         },
     },
-    { activeWhile: tender.isTop },
+    {
+        activeWhile: () =>
+            tender.isTop() || (matchesList.value?.isTopmost() ?? false),
+    },
 );
 
 /**
@@ -1892,6 +1982,19 @@ function onReceiptScan(code: string) {
 
 onMounted(() => {
     scanInput.value?.focus();
+});
+
+// The layout's Alt keys (Alt+M, Alt+K) work over the register's own
+// overlays and close them first (#572).
+uiStore.registerOverlay = {
+    isTop: () => tender.isTop() || (matchesList.value?.isTopmost() ?? false),
+    close: async () => {
+        await closeMatchesFirst();
+        if (tender.isTop()) await backToTicket();
+    },
+};
+onBeforeUnmount(() => {
+    uiStore.registerOverlay = null;
 });
 
 onBeforeUnmount(() => {

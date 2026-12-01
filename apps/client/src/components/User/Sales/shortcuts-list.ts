@@ -64,10 +64,17 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
     {
         title: 'Matches',
         rows: [
-            { keys: '↓', label: 'From the scan box: into the matches' },
+            { keys: '↓', label: 'From the search field: into the matches' },
             { keys: '← ↑ → ↓', label: 'Move between matches' },
+            {
+                keys: 'Enter',
+                label: 'In the search field: add the only match, else go to the first',
+            },
             { keys: 'Enter / Space', label: 'Add the focused match' },
-            { keys: 'Escape', label: 'Back to the scan box' },
+            {
+                keys: 'Escape',
+                label: 'Close the matches, back to an empty scan box',
+            },
         ],
     },
     {

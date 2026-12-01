@@ -92,23 +92,34 @@ const isLarge = useIsLarge();
  * lg it moves the focus to the sidebar's current link. Alt+K (#557)
  * opens the keyboard shortcuts list.
  */
-useRegisterShortcuts({
-    [REGISTER_KEYS.MENU]: () => {
-        if (!isLarge.value) {
-            drawer.value = true;
-            return;
-        }
-        const sidebar = document.getElementById('seller-sidebar');
-        (
-            sidebar?.querySelector<HTMLElement>('a[aria-current="page"]') ??
-            sidebar?.querySelector<HTMLElement>('a, button')
-        )?.focus();
+/** The register's own overlay (tender sheet, matches #572) closes first. */
+async function closeRegisterOverlay() {
+    const overlay = uiStore.registerOverlay;
+    if (overlay?.isTop()) await overlay.close();
+}
+
+useRegisterShortcuts(
+    {
+        [REGISTER_KEYS.MENU]: async () => {
+            await closeRegisterOverlay();
+            if (!isLarge.value) {
+                drawer.value = true;
+                return;
+            }
+            const sidebar = document.getElementById('seller-sidebar');
+            (
+                sidebar?.querySelector<HTMLElement>('a[aria-current="page"]') ??
+                sidebar?.querySelector<HTMLElement>('a, button')
+            )?.focus();
+        },
+        // The keyboard shortcuts list (#557), on every seller page.
+        [REGISTER_KEYS.SHORTCUTS]: async () => {
+            await closeRegisterOverlay();
+            shortcutsListOpen.value = true;
+        },
     },
-    // The keyboard shortcuts list (#557), on every seller page.
-    [REGISTER_KEYS.SHORTCUTS]: () => {
-        shortcutsListOpen.value = true;
-    },
-});
+    { activeWhile: () => uiStore.registerOverlay?.isTop() ?? false },
+);
 
 // Toasts sit bottom-center here, clear of the register's scan box and
 // ticket; on the register, above its sticky Tender footer (#85). The admin

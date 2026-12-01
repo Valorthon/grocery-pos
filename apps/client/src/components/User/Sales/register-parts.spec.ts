@@ -33,7 +33,6 @@ it('scan box: two-way query, no Qty picker, actions emitted, input exposed', asy
     const on = {
         submit: vi.fn(),
         searchChange: vi.fn(() => query.value),
-        enterMatches: vi.fn(),
         clear: vi.fn(),
     };
     mount(() =>
@@ -42,21 +41,19 @@ it('scan box: two-way query, no Qty picker, actions emitted, input exposed', asy
             modelValue: query.value,
             'onUpdate:modelValue': (v: string) => (query.value = v),
             locked: false,
-            matchCount: 2,
-            matchesSettled: true,
             scanFeedback: { type: 'error', message: 'Nope' },
             onSubmit: on.submit,
             onSearchChange: on.searchChange,
-            onEnterMatches: on.enterMatches,
             onClear: on.clear,
         }),
     );
     const input = q<HTMLInputElement>('[data-testid="scan-input"]');
     expect(box.value?.input).toBe(input);
     expect(document.querySelector('select')).toBeNull();
-    // Real focus moves into the matches (#322): no active descendant.
+    // The matches are a dialog now (#572): the box controls no list.
     expect(input.hasAttribute('aria-activedescendant')).toBe(false);
-    expect(input.getAttribute('aria-expanded')).toBe('true');
+    expect(input.hasAttribute('aria-controls')).toBe(false);
+    expect(input.hasAttribute('aria-expanded')).toBe(false);
     // No N* multiplier badge (#550).
     expect(
         document.querySelector('[data-testid="multiplier-badge"]'),
@@ -70,19 +67,12 @@ it('scan box: two-way query, no Qty picker, actions emitted, input exposed', asy
     await nextTick();
     expect(input.className).toContain('pr-43');
 
-    const down = new KeyboardEvent('keydown', {
-        key: 'ArrowDown',
-        cancelable: true,
-    });
-    input.dispatchEvent(down);
-    expect(down.defaultPrevented).toBe(true);
-    // ↑, ←, → stay the text cursor's.
-    for (const key of ['ArrowUp', 'ArrowLeft', 'ArrowRight']) {
+    // Every arrow stays the text cursor's (#572: no ↓ into a list).
+    for (const key of ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight']) {
         const event = new KeyboardEvent('keydown', { key, cancelable: true });
         input.dispatchEvent(event);
         expect(event.defaultPrevented).toBe(false);
     }
-    expect(on.enterMatches).toHaveBeenCalledOnce();
 
     q<HTMLButtonElement>('[aria-label="Clear search"]').click();
     expect(on.clear).toHaveBeenCalledOnce();
@@ -104,6 +94,8 @@ it('matches: lists, highlights and reports a pick; empty and error states', asyn
     mount(() =>
         h(RegisterMatches, {
             ...state.value,
+            open: true,
+            query: 'mi',
             highlighted: 1,
             term: 'mi',
             locked: false,
@@ -133,11 +125,12 @@ it('matches (#322 review): a re-render keeps the highlight on the focused option
     const list = ref([MILK, MINTS]);
     const settled = ref(true);
     const onHighlight = vi.fn();
-    const onExit = vi.fn();
     const matches = ref<{ focusOption: (i: number) => void } | null>(null);
     mount(() =>
         h(RegisterMatches, {
             ref: matches,
+            open: true,
+            query: 'mi',
             matches: list.value,
             highlighted: -1,
             settled: settled.value,
@@ -145,7 +138,6 @@ it('matches (#322 review): a re-render keeps the highlight on the focused option
             term: 'mi',
             locked: false,
             onHighlight,
-            onExit,
         }),
     );
     const option = (name: string) =>
@@ -163,13 +155,13 @@ it('matches (#322 review): a re-render keeps the highlight on the focused option
     await nextTick();
     expect(document.activeElement).toBe(option('mints'));
     expect(onHighlight).toHaveBeenLastCalledWith(0);
-    expect(onExit).not.toHaveBeenCalled();
+    const field = q('[data-testid="matches-input"]');
 
-    // Gone: the focus goes back to the box, never to the page.
+    // Gone: the focus goes back to the search field, never to the page.
     list.value = [MILK];
     await nextTick();
     await nextTick();
-    expect(onExit).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(field);
 
     // Unsettled: no entering, moving or picking.
     settled.value = false;
@@ -321,11 +313,9 @@ it('tender panel: discount and charge actions, fields exposed', async () => {
     buttons.find((b) => b.textContent?.trim() === '₱ Amount')!.click();
     expect(on.onApplyDiscount.mock.calls).toEqual([[5], [DiscountType.FIXED]]);
     buttons.find((b) => b.textContent?.includes('Tender & Charge'))!.click();
-    buttons.find((b) => b.textContent?.includes('Split Payment'))!.click();
-    expect(on.onCheckout.mock.calls).toEqual([
-        [PaymentType.CASH],
-        [PaymentType.SPLIT],
-    ]);
+    expect(on.onCheckout.mock.calls).toEqual([[PaymentType.CASH]]);
+    // #571: no Split Payment button; split is chosen in Complete Payment.
+    expect(buttons.some((b) => /split/i.test(b.textContent ?? ''))).toBe(false);
 });
 
 const classesOf = (el: Element) => el.className.split(/\s+/);
@@ -427,8 +417,6 @@ it('scan box design (#164): prominent field with a visible focus state', () => {
     mount(() =>
         h(RegisterScanBox, {
             locked: false,
-            matchCount: 0,
-            matchesSettled: true,
             scanFeedback: null,
             modelValue: '',
         }),
@@ -448,6 +436,8 @@ it('scan box design (#164): prominent field with a visible focus state', () => {
 it('matches (#482): a low or out-of-stock hint shows only with a known stock', () => {
     mount(() =>
         h(RegisterMatches, {
+            open: true,
+            query: 'm',
             matches: [
                 { product: 'p1', EAN: '2000000000015', name: 'milk', stock: 0 },
                 {
