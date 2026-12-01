@@ -1984,6 +1984,19 @@ onMounted(() => {
     scanInput.value?.focus();
 });
 
+// The layout's Alt keys (Alt+M, Alt+K) work over the register's own
+// overlays and close them first (#572).
+uiStore.registerOverlay = {
+    isTop: () => tender.isTop() || (matchesList.value?.isTopmost() ?? false),
+    close: async () => {
+        await closeMatchesFirst();
+        if (tender.isTop()) await backToTicket();
+    },
+};
+onBeforeUnmount(() => {
+    uiStore.registerOverlay = null;
+});
+
 onBeforeUnmount(() => {
     cancelPendingSearch();
     search.cancel();

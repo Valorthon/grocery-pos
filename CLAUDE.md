@@ -860,7 +860,9 @@ requestId}`. A 5xx never carries details or internals.
   `Sales/shortcuts-list.ts` (`shortcuts-list.spec.ts` fails on a missing
   key); the seller profile menu and Alt+K (every seller page) open it.
   F5 is never bound. Keys are off while a modal is open (except the
-  tender sheet). Occasional actions are Alt +
+  register's own tender sheet and matches dialog #572, which an
+  applicable key, the layout's Alt+M/Alt+K too via
+  `uiStore.registerOverlay`, closes first). Occasional actions are Alt +
   letter (#556, owner decisions 2026-11-30; `REGISTER_KEYS` +
   `REGISTER_KEY_LABELS`, read by the shortcuts list #557): Alt+P park,
   Alt+R parked, Alt+V void (asks), Alt+U undo (while the bar shows),

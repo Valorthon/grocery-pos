@@ -123,7 +123,7 @@ function input() {
 async function type(text: string) {
     input().value = text;
     input().dispatchEvent(new Event('input'));
-    await vi.advanceTimersByTimeAsync(300);
+    await vi.advanceTimersByTimeAsync(MATCHES_DELAY_MS);
     await flush();
 }
 
@@ -250,10 +250,10 @@ describe('Sell register search', () => {
         serve((name) => Promise.resolve(name === 'milk' ? [MILK] : []));
         mount();
 
-        await type('milk');
-        await pressEnter();
+        await typeAndEnter('milk');
 
         expect(cartNames()).toEqual(['1x milk']);
+        expect(matchesOpen()).toBe(false);
     });
 
     it('never auto-adds the only match of a digits-only fragment', async () => {
@@ -2014,7 +2014,7 @@ describe('Sell match grid keys (#322)', () => {
         const field = matchesField()!;
         field.value = 'mil';
         field.dispatchEvent(new Event('input'));
-        await vi.advanceTimersByTimeAsync(300);
+        await vi.advanceTimersByTimeAsync(MATCHES_DELAY_MS);
         await flush();
         await keyOnFocus('ArrowDown');
         expect(document.activeElement).toBe(field);
@@ -4425,6 +4425,112 @@ describe('Sell matches dialog (#572)', () => {
         expect(cartNames()).toEqual(['1x milk']);
         expect(matchesOpen()).toBe(false);
         expect(document.activeElement).toBe(qtyInputs()[0]);
+        expect(input().value).toBe('');
+    });
+
+    it('Enter in the field adds a single name match', async () => {
+        serve(() => Promise.resolve([MILK]));
+        mount();
+        await type('milk');
+        expect(document.activeElement).toBe(matchesField());
+        await keyOnFocus('Enter');
+        expect(cartNames()).toEqual(['1x milk']);
+        expect(matchesOpen()).toBe(false);
+        expect(document.activeElement).toBe(qtyInputs()[0]);
+    });
+
+    it('stays shut when the focus left the box before the answer (F4, a line click)', async () => {
+        withMilkOnTicket();
+        let resolve!: (m: unknown) => void;
+        serve(() => new Promise((r) => (resolve = r)));
+        mount();
+        input().focus();
+        input().value = 'mi';
+        input().dispatchEvent(new Event('input'));
+        await vi.advanceTimersByTimeAsync(MATCHES_DELAY_MS);
+        await press('F4');
+        expect(document.activeElement).toBe(qtyInputs()[0]);
+        resolve([MILK, MINTS]);
+        await flush();
+        expect(matchesOpen()).toBe(false);
+
+        // A line click while the search waits keeps it shut too.
+        input().focus();
+        input().value = 'min';
+        input().dispatchEvent(new Event('input'));
+        await vi.advanceTimersByTimeAsync(MATCHES_DELAY_MS);
+        await clickLine(0);
+        resolve([MILK, MINTS]);
+        await flush();
+        expect(matchesOpen()).toBe(false);
+    });
+
+    it('does not open under another modal or the tender sheet', async () => {
+        withMilkOnTicket();
+        let resolve!: (m: unknown) => void;
+        serve(() => new Promise((r) => (resolve = r)));
+        mount();
+        input().focus();
+        input().value = 'mi';
+        input().dispatchEvent(new Event('input'));
+        await vi.advanceTimersByTimeAsync(MATCHES_DELAY_MS);
+        // Tender & Charge opens over the register meanwhile.
+        await press('F9');
+        expect(dialog('Complete Payment')).not.toBeNull();
+        resolve([MILK, MINTS]);
+        await flush();
+        expect(dialog('Matching Items')).toBeNull();
+    });
+
+    it('a late answer for older text does not open it', async () => {
+        const pending: Record<string, (m: unknown[]) => void> = {};
+        serve((name) => new Promise((r) => (pending[name] = r)));
+        mount();
+        input().focus();
+        input().value = 'mi';
+        input().dispatchEvent(new Event('input'));
+        await vi.advanceTimersByTimeAsync(MATCHES_DELAY_MS);
+        input().value = 'milk';
+        input().dispatchEvent(new Event('input'));
+        pending.mi([MILK, MINTS]);
+        await flush();
+        expect(matchesOpen()).toBe(false);
+    });
+
+    it('F4 closes it first, then focuses the line quantity', async () => {
+        withMilkOnTicket();
+        serve(() => Promise.resolve([MILK, MINTS]));
+        mount();
+        await type('mi');
+        expect(matchesOpen()).toBe(true);
+        await press('F4');
+        await flush();
+        expect(matchesOpen()).toBe(false);
+        expect(document.activeElement).toBe(qtyInputs()[0]);
+        expect(input().value).toBe('');
+    });
+
+    it('F8 closes it first, then opens the discount', async () => {
+        withMilkOnTicket();
+        serve(() => Promise.resolve([MILK, MINTS]));
+        mount();
+        await type('mi');
+        await press('F8');
+        await flush();
+        expect(matchesOpen()).toBe(false);
+        expect(document.querySelector('#discount-options')).not.toBeNull();
+        expect(document.activeElement?.textContent?.trim()).toBe('None');
+    });
+
+    it('offers the layout its overlay: on top while open, and close() closes it', async () => {
+        serve(() => Promise.resolve([MILK, MINTS]));
+        mount();
+        const overlay = useUIStore().registerOverlay!;
+        expect(overlay.isTop()).toBe(false);
+        await type('mi');
+        expect(overlay.isTop()).toBe(true);
+        await overlay.close();
+        expect(matchesOpen()).toBe(false);
         expect(input().value).toBe('');
     });
 

@@ -2,7 +2,6 @@
     <BaseModal
         ref="modal"
         :model-value="open"
-        aria-label="Matching items"
         max-width="48rem"
         scrollable
         @update:model-value="(v: boolean) => !v && emit('dismiss')"
@@ -15,7 +14,7 @@
                 <span>Matching Items ({{ matches.length }})</span>
             </div>
         </template>
-        <div class="p-4 overflow-y-auto">
+        <div class="p-4">
             <input
                 ref="field"
                 v-model="query"
