@@ -1739,6 +1739,10 @@ const checkout = useSaleCheckout({
 
 /** True while `POST /sales` is in flight: the ticket cannot be edited. */
 const isTicketLocked = computed(() => cartStore.locked);
+// The no-match note goes once the ticket locks or a modal opens (#576).
+watch([isTicketLocked, anyModalOpen], ([locked, modal]) => {
+    if (locked || modal) noMatch.value = null;
+});
 
 // Nothing on the ticket may be undone or typed over once it is being sold.
 watch(isTicketLocked, (locked) => {

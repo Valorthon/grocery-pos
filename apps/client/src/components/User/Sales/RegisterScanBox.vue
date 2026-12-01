@@ -176,6 +176,17 @@ function trackBurst(event: KeyboardEvent) {
     last = now;
 }
 
+/**
+ * The text ends in the burst's digits and no other digit comes right
+ * before them: a slow wedge pausing mid-scan restarts the run, so a
+ * digit there means the run is only the tail of the code (#576).
+ */
+function endsWithWholeBurst(text: string, code: string): boolean {
+    if (!text.endsWith(code)) return false;
+    const before = text.slice(0, text.length - code.length);
+    return !/\d$/.test(before);
+}
+
 function onSubmit() {
     const wasScanned =
         scanned && performance.now() - enterAt <= SCAN_KEY_INTERVAL_MS;
@@ -183,7 +194,7 @@ function onSubmit() {
     const code =
         wasScanned &&
         isScannedCode(burstDigits) &&
-        query.value.trimEnd().endsWith(burstDigits)
+        endsWithWholeBurst(query.value.trimEnd(), burstDigits)
             ? burstDigits
             : null;
     burstDigits = '';

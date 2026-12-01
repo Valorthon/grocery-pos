@@ -3980,6 +3980,27 @@ describe('Sell a scanned miss selects the code (#545)', () => {
         expect(cartNames()).toEqual([]);
     });
 
+    it('a slow wedge pause mid-scan looks up the whole code, not its tail (#576)', async () => {
+        // 10009 + 12345007: the 8-digit tail is a valid EAN-8 itself.
+        const FULL = '1000912345007';
+        serveMissing();
+        mount();
+        input().focus();
+        for (const k of FULL.slice(0, 5)) {
+            input().dispatchEvent(
+                new KeyboardEvent('keydown', { key: k, bubbles: true }),
+            );
+            input().value += k;
+            input().dispatchEvent(new Event('input'));
+            await vi.advanceTimersByTimeAsync(20);
+        }
+        await vi.advanceTimersByTimeAsync(300);
+        await wedge(FULL.slice(5), 20);
+        expect(lookups()).toContain(`/products/${FULL}`);
+        expect(lookups()).not.toContain(`/products/${FULL.slice(5)}`);
+        expect(text('scan-alert')).toContain(`Barcode "${FULL}" not found`);
+    });
+
     it('forgets a burst whose Enter brought no submit', async () => {
         serveMissing();
         mount();
@@ -4430,6 +4451,44 @@ describe('Sell matches dialog (#572)', () => {
         input().dispatchEvent(new Event('input'));
         await flush();
         expect(document.querySelector('[data-testid="no-match"]')).toBeNull();
+    });
+
+    it('hides the no-match note while the ticket is locked', async () => {
+        serve(() => Promise.resolve([]));
+        mount();
+        input().focus();
+        input().value = '123';
+        input().dispatchEvent(new Event('input'));
+        await vi.advanceTimersByTimeAsync(MATCHES_DELAY_MS);
+        await flush();
+        expect(
+            document.querySelector('[data-testid="no-match"]'),
+        ).not.toBeNull();
+        useCartStore().lock();
+        await flush();
+        expect(document.querySelector('[data-testid="no-match"]')).toBeNull();
+    });
+
+    it('a typed Enter while the early search is in flight acts as Enter only', async () => {
+        let answer: (rows: unknown[]) => void = () => {};
+        serve(
+            () =>
+                new Promise<unknown[]>((resolve) => {
+                    answer = resolve;
+                }),
+        );
+        mount();
+        input().focus();
+        input().value = 'zz';
+        input().dispatchEvent(new Event('input'));
+        await vi.advanceTimersByTimeAsync(MATCHES_PREFETCH_MS + 20);
+        await pressEnter();
+        answer([]);
+        await vi.advanceTimersByTimeAsync(MATCHES_DELAY_MS * 2);
+        await flush();
+        expect(matchesOpen()).toBe(false);
+        expect(document.querySelector('[data-testid="no-match"]')).toBeNull();
+        expect(text('scan-alert')).toContain('No item matching');
     });
 
     it('closes when its field is emptied, focusing the scan box', async () => {

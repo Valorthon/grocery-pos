@@ -56,12 +56,7 @@
                         : 'text-muted'
                 "
             >
-                <template v-if="!term">
-                    <span class="text-sm font-semibold"
-                        >Type a name or code.</span
-                    >
-                </template>
-                <template v-else-if="settled">
+                <template v-if="settled">
                     <SearchX class="w-6 h-6" aria-hidden="true" />
                     <span class="text-base font-bold">
                         No products match "{{ term }}"
