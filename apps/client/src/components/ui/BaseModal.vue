@@ -147,6 +147,7 @@ import {
 import { AlertCircle, X } from '@lucide/vue';
 import {
     focusables,
+    isTopmost,
     type ModalEntry,
     pushModal,
     removeModal,
@@ -270,4 +271,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => removeModal(entry));
+
+/** Whether this modal is open and on top of the stack (#572). */
+defineExpose({ isTopmost: () => isTopmost(entry) });
 </script>

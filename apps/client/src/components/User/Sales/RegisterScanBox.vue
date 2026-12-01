@@ -15,10 +15,6 @@
                 data-testid="scan-input"
                 aria-label="Scan barcode or search items"
                 :aria-keyshortcuts="REGISTER_KEYS.SCAN"
-                role="combobox"
-                aria-autocomplete="list"
-                aria-controls="product-matches"
-                :aria-expanded="matchCount > 0"
                 :class="
                     /*
                      * Room for the buttons on the right (#89):
@@ -29,7 +25,6 @@
                 "
                 class="w-full min-h-14 pl-12 py-3 bg-surface text-ink placeholder:text-muted text-base font-mono font-bold rounded-card border-2 border-line-strong shadow-card focus:border-leaf-600 focus:outline-3 focus:outline-offset-0 focus:outline-leaf-500 disabled:opacity-60 transition-colors"
                 @input="emit('search-change')"
-                @keydown.down="onDown"
                 @keydown="trackBurst"
             />
             <div
@@ -110,11 +105,8 @@ import KeyHint from '@/components/ui/KeyHint.vue';
 import { REGISTER_KEYS } from '@/composables/useRegisterShortcuts';
 import { SCAN_KEY_INTERVAL_MS } from '@/composables/scan-timing';
 
-const props = defineProps<{
+defineProps<{
     locked: boolean;
-    matchCount: number;
-    /** The matches answer the current text (`settled`), #322 review. */
-    matchesSettled: boolean;
     scanFeedback: { type: 'success' | 'error'; message: string } | null;
     /** Non-blocking: a line asks for more than the known stock (#422). */
     stockWarning?: { message: string } | null;
@@ -124,21 +116,8 @@ const emit = defineEmits<{
     /** `scanned`: a scanner burst ended with this Enter (#545). */
     submit: [scanned: boolean];
     'search-change': [];
-    /** ↓ with matches listed: the focus goes to the first one (#322). */
-    'enter-matches': [];
     clear: [];
 }>();
-
-function onDown(event: KeyboardEvent) {
-    if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) {
-        return;
-    }
-    if (event.isComposing || props.matchCount === 0) return;
-    // A list for older text can't be entered; ↓ does nothing until it is.
-    event.preventDefault();
-    if (!props.matchesSettled) return;
-    emit('enter-matches');
-}
 
 /*
  * Scanner burst (#545): at least 8 digits, each at most

@@ -18,6 +18,10 @@ import { type StoredAttempt, useCartStore } from '@/stores/cart';
 import { stubMatchMedia } from '@/testing/match-media';
 import { anyModalOpen } from '@/components/ui/modal-stack';
 import { REGISTER_TOAST_IDLE, useUIStore } from '@/stores/ui';
+import {
+    MATCHES_DELAY_MS,
+    SCAN_KEY_INTERVAL_MS,
+} from '@/composables/scan-timing';
 import Sell from './Sell.vue';
 
 const get = vi.hoisted(() => vi.fn());
@@ -155,6 +159,26 @@ function cartNames() {
     return useCartStore().items.map((i) => `${i.quantity}x ${i.name}`);
 }
 
+/** The matches dialog's own search field (#572), or null when closed. */
+function matchesField() {
+    return document.querySelector<HTMLInputElement>(
+        '[data-testid="matches-input"]',
+    );
+}
+
+/** Whether the matches dialog is open (on the modal stack, #572). */
+function matchesOpen() {
+    return anyModalOpen.value;
+}
+
+/** Types into the scan box and presses Enter at once (no pause). */
+async function typeAndEnter(text: string) {
+    input().focus();
+    input().value = text;
+    input().dispatchEvent(new Event('input'));
+    await pressEnter();
+}
+
 describe('Sell register search', () => {
     it('adds the highlighted match on Enter, not a barcode lookup of the text', async () => {
         serve(() => Promise.resolve([MILK, MINTS]));
@@ -165,12 +189,14 @@ describe('Sell register search', () => {
             document.querySelectorAll('[data-testid="search-match"]'),
         ).toHaveLength(2);
 
-        await key('ArrowDown');
+        // ↓ from the dialog's field, then down one row (one column here).
+        await keyOnFocus('ArrowDown');
         await keyOnFocus('ArrowDown');
         await keyOnFocus('Enter');
 
         expect(cartNames()).toEqual(['1x mints']);
         expect(get).not.toHaveBeenCalledWith('/products/mi', STOCK_LOOKUP);
+        expect(matchesOpen()).toBe(false);
         expect(input().value).toBe('');
     });
 
@@ -178,12 +204,15 @@ describe('Sell register search', () => {
         serve(() => Promise.reject(forbidden()));
         mount();
 
+        // A failed search opens no dialog (#572); Enter explains.
         await type('milk');
+        expect(matchesOpen()).toBe(false);
+        await pressEnter();
 
-        expect(text('search-error')).toContain(
+        expect(text('scan-alert')).toContain(
             "Couldn't search products: Forbidden resource",
         );
-        expect(text('search-empty')).toBeNull();
+        expect(text('scan-alert')).not.toContain('No item matching');
     });
 
     it('shows "No item matching" only once the search has answered empty', async () => {
@@ -191,9 +220,12 @@ describe('Sell register search', () => {
         mount();
 
         await type('bread');
+        // No match: no dialog (#572); the scan box says so on Enter.
+        expect(matchesOpen()).toBe(false);
+        expect(text('scan-alert')).not.toContain('No item matching');
+        await pressEnter();
 
-        expect(text('search-error')).toBeNull();
-        expect(text('search-empty')).toContain('No item matching "bread"');
+        expect(text('scan-alert')).toContain('No item matching "bread"');
     });
 
     it('never lets a slow response for an older query replace newer results', async () => {
@@ -229,18 +261,18 @@ describe('Sell register search', () => {
         serve((name) => Promise.resolve(name === '00022' ? [MINTS] : []));
         mount();
 
-        await type('00022');
-        await pressEnter();
+        await typeAndEnter('00022');
 
+        // A typed Enter opens the dialog to pick from (#572).
         expect(cartNames()).toEqual([]);
-        expect(document.body.textContent).toContain(
-            '1 item matches "00022": pick it with ↓ and Enter',
-        );
+        expect(matchesOpen()).toBe(true);
+        expect(document.activeElement).toBe(matchesField());
 
-        await key('ArrowDown');
-        await pressEnter();
+        // Enter in its field adds the only match.
+        await keyOnFocus('Enter');
 
         expect(cartNames()).toEqual(['1x mints']);
+        expect(matchesOpen()).toBe(false);
     });
 
     it('keeps the next scan typed while a barcode lookup was in flight', async () => {
@@ -308,15 +340,16 @@ describe('Sell register search', () => {
         expect(document.body.textContent).toContain('No item matching "bread"');
     });
 
-    it('asks the cashier to pick when several items match', async () => {
+    it('opens the matches to pick from when several items match a typed Enter (#572)', async () => {
         serve(() => Promise.resolve([MILK, MINTS]));
         mount();
 
-        await type('mi');
-        await pressEnter();
+        await typeAndEnter('mi');
 
         expect(cartNames()).toEqual([]);
-        expect(document.body.textContent).toContain('2 items match "mi"');
+        expect(matchesOpen()).toBe(true);
+        expect(matchesField()?.value).toBe('mi');
+        expect(text('scan-alert')).not.toContain('items match');
     });
 
     it('looks a full 13-digit barcode up exactly', async () => {
@@ -1788,10 +1821,9 @@ describe('Sell barcode-length scans (#87)', () => {
             ]);
             expect(cartNames()).toEqual([]);
             expect(text('scan-alert')).not.toContain('not found');
-            // Digits are never auto-added, even with one match.
-            expect(text('scan-alert')).toContain(
-                `1 item matches "${prefix}": pick it`,
-            );
+            // Digits are never auto-added, even with one match: a typed
+            // Enter opens the matches to pick from (#572).
+            expect(matchesOpen()).toBe(true);
             expect(document.getElementById('product-match-0')).not.toBeNull();
         },
     );
@@ -1804,7 +1836,10 @@ describe('Sell barcode-length scans (#87)', () => {
 
         // Not barcode-length: searched only, as before.
         expect(urls()).toEqual(['/products/matches']);
-        expect(text('scan-alert')).toContain('2 items match "48012"');
+        expect(matchesOpen()).toBe(true);
+        expect(
+            document.querySelectorAll('[data-testid="search-match"]'),
+        ).toHaveLength(2);
     });
 
     it.each([
@@ -1855,7 +1890,7 @@ describe('Sell match list (#22 follow-up)', () => {
             serve(() => Promise.resolve([MILK, MINTS]));
             mount();
             await type('mi');
-            await key('ArrowDown');
+            await keyOnFocus('ArrowDown');
             await keyOnFocus('ArrowDown');
             expect(scroll).toHaveBeenCalledWith({ block: 'nearest' });
             expect(scroll.mock.contexts[scroll.mock.contexts.length - 1]).toBe(
@@ -1892,17 +1927,17 @@ describe('Sell match grid keys (#322)', () => {
         document.querySelector<HTMLElement>(
             '[data-testid="search-matches"]',
         )!.style.gridTemplateColumns = columns === 2 ? '1fr 1fr' : '1fr';
-        await key('ArrowDown');
+        await keyOnFocus('ArrowDown');
     }
 
-    it('↓ from the box puts the real focus on the first match', async () => {
+    it('↓ from the dialog field puts the real focus on the first match', async () => {
         await listed(2);
         expect(focused()).toBe(0);
         expect(options()[0].getAttribute('aria-selected')).toBe('true');
         expect(options().map((o) => o.tabIndex)).toEqual([0, -1, -1, -1, -1]);
     });
 
-    it('moves by visual direction in two columns, and ↑ from the top row returns to the box', async () => {
+    it('moves by visual direction in two columns, and ↑ from the top row returns to the field', async () => {
         await listed(2);
         await keyOnFocus('ArrowRight');
         expect(focused()).toBe(1);
@@ -1915,8 +1950,9 @@ describe('Sell match grid keys (#322)', () => {
         await keyOnFocus('ArrowUp');
         expect(focused()).toBe(0);
         await keyOnFocus('ArrowUp');
-        expect(document.activeElement).toBe(input());
-        expect(input().value).toBe('mi');
+        expect(document.activeElement).toBe(matchesField());
+        expect(matchesField()!.value).toBe('mi');
+        expect(matchesField()!.selectionStart).toBe(2);
         expect(options().every((o) => o.ariaSelected !== 'true')).toBe(true);
     });
 
@@ -1947,7 +1983,7 @@ describe('Sell match grid keys (#322)', () => {
         expect(focused()).toBe(1);
         await keyOnFocus('ArrowUp');
         await keyOnFocus('ArrowUp');
-        expect(document.activeElement).toBe(input());
+        expect(document.activeElement).toBe(matchesField());
     });
 
     it('Enter adds the focused match and its quantity takes the focus (#549)', async () => {
@@ -1955,6 +1991,7 @@ describe('Sell match grid keys (#322)', () => {
         await keyOnFocus('ArrowRight');
         await keyOnFocus('Enter');
         expect(cartNames()).toEqual(['1x mints']);
+        expect(matchesOpen()).toBe(false);
         expect(document.activeElement).toBe(qtyInputs()[0]);
         expect(line(0).getAttribute('aria-current')).toBe('true');
         expect(input().value).toBe('');
@@ -1971,45 +2008,50 @@ describe('Sell match grid keys (#322)', () => {
 
     it('↓ does nothing while the search for the current text is pending', async () => {
         await listed(2);
-        await keyOnFocus('Escape');
+        await keyOnFocus('ArrowUp');
         let resolve!: (m: unknown) => void;
         serve(() => new Promise((r) => (resolve = r)));
-        await type('mil');
-        await key('ArrowDown');
-        expect(document.activeElement).toBe(input());
+        const field = matchesField()!;
+        field.value = 'mil';
+        field.dispatchEvent(new Event('input'));
+        await vi.advanceTimersByTimeAsync(300);
+        await flush();
+        await keyOnFocus('ArrowDown');
+        expect(document.activeElement).toBe(field);
         expect(focused()).toBe(-1);
         resolve([MILK]);
         await flush();
-        await key('ArrowDown');
+        await keyOnFocus('ArrowDown');
         expect(focused()).toBe(0);
     });
 
-    it('Escape returns to the box and keeps the text', async () => {
+    it('Escape closes the dialog and leaves the scan box empty and focused', async () => {
         await listed(2);
         await keyOnFocus('ArrowDown');
         await keyOnFocus('Escape');
+        expect(matchesOpen()).toBe(false);
         expect(document.activeElement).toBe(input());
-        expect(input().value).toBe('mi');
+        expect(input().value).toBe('');
         // Nothing stays highlighted for the box's Enter.
         await pressEnter();
         expect(cartNames()).toEqual([]);
     });
 
-    it('Delete on a match removes no line; F2 and a typed key go back to the box', async () => {
+    it('Delete on a match removes no line; F2 closes and empties the box', async () => {
         await listed(2);
         await keyOnFocus('Enter');
         expect(cartNames()).toEqual(['1x milk']);
+        input().focus();
         await type('mi');
-        await key('ArrowDown');
+        await keyOnFocus('ArrowDown');
         expect(focused()).toBe(0);
         await keyOnFocus('Delete');
         expect(cartNames()).toEqual(['1x milk']);
         expect(focused()).toBe(0);
         await keyOnFocus('F2');
+        expect(matchesOpen()).toBe(false);
         expect(document.activeElement).toBe(input());
-        await key('ArrowDown');
-        await keyOnFocus('2');
-        expect(document.activeElement).toBe(input());
+        expect(input().value).toBe('');
     });
 });
 
@@ -4303,5 +4345,186 @@ describe('Sell Alt + letter shortcuts (#556)', () => {
                 button.querySelector('kbd')?.parentElement?.className,
             ).toContain('hidden sm:inline-flex');
         }
+    });
+});
+
+describe('Sell matches dialog (#572)', () => {
+    beforeEach(() => {
+        vi.spyOn(performance, 'now').mockImplementation(() => Date.now());
+    });
+
+    /** Keys `text` into the focused field `gap` ms apart, then Enter. */
+    async function wedgeInto(el: HTMLInputElement, text: string, gap = 20) {
+        for (const k of text) {
+            el.dispatchEvent(
+                new KeyboardEvent('keydown', {
+                    key: k,
+                    bubbles: true,
+                    cancelable: true,
+                }),
+            );
+            el.value += k;
+            el.dispatchEvent(new Event('input'));
+            await vi.advanceTimersByTimeAsync(gap);
+        }
+        const enter = new KeyboardEvent('keydown', {
+            key: 'Enter',
+            bubbles: true,
+            cancelable: true,
+        });
+        el.dispatchEvent(enter);
+        if (!enter.defaultPrevented && el === input()) await pressEnter();
+        await flush();
+    }
+
+    it('waits longer than a scanner key gap', () => {
+        expect(MATCHES_DELAY_MS).toBeGreaterThan(SCAN_KEY_INTERVAL_MS);
+    });
+
+    it('opens after a pause in typing, with the text in its focused field', async () => {
+        serve(() => Promise.resolve([MILK, MINTS]));
+        mount();
+        input().focus();
+        input().value = 'mi';
+        input().dispatchEvent(new Event('input'));
+        await vi.advanceTimersByTimeAsync(MATCHES_DELAY_MS - 1);
+        await flush();
+        expect(matchesOpen()).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        await flush();
+
+        expect(matchesOpen()).toBe(true);
+        const field = matchesField()!;
+        expect(document.activeElement).toBe(field);
+        expect(field.value).toBe('mi');
+        expect(field.selectionStart).toBe(2);
+        expect(field.selectionEnd).toBe(2);
+    });
+
+    it('refines as the field is typed in, then a pick closes it and focuses the quantity', async () => {
+        serve((name) =>
+            Promise.resolve(name === 'mil' ? [MILK] : [MILK, MINTS]),
+        );
+        mount();
+        await type('mi');
+        const field = matchesField()!;
+        field.value = 'mil';
+        field.dispatchEvent(new Event('input'));
+        await vi.advanceTimersByTimeAsync(MATCHES_DELAY_MS);
+        await flush();
+        expect(
+            document.querySelectorAll('[data-testid="search-match"]'),
+        ).toHaveLength(1);
+
+        await clickButton(
+            document.querySelector<HTMLElement>(
+                '[data-testid="search-match"]',
+            )!,
+        );
+        await flush();
+        expect(cartNames()).toEqual(['1x milk']);
+        expect(matchesOpen()).toBe(false);
+        expect(document.activeElement).toBe(qtyInputs()[0]);
+        expect(input().value).toBe('');
+    });
+
+    it('Enter in the field with several matches focuses the first', async () => {
+        serve(() => Promise.resolve([MILK, MINTS]));
+        mount();
+        await type('mi');
+        await keyOnFocus('Enter');
+        expect(cartNames()).toEqual([]);
+        expect(document.activeElement?.getAttribute('data-product')).toBe('p1');
+    });
+
+    it('never opens for a scanner burst, online', async () => {
+        serve(() => Promise.resolve([MILK, MINTS]));
+        mount();
+        input().focus();
+        await wedgeInto(input(), MILK.EAN);
+        await vi.advanceTimersByTimeAsync(1000);
+        await flush();
+        expect(cartNames()).toEqual(['1x milk']);
+        expect(matchesOpen()).toBe(false);
+    });
+
+    it('never opens for a scanner burst, offline (answers come at once)', async () => {
+        mount();
+        const offline = useOfflineStore();
+        offline.setConnection(false);
+        vi.spyOn(offline, 'matches').mockResolvedValue([MILK, MINTS]);
+        vi.spyOn(offline, 'product').mockResolvedValue(
+            PRODUCTS[MILK.EAN] as ProductView,
+        );
+        input().focus();
+        await wedgeInto(input(), MILK.EAN);
+        await vi.advanceTimersByTimeAsync(1000);
+        await flush();
+        expect(cartNames()).toEqual(['1x milk']);
+        expect(matchesOpen()).toBe(false);
+    });
+
+    it('a scanned miss with matches keeps the code selected and opens nothing (#545)', async () => {
+        serve(
+            () => Promise.resolve([MILK, MINTS]),
+            () => Promise.reject(new Error('down')),
+        );
+        mount();
+        input().focus();
+        await wedgeInto(input(), '4006381333931');
+        await vi.advanceTimersByTimeAsync(1000);
+        await flush();
+        expect(matchesOpen()).toBe(false);
+        expect(input().selectionStart).toBe(0);
+        expect(input().selectionEnd).toBe(13);
+    });
+
+    it('a burst typed in its field closes it and is handled as a scan', async () => {
+        serve(() => Promise.resolve([MILK, MINTS]));
+        mount();
+        await type('mi');
+        const field = matchesField()!;
+        await wedgeInto(field, MINTS.EAN);
+        await flush();
+        expect(matchesOpen()).toBe(false);
+        expect(cartNames()).toEqual(['1x mints']);
+        expect(get).toHaveBeenCalledWith(
+            `/products/${MINTS.EAN}`,
+            STOCK_LOOKUP,
+        );
+    });
+
+    it('does not open while the ticket is locked', async () => {
+        serve(() => Promise.resolve([MILK]));
+        mount();
+        useCartStore().lock();
+        await type('milk');
+        expect(matchesOpen()).toBe(false);
+    });
+
+    it('F9 closes it first, then opens Tender & Charge', async () => {
+        withMilkOnTicket();
+        serve(() => Promise.resolve([MILK, MINTS]));
+        mount();
+        await type('mi');
+        expect(matchesOpen()).toBe(true);
+        const event = await press('F9');
+        await flush();
+        expect(event.defaultPrevented).toBe(true);
+        expect(dialog('Complete Payment')).not.toBeNull();
+        await settleTransitions();
+        expect(dialog('Matching Items')).toBeNull();
+        expect(input().value).toBe('');
+    });
+
+    it('Alt+V closes it first, then asks to void', async () => {
+        withMilkOnTicket();
+        serve(() => Promise.resolve([MILK, MINTS]));
+        mount();
+        await type('mi');
+        await press('v', { code: 'KeyV', altKey: true });
+        await flush();
+        expect(dialog('Void this ticket')).not.toBeNull();
+        expect(input().value).toBe('');
     });
 });
