@@ -151,7 +151,7 @@
                     :scan-feedback="scanFeedback"
                     :stock-warning="stockWarning"
                     :no-match="noMatch"
-                    @submit="(scanned: boolean) => onScanSubmit(null, scanned)"
+                    @submit="onScanBoxSubmit"
                     @search-change="onSearchChange"
                     @clear="clearQuery"
                 />
@@ -1285,6 +1285,18 @@ function refuseWhileUnweighed(): boolean {
     const qty = qtyEls.get(key);
     qty?.focus();
     return true;
+}
+
+/**
+ * A scanner burst after typed text (#576): only the burst's barcode is
+ * scanned; the text before it is dropped.
+ */
+function onScanBoxSubmit(scanned: boolean, code: string | null) {
+    if (scanned && code && searchQuery.value.trim() !== code) {
+        cancelPendingSearch();
+        searchQuery.value = code;
+    }
+    void onScanSubmit(null, scanned);
 }
 
 async function onScanSubmit(source: Element | null = null, scanned = false) {

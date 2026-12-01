@@ -927,7 +927,10 @@ requestId}`. A 5xx never carries details or internals.
   found", "No item matching", or "Could not look up that code") selects the
   whole scan box text, so the next scan replaces it. Bursts from a quantity
   field (`qty-burst.ts`) and from the sale summary count as scans; the focus
-  then moves to the scan box. A typed miss keeps its text unselected; a
+  then moves to the scan box. A burst that is a valid barcode (check
+  digit, `isScannedCode`) after typed text in the box drops that text and
+  scans just the code (#576); an invalid one stays a scanned miss. A
+  typed miss keeps its text unselected; a
   scanned fragment with matches says "N items match…" and opens no
   matches dialog (#572).
 - While a receipt shows, a stray Enter does nothing and a scan starts the

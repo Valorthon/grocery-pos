@@ -118,6 +118,7 @@ import {
 import KeyHint from '@/components/ui/KeyHint.vue';
 import { REGISTER_KEYS } from '@/composables/useRegisterShortcuts';
 import { SCAN_KEY_INTERVAL_MS } from '@/composables/scan-timing';
+import { isScannedCode } from './qty-burst';
 
 defineProps<{
     locked: boolean;
@@ -129,8 +130,11 @@ defineProps<{
 }>();
 const query = defineModel<string>({ required: true });
 const emit = defineEmits<{
-    /** `scanned`: a scanner burst ended with this Enter (#545). */
-    submit: [scanned: boolean];
+    /**
+     * `scanned`: a scanner burst ended with this Enter (#545). `code`:
+     * the burst's own digits when they are a valid barcode (#576).
+     */
+    submit: [scanned: boolean, code: string | null];
     'search-change': [];
     clear: [];
 }>();
@@ -140,6 +144,10 @@ const emit = defineEmits<{
  * SCAN_KEY_INTERVAL_MS after the previous key, then Enter as fast.
  */
 let run = 0;
+/** The digits of the current run, in key order (#576). */
+let digits = '';
+/** The digits of the burst the last Enter ended. */
+let burstDigits = '';
 let last = 0;
 let scanned = false;
 /** When the burst's Enter came: its submit must follow at once. */
@@ -151,15 +159,19 @@ function trackBurst(event: KeyboardEvent) {
     const fast = now - last <= SCAN_KEY_INTERVAL_MS;
     if (event.key === 'Enter') {
         scanned = run >= 8 && fast;
+        burstDigits = scanned ? digits : '';
         enterAt = now;
         run = 0;
+        digits = '';
         return;
     }
     scanned = false;
     if (/^\d$/.test(event.key) && !event.isComposing) {
         run = fast ? run + 1 : 1;
+        digits = run === 1 ? event.key : digits + event.key;
     } else {
         run = 0;
+        digits = '';
     }
     last = now;
 }
@@ -168,7 +180,14 @@ function onSubmit() {
     const wasScanned =
         scanned && performance.now() - enterAt <= SCAN_KEY_INTERVAL_MS;
     scanned = false;
-    emit('submit', wasScanned);
+    const code =
+        wasScanned &&
+        isScannedCode(burstDigits) &&
+        query.value.trimEnd().endsWith(burstDigits)
+            ? burstDigits
+            : null;
+    burstDigits = '';
+    emit('submit', wasScanned, code);
 }
 
 const input = useTemplateRef<HTMLInputElement>('input');

@@ -3936,20 +3936,48 @@ describe('Sell a scanned miss selects the code (#545)', () => {
         expect(selectedAll()).toBe(false);
     });
 
-    it('selects the whole text, a leftover * included', async () => {
+    it('a valid scan after typed text drops the text (#576)', async () => {
         serveMissing();
         mount();
         input().value = '12*';
         input().dispatchEvent(new Event('input'));
         await vi.advanceTimersByTimeAsync(1000);
         await wedge(UNKNOWN, 20);
-        expect(text('scan-alert')).toContain('No item matching');
-        expect(input().value).toBe(`12*${UNKNOWN}`);
+        expect(text('scan-alert')).toContain(`Barcode "${UNKNOWN}" not found`);
+        expect(input().value).toBe(UNKNOWN);
         expect(selectedAll()).toBe(true);
 
         input().value = '';
         await wedge(MILK.EAN, 20);
         expect(cartNames()).toEqual(['1x milk']);
+    });
+
+    it('typed text then a burst of a known code adds it, box empty (#576)', async () => {
+        serveMissing();
+        mount();
+        input().value = 'xyz';
+        input().dispatchEvent(new Event('input'));
+        await vi.advanceTimersByTimeAsync(1000);
+        await flush();
+        await wedge(MILK.EAN, 20);
+        expect(lookups()[lookups().length - 1]).toBe(`/products/${MILK.EAN}`);
+        expect(cartNames()).toEqual(['1x milk']);
+        expect(input().value).toBe('');
+        expect(document.querySelector('[data-testid="no-match"]')).toBeNull();
+    });
+
+    it('typed text then an invalid-check-digit burst is a scanned miss (#576)', async () => {
+        serveMissing();
+        mount();
+        const bad = `${UNKNOWN.slice(0, 12)}${(Number(UNKNOWN[12]) + 1) % 10}`;
+        input().value = 'mi';
+        input().dispatchEvent(new Event('input'));
+        await vi.advanceTimersByTimeAsync(1000);
+        await wedge(bad, 20);
+        expect(text('scan-alert')).toContain('No item matching');
+        expect(input().value).toBe(`mi${bad}`);
+        expect(selectedAll()).toBe(true);
+        expect(cartNames()).toEqual([]);
     });
 
     it('forgets a burst whose Enter brought no submit', async () => {
