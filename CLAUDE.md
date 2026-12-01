@@ -860,7 +860,9 @@ requestId}`. A 5xx never carries details or internals.
   `Sales/shortcuts-list.ts` (`shortcuts-list.spec.ts` fails on a missing
   key); the seller profile menu and Alt+K (every seller page) open it.
   F5 is never bound. Keys are off while a modal is open (except the
-  tender sheet). Occasional actions are Alt +
+  register's own tender sheet and matches dialog #572, which an
+  applicable key, the layout's Alt+M/Alt+K too via
+  `uiStore.registerOverlay`, closes first). Occasional actions are Alt +
   letter (#556, owner decisions 2026-11-30; `REGISTER_KEYS` +
   `REGISTER_KEY_LABELS`, read by the shortcuts list #557): Alt+P park,
   Alt+R parked, Alt+V void (asks), Alt+U undo (while the bar shows),
@@ -878,15 +880,27 @@ requestId}`. A 5xx never carries details or internals.
   that method's field; ↓/↑ in the Cash or Split cash field step through
   its quick amounts from the field's value (no wrap, value selected) and
   the matching quick button is `aria-pressed`, so exact cash is ↓ Enter.
-- Product matches (#322): ↓ in the scan box moves the real focus to the
-  first match (←/→/↑ stay the text cursor's). In the matches the arrows
-  move by visual direction over the rendered column count (read from the
-  grid's `gridTemplateColumns`: 2 from `sm`, 1 below, where ←/→ do
-  nothing), never wrapping; ↑ from the top row and Escape go back to the
-  box with the text kept. Enter/Space add the focused match, then the box
-  has the focus. Listbox with roving `tabindex` and `aria-selected`
-  following focus; the box has no `aria-activedescendant`. Delete never
-  removes a line from a match; a typed key/scan goes to the box.
+- Product matches (#322, #572, owner decisions 2026-12-01): the matches
+  are a `BaseModal` (`RegisterMatches`), never a grid under the scan box.
+  It opens when the debounced live search (`MATCHES_DELAY_MS`, 300 ms,
+  asserted > `SCAN_KEY_INTERVAL_MS`) settles with a match while the box
+  has the focus, or on a typed (not scanned) Enter that leaves matches to
+  pick from (replacing "N items match…"); never for a scanner burst
+  (online or offline), while the ticket is locked, or under another
+  modal/the tender sheet. No match opens nothing. Its own search field
+  shares the box's text (focused, caret at the end) and searches live
+  through the same fetcher (offline too, stale answers dropped); Enter
+  there adds the only match, else focuses the first; a burst typed there
+  (`qty-burst.ts`) closes it and is a normal scan. ↓ from the field moves
+  the real focus to the first match; the arrows move by visual direction
+  over the rendered column count (`gridTemplateColumns`: 2 from `sm`, 1
+  below, where ←/→ do nothing), never wrapping; ↑ from the top row goes
+  back to the field. Enter/Space add the focused match. Listbox with
+  roving `tabindex` and `aria-selected` following focus; the field is the
+  combobox (the scan box no longer is). A pick closes it and focuses the
+  new line's quantity (#549). Closing without a pick (Escape, ×, F2, or
+  F4/F8/F9/Alt keys, which close it first and then act) empties the scan
+  box and focuses it. Delete never removes a line from a match.
 - Parked tickets and Pending offline cash sales (#562): each list is one
   Tab stop (`useRovingList`, roving `tabindex`), the first item focused
   on open; ↑/↓ move (no wrap), Enter resumes / reconciles (with no
@@ -909,8 +923,9 @@ requestId}`. A 5xx never carries details or internals.
   found", "No item matching", or "Could not look up that code") selects the
   whole scan box text, so the next scan replaces it. Bursts from a quantity
   field (`qty-burst.ts`) and from the sale summary count as scans; the focus
-  then moves to the scan box. A typed miss keeps its text unselected; "N
-  items match…" is unchanged.
+  then moves to the scan box. A typed miss keeps its text unselected; a
+  scanned fragment with matches says "N items match…" and opens no
+  matches dialog (#572).
 - While a receipt shows, a stray Enter does nothing and a scan starts the
   next sale with that item.
 - Void Ticket asks first, with lines and units ("Void this ticket (2

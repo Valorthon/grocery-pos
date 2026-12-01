@@ -466,6 +466,47 @@ describe('SellerLayout sidebar (issue #26)', () => {
         expect(shortcutsListOpen.value).toBe(false);
     });
 
+    it('Alt+K over a register overlay closes it first, then opens the list (#572)', async () => {
+        media = stubMatchMedia(true);
+        signIn('u1');
+        await mountAt('/seller/register');
+        let top = true;
+        const close = vi.fn(async () => {
+            top = false;
+            await Promise.resolve();
+        });
+        useUIStore().registerOverlay = { isTop: () => top, close };
+
+        const event = new KeyboardEvent('keydown', {
+            key: 'k',
+            code: 'KeyK',
+            altKey: true,
+            bubbles: true,
+            cancelable: true,
+        });
+        (document.activeElement ?? document.body).dispatchEvent(event);
+        await flush();
+        expect(close).toHaveBeenCalledOnce();
+        expect(shortcutsListOpen.value).toBe(true);
+
+        // Not on top: nothing to close.
+        shortcutsListOpen.value = false;
+        await flush();
+        (document.activeElement ?? document.body).dispatchEvent(
+            new KeyboardEvent('keydown', {
+                key: 'k',
+                code: 'KeyK',
+                altKey: true,
+                bubbles: true,
+                cancelable: true,
+            }),
+        );
+        await flush();
+        expect(close).toHaveBeenCalledOnce();
+        useUIStore().registerOverlay = null;
+        shortcutsListOpen.value = false;
+    });
+
     it('the profile menu opens the keyboard shortcuts list (#557)', async () => {
         media = stubMatchMedia(true);
         signIn('u1');

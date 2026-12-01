@@ -1,4 +1,4 @@
-import { ref } from 'vue';
+import { ref, shallowRef } from 'vue';
 import { defineStore } from 'pinia';
 
 export enum Color {
@@ -80,12 +80,26 @@ export const REGISTER_TOAST_IDLE: RegisterToastState = {
 
 const keyOf = (color: Color, lines: string[]) => `${color}|${lines.join('\n')}`;
 
+/** The register's own overlay on top of the modal stack (#572). */
+export interface RegisterOverlay {
+    /** True while one of the register's overlays is the topmost modal. */
+    isTop: () => boolean;
+    /** Closes it; resolves once it is off the modal stack. */
+    close: () => Promise<void>;
+}
+
 export const useUIStore = defineStore('ui', () => {
     const toasts = ref<ToastMessage[]>([]);
     /** Set by SellerLayout while it is mounted (#85). */
     const toastPlacement = ref<ToastPlacement>('top-right');
     /** Set by the register while it is mounted (#85). */
     const registerToast = ref<RegisterToastState>({ ...REGISTER_TOAST_IDLE });
+    /**
+     * The register's own overlays (the tender sheet #26, the matches
+     * dialog #572), set by the register while it is mounted, so the
+     * layout's Alt keys work over them and close them first.
+     */
+    const registerOverlay = shallowRef<RegisterOverlay | null>(null);
     const timers = new Map<number, ReturnType<typeof setTimeout>>();
     /** When each on-screen toast was last queued (for TOAST_DEDUPE_MS). */
     const lastQueued = new Map<number, number>();
@@ -184,6 +198,7 @@ export const useUIStore = defineStore('ui', () => {
         toasts,
         toastPlacement,
         registerToast,
+        registerOverlay,
         queueMessage,
         dismiss,
         clear,
