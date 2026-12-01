@@ -48,14 +48,26 @@
             <div
                 v-else-if="matches.length === 0"
                 data-testid="search-empty"
-                class="py-4 text-center text-muted text-xs font-semibold"
+                role="status"
+                class="py-6 px-4 flex flex-col items-center gap-1 text-center rounded-card"
+                :class="
+                    term && settled
+                        ? 'bg-info-bg border border-info-border text-info-fg'
+                        : 'text-muted'
+                "
             >
-                <template v-if="!term">Type a name or code.</template>
-                <template v-else-if="settled">
-                    No item matching "{{ term }}". Check barcode number or
-                    search by name.
+                <template v-if="settled">
+                    <SearchX class="w-6 h-6" aria-hidden="true" />
+                    <span class="text-base font-bold">
+                        No products match "{{ term }}"
+                    </span>
+                    <span class="text-sm">
+                        Check the spelling or the barcode, or search by name.
+                    </span>
                 </template>
-                <template v-else>Searching…</template>
+                <template v-else>
+                    <span class="text-sm font-semibold">Searching…</span>
+                </template>
             </div>
             <div
                 v-else
@@ -127,7 +139,7 @@
  * field closes it and goes through the scan box's flow (`scan`).
  */
 import { nextTick, useTemplateRef, watch } from 'vue';
-import { AlertCircle, Search } from '@lucide/vue';
+import { AlertCircle, Search, SearchX } from '@lucide/vue';
 import { lowStockHint } from '@grocery-pos/contracts';
 import BaseModal from '@/components/ui/BaseModal.vue';
 import type { Match } from '@/components/User/Sales/product-search';

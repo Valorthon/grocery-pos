@@ -150,7 +150,8 @@
                     :locked="isTicketLocked"
                     :scan-feedback="scanFeedback"
                     :stock-warning="stockWarning"
-                    @submit="(scanned: boolean) => onScanSubmit(null, scanned)"
+                    :no-match="noMatch"
+                    @submit="onScanBoxSubmit"
                     @search-change="onSearchChange"
                     @clear="clearQuery"
                 />
@@ -454,7 +455,10 @@ import { useStickyFocus } from '@/composables/useStickyFocus';
 import { useIsLarge } from '@/composables/useMediaQuery';
 import { useTenderSheet } from '@/composables/useTenderSheet';
 import { useElementBox } from '@/composables/useElementBox';
-import { MATCHES_DELAY_MS } from '@/composables/scan-timing';
+import {
+    MATCHES_DELAY_MS,
+    MATCHES_PREFETCH_MS,
+} from '@/composables/scan-timing';
 import { useToastClearance } from '@/components/User/Sales/toast-clearance';
 import { useConfirm } from '@/composables/useConfirm';
 import {
@@ -549,6 +553,8 @@ const knownReorderLevel = new Map<string, number | undefined>();
 /** The register's lookups ask for the stock hint; other callers don't. */
 const STOCK_LOOKUP = { params: { withStock: true } };
 const stockWarning = ref<{ product: string; message: string } | null>(null);
+/** The typed text a settled live search found nothing for, shown under the box. */
+const noMatch = ref<string | null>(null);
 /** Low-stock hints per ticket line from the online lookup (#482). */
 const stockHints = ref<Record<string, string>>({});
 
@@ -1062,6 +1068,7 @@ watch(() => cartStore.remoteChanges, dismissUndo);
 // ---- Scanning
 
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
+let matchesGateTimer: ReturnType<typeof setTimeout> | undefined;
 let feedbackTimer: ReturnType<typeof setTimeout> | undefined;
 
 function currency(value: number): string {
@@ -1088,8 +1095,11 @@ function clearFeedback() {
 }
 
 function cancelPendingSearch() {
+    noMatch.value = null;
     if (searchTimer) clearTimeout(searchTimer);
     searchTimer = undefined;
+    if (matchesGateTimer) clearTimeout(matchesGateTimer);
+    matchesGateTimer = undefined;
 }
 
 /**
@@ -1198,22 +1208,33 @@ function onSearchChange() {
     const term = searchTerm.value;
     if (!term) {
         search.reset();
+        // Emptying the dialog's field closes it, back to the scan box.
+        if (matchesOpen.value) void onMatchesDismissed();
         return;
     }
-    // A pause in typing, never a scanner's burst (MATCHES_DELAY_MS >
-    // SCAN_KEY_INTERVAL_MS): Enter cancels it, and a match opens the
-    // dialog (#572).
+    // The search starts after a short pause (MATCHES_PREFETCH_MS); the
+    // dialog opens only after a pause no scanner's burst makes
+    // (MATCHES_DELAY_MS > SCAN_KEY_INTERVAL_MS) and once a match is back,
+    // whichever comes last. Enter cancels both (#572).
+    let gatePassed = false;
+    let found: Match[] | null = null;
+    const openIfReady = () => {
+        if (!gatePassed || !found || searchTerm.value !== term) return;
+        if (!canOpenMatches()) return;
+        if (found.length > 0) matchesOpen.value = true;
+        else noMatch.value = term;
+    };
     searchTimer = setTimeout(() => {
         searchTimer = undefined;
-        void search.search(term).then((found) => {
-            if (
-                found &&
-                found.length > 0 &&
-                searchTerm.value === term &&
-                canOpenMatches()
-            )
-                matchesOpen.value = true;
+        void search.search(term).then((result) => {
+            found = result;
+            openIfReady();
         });
+    }, MATCHES_PREFETCH_MS);
+    matchesGateTimer = setTimeout(() => {
+        matchesGateTimer = undefined;
+        gatePassed = true;
+        openIfReady();
     }, MATCHES_DELAY_MS);
 }
 
@@ -1264,6 +1285,18 @@ function refuseWhileUnweighed(): boolean {
     const qty = qtyEls.get(key);
     qty?.focus();
     return true;
+}
+
+/**
+ * A scanner burst after typed text (#576): only the burst's barcode is
+ * scanned; the text before it is dropped.
+ */
+function onScanBoxSubmit(scanned: boolean, code: string | null) {
+    if (scanned && code && searchQuery.value.trim() !== code) {
+        cancelPendingSearch();
+        searchQuery.value = code;
+    }
+    void onScanSubmit(null, scanned);
 }
 
 async function onScanSubmit(source: Element | null = null, scanned = false) {
@@ -1706,6 +1739,10 @@ const checkout = useSaleCheckout({
 
 /** True while `POST /sales` is in flight: the ticket cannot be edited. */
 const isTicketLocked = computed(() => cartStore.locked);
+// The no-match note goes once the ticket locks or a modal opens (#576).
+watch([isTicketLocked, anyModalOpen], ([locked, modal]) => {
+    if (locked || modal) noMatch.value = null;
+});
 
 // Nothing on the ticket may be undone or typed over once it is being sold.
 watch(isTicketLocked, (locked) => {

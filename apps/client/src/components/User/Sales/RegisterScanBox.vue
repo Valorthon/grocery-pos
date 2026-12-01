@@ -62,6 +62,19 @@
     -->
     <div role="status" aria-live="polite" data-testid="scan-status">
         <div
+            v-if="noMatch"
+            class="mt-2.5 p-2.5 rounded-card flex items-start gap-2 text-sm bg-info-bg border border-info-border text-info-fg"
+            data-testid="no-match"
+        >
+            <SearchX class="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>
+                <span class="font-bold">No products match "{{ noMatch }}"</span>
+                <span class="block text-xs">
+                    Check the spelling or the barcode, or search by name.
+                </span>
+            </span>
+        </div>
+        <div
             v-if="scanFeedback?.type === 'success'"
             class="mt-2.5 p-2.5 rounded-card flex items-center gap-2 text-sm font-bold bg-success-bg border border-success-border text-success-fg"
         >
@@ -96,6 +109,7 @@
 import { useTemplateRef } from 'vue';
 import {
     AlertCircle,
+    SearchX,
     Barcode,
     CheckCircle2,
     TriangleAlert,
@@ -104,17 +118,23 @@ import {
 import KeyHint from '@/components/ui/KeyHint.vue';
 import { REGISTER_KEYS } from '@/composables/useRegisterShortcuts';
 import { SCAN_KEY_INTERVAL_MS } from '@/composables/scan-timing';
+import { isScannedCode } from './qty-burst';
 
 defineProps<{
     locked: boolean;
     scanFeedback: { type: 'success' | 'error'; message: string } | null;
     /** Non-blocking: a line asks for more than the known stock (#422). */
     stockWarning?: { message: string } | null;
+    /** A live search found nothing for this typed text. */
+    noMatch?: string | null;
 }>();
 const query = defineModel<string>({ required: true });
 const emit = defineEmits<{
-    /** `scanned`: a scanner burst ended with this Enter (#545). */
-    submit: [scanned: boolean];
+    /**
+     * `scanned`: a scanner burst ended with this Enter (#545). `code`:
+     * the burst's own digits when they are a valid barcode (#576).
+     */
+    submit: [scanned: boolean, code: string | null];
     'search-change': [];
     clear: [];
 }>();
@@ -124,6 +144,10 @@ const emit = defineEmits<{
  * SCAN_KEY_INTERVAL_MS after the previous key, then Enter as fast.
  */
 let run = 0;
+/** The digits of the current run, in key order (#576). */
+let digits = '';
+/** The digits of the burst the last Enter ended. */
+let burstDigits = '';
 let last = 0;
 let scanned = false;
 /** When the burst's Enter came: its submit must follow at once. */
@@ -135,24 +159,46 @@ function trackBurst(event: KeyboardEvent) {
     const fast = now - last <= SCAN_KEY_INTERVAL_MS;
     if (event.key === 'Enter') {
         scanned = run >= 8 && fast;
+        burstDigits = scanned ? digits : '';
         enterAt = now;
         run = 0;
+        digits = '';
         return;
     }
     scanned = false;
     if (/^\d$/.test(event.key) && !event.isComposing) {
         run = fast ? run + 1 : 1;
+        digits = run === 1 ? event.key : digits + event.key;
     } else {
         run = 0;
+        digits = '';
     }
     last = now;
+}
+
+/**
+ * The text ends in the burst's digits and no other digit comes right
+ * before them: a slow wedge pausing mid-scan restarts the run, so a
+ * digit there means the run is only the tail of the code (#576).
+ */
+function endsWithWholeBurst(text: string, code: string): boolean {
+    if (!text.endsWith(code)) return false;
+    const before = text.slice(0, text.length - code.length);
+    return !/\d$/.test(before);
 }
 
 function onSubmit() {
     const wasScanned =
         scanned && performance.now() - enterAt <= SCAN_KEY_INTERVAL_MS;
     scanned = false;
-    emit('submit', wasScanned);
+    const code =
+        wasScanned &&
+        isScannedCode(burstDigits) &&
+        endsWithWholeBurst(query.value.trimEnd(), burstDigits)
+            ? burstDigits
+            : null;
+    burstDigits = '';
+    emit('submit', wasScanned, code);
 }
 
 const input = useTemplateRef<HTMLInputElement>('input');

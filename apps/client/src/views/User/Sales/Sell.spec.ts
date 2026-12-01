@@ -20,6 +20,7 @@ import { anyModalOpen } from '@/components/ui/modal-stack';
 import { REGISTER_TOAST_IDLE, useUIStore } from '@/stores/ui';
 import {
     MATCHES_DELAY_MS,
+    MATCHES_PREFETCH_MS,
     SCAN_KEY_INTERVAL_MS,
 } from '@/composables/scan-timing';
 import Sell from './Sell.vue';
@@ -3935,20 +3936,69 @@ describe('Sell a scanned miss selects the code (#545)', () => {
         expect(selectedAll()).toBe(false);
     });
 
-    it('selects the whole text, a leftover * included', async () => {
+    it('a valid scan after typed text drops the text (#576)', async () => {
         serveMissing();
         mount();
         input().value = '12*';
         input().dispatchEvent(new Event('input'));
         await vi.advanceTimersByTimeAsync(1000);
         await wedge(UNKNOWN, 20);
-        expect(text('scan-alert')).toContain('No item matching');
-        expect(input().value).toBe(`12*${UNKNOWN}`);
+        expect(text('scan-alert')).toContain(`Barcode "${UNKNOWN}" not found`);
+        expect(input().value).toBe(UNKNOWN);
         expect(selectedAll()).toBe(true);
 
         input().value = '';
         await wedge(MILK.EAN, 20);
         expect(cartNames()).toEqual(['1x milk']);
+    });
+
+    it('typed text then a burst of a known code adds it, box empty (#576)', async () => {
+        serveMissing();
+        mount();
+        input().value = 'xyz';
+        input().dispatchEvent(new Event('input'));
+        await vi.advanceTimersByTimeAsync(1000);
+        await flush();
+        await wedge(MILK.EAN, 20);
+        expect(lookups()[lookups().length - 1]).toBe(`/products/${MILK.EAN}`);
+        expect(cartNames()).toEqual(['1x milk']);
+        expect(input().value).toBe('');
+        expect(document.querySelector('[data-testid="no-match"]')).toBeNull();
+    });
+
+    it('typed text then an invalid-check-digit burst is a scanned miss (#576)', async () => {
+        serveMissing();
+        mount();
+        const bad = `${UNKNOWN.slice(0, 12)}${(Number(UNKNOWN[12]) + 1) % 10}`;
+        input().value = 'mi';
+        input().dispatchEvent(new Event('input'));
+        await vi.advanceTimersByTimeAsync(1000);
+        await wedge(bad, 20);
+        expect(text('scan-alert')).toContain('No item matching');
+        expect(input().value).toBe(`mi${bad}`);
+        expect(selectedAll()).toBe(true);
+        expect(cartNames()).toEqual([]);
+    });
+
+    it('a slow wedge pause mid-scan looks up the whole code, not its tail (#576)', async () => {
+        // 10009 + 12345007: the 8-digit tail is a valid EAN-8 itself.
+        const FULL = '1000912345007';
+        serveMissing();
+        mount();
+        input().focus();
+        for (const k of FULL.slice(0, 5)) {
+            input().dispatchEvent(
+                new KeyboardEvent('keydown', { key: k, bubbles: true }),
+            );
+            input().value += k;
+            input().dispatchEvent(new Event('input'));
+            await vi.advanceTimersByTimeAsync(20);
+        }
+        await vi.advanceTimersByTimeAsync(300);
+        await wedge(FULL.slice(5), 20);
+        expect(lookups()).toContain(`/products/${FULL}`);
+        expect(lookups()).not.toContain(`/products/${FULL.slice(5)}`);
+        expect(text('scan-alert')).toContain(`Barcode "${FULL}" not found`);
     });
 
     it('forgets a burst whose Enter brought no submit', async () => {
@@ -4379,6 +4429,104 @@ describe('Sell matches dialog (#572)', () => {
 
     it('waits longer than a scanner key gap', () => {
         expect(MATCHES_DELAY_MS).toBeGreaterThan(SCAN_KEY_INTERVAL_MS);
+    });
+
+    it('says so under the box when a pause in typing finds nothing', async () => {
+        serve((name) => Promise.resolve(name === 'mi' ? [MILK] : []));
+        mount();
+        input().focus();
+        input().value = '123';
+        input().dispatchEvent(new Event('input'));
+        await vi.advanceTimersByTimeAsync(MATCHES_DELAY_MS - 1);
+        await flush();
+        expect(document.querySelector('[data-testid="no-match"]')).toBeNull();
+        await vi.advanceTimersByTimeAsync(1);
+        await flush();
+        expect(matchesOpen()).toBe(false);
+        const note = document.querySelector('[data-testid="no-match"]');
+        expect(note?.textContent).toContain('No products match "123"');
+        expect(note?.closest('[role="status"]')).not.toBeNull();
+
+        input().value = 'mi';
+        input().dispatchEvent(new Event('input'));
+        await flush();
+        expect(document.querySelector('[data-testid="no-match"]')).toBeNull();
+    });
+
+    it('hides the no-match note while the ticket is locked', async () => {
+        serve(() => Promise.resolve([]));
+        mount();
+        input().focus();
+        input().value = '123';
+        input().dispatchEvent(new Event('input'));
+        await vi.advanceTimersByTimeAsync(MATCHES_DELAY_MS);
+        await flush();
+        expect(
+            document.querySelector('[data-testid="no-match"]'),
+        ).not.toBeNull();
+        useCartStore().lock();
+        await flush();
+        expect(document.querySelector('[data-testid="no-match"]')).toBeNull();
+    });
+
+    it('a typed Enter while the early search is in flight acts as Enter only', async () => {
+        let answer: (rows: unknown[]) => void = () => {};
+        serve(
+            () =>
+                new Promise<unknown[]>((resolve) => {
+                    answer = resolve;
+                }),
+        );
+        mount();
+        input().focus();
+        input().value = 'zz';
+        input().dispatchEvent(new Event('input'));
+        await vi.advanceTimersByTimeAsync(MATCHES_PREFETCH_MS + 20);
+        await pressEnter();
+        answer([]);
+        await vi.advanceTimersByTimeAsync(MATCHES_DELAY_MS * 2);
+        await flush();
+        expect(matchesOpen()).toBe(false);
+        expect(document.querySelector('[data-testid="no-match"]')).toBeNull();
+        expect(text('scan-alert')).toContain('No item matching');
+    });
+
+    it('closes when its field is emptied, focusing the scan box', async () => {
+        serve(() => Promise.resolve([MILK, MINTS]));
+        mount();
+        input().focus();
+        await type('mi');
+        expect(matchesOpen()).toBe(true);
+        const field = matchesField()!;
+        field.value = '';
+        field.dispatchEvent(new Event('input'));
+        await flush();
+        expect(matchesOpen()).toBe(false);
+        expect(input().value).toBe('');
+        expect(document.activeElement).toBe(input());
+    });
+
+    it('starts the search before the dialog may open', async () => {
+        expect(MATCHES_PREFETCH_MS).toBeLessThan(MATCHES_DELAY_MS);
+        const asked: string[] = [];
+        serve((name) => {
+            asked.push(name);
+            return Promise.resolve([MILK, MINTS]);
+        });
+        mount();
+        input().focus();
+        input().value = 'mi';
+        input().dispatchEvent(new Event('input'));
+        await vi.advanceTimersByTimeAsync(MATCHES_PREFETCH_MS);
+        await flush();
+        expect(asked).toEqual(['mi']);
+        expect(matchesOpen()).toBe(false);
+        await vi.advanceTimersByTimeAsync(
+            MATCHES_DELAY_MS - MATCHES_PREFETCH_MS,
+        );
+        await flush();
+        expect(matchesOpen()).toBe(true);
+        expect(asked).toEqual(['mi']);
     });
 
     it('opens after a pause in typing, with the text in its focused field', async () => {
