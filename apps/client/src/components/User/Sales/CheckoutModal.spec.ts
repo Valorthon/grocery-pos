@@ -519,6 +519,29 @@ describe('CheckoutModal', () => {
             ).toBe('F6');
         });
 
+        it('selects Split from Cash with F6 or the radio (#571)', async () => {
+            mount(vi.fn());
+            await flush();
+            expect(radio(PaymentType.CASH).getAttribute('aria-checked')).toBe(
+                'true',
+            );
+            amountInput().focus();
+            expect(key(amountInput(), 'F6').defaultPrevented).toBe(true);
+            await flush();
+            expect(radio(PaymentType.SPLIT).getAttribute('aria-checked')).toBe(
+                'true',
+            );
+
+            radio(PaymentType.CASH).click();
+            await flush();
+            radio(PaymentType.SPLIT).click();
+            await flush();
+            expect(radio(PaymentType.SPLIT).getAttribute('aria-checked')).toBe(
+                'true',
+            );
+            expect(splitInput()).not.toBeNull();
+        });
+
         it('moves and selects with ←/→, without wrapping', async () => {
             mount(vi.fn());
             await flush();

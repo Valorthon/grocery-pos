@@ -196,18 +196,6 @@
             <ArrowRight class="w-4 h-4 ml-1" aria-hidden="true" />
             <KeyHint>{{ REGISTER_KEYS.CHARGE }}</KeyHint>
         </button>
-
-        <div class="grid grid-cols-1 gap-2">
-            <button
-                type="button"
-                class="min-h-11 py-2.5 px-2 bg-surface hover:bg-paper border border-line-strong rounded-control text-xs font-bold text-ink disabled:opacity-40 flex items-center justify-center gap-1 transition-colors active:scale-[0.98] focus-ring"
-                :disabled="!canCheckout || locked"
-                @click="emit('checkout', PaymentType.SPLIT)"
-            >
-                <Split class="w-3.5 h-3.5 text-leaf-600" aria-hidden="true" />
-                <span>Split Payment</span>
-            </button>
-        </div>
     </div>
 </template>
 
@@ -218,7 +206,7 @@
  * all state; the fields are exposed for its focus moves (F8, F9).
  */
 import { useTemplateRef } from 'vue';
-import { ArrowRight, CreditCard, Percent, Split, X } from '@lucide/vue';
+import { ArrowRight, CreditCard, Percent, X } from '@lucide/vue';
 import {
     DiscountType,
     PaymentType,
