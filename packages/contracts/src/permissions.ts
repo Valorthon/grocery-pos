@@ -288,7 +288,7 @@ export const PERMISSIONS: Permission[] = [
         pages: ['Shifts'],
     },
     {
-        label: 'View product list',
+        label: 'View products',
         roles: [Role.Restocker, Role.Adjuster],
         routes: ['GET /products'],
         pages: ['Products'],
