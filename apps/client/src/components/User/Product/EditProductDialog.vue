@@ -291,7 +291,7 @@ const dirty = computed(() => {
     const p = props.product;
     return (
         normalizeProductName(name.value) !== p.name ||
-        category.value !== p.category ||
+        (category.value ?? null) !== (p.category ?? null) ||
         tracksExpiry.value !== (p.tracksExpiry ?? false) ||
         (admin && price.value !== (p.price / 100).toFixed(2)) ||
         reorderLevel.value !== quantityInput(reorderLevelOf(p), p.unit) ||
@@ -341,7 +341,7 @@ async function save() {
             reorderQuantity: quantity,
         }),
         ...(nameChanged && { name: normalized }),
-        ...(category.value !== props.product.category && {
+        ...((category.value ?? null) !== (props.product.category ?? null) && {
             category: category.value ?? null,
         }),
         ...(admin &&

@@ -112,7 +112,7 @@
             :aria-labelledby="`${uid}-tab-batches`"
             data-testid="panel-batches"
         >
-            <ProductBatches :product="product" />
+            <ProductBatches :product="product" :before-leave="mayLeave" />
         </div>
         <ConfirmDialog :request="request" @answer="answer" />
     </BaseModal>
@@ -192,22 +192,27 @@ function onTabKey(event: KeyboardEvent) {
 const { request, confirm, answer } = useConfirm();
 let saved = false;
 let asking = false;
+/**
+ * True when nothing unsaved would be lost, or the user chose Discard;
+ * Keep editing returns to Details. Closing and leaving the page (a batch
+ * Write off) both ask through it.
+ */
+async function mayLeave(): Promise<boolean> {
+    if (saved || !details.value?.dirty) return true;
+    asking = true;
+    const discard = await confirm({
+        title: 'Discard changes?',
+        message: `Your changes to ${props.product.name} are not saved.`,
+        confirmLabel: 'Discard',
+        cancelLabel: 'Keep editing',
+        danger: true,
+    }).finally(() => (asking = false));
+    if (!discard) select('details');
+    return discard;
+}
 async function requestClose() {
     if (saved || saving.value || asking) return;
-    if (!saved && details.value?.dirty) {
-        asking = true;
-        const discard = await confirm({
-            title: 'Discard changes?',
-            message: `Your changes to ${props.product.name} are not saved.`,
-            confirmLabel: 'Discard',
-            cancelLabel: 'Keep editing',
-            danger: true,
-        }).finally(() => (asking = false));
-        if (!discard) {
-            select('details');
-            return;
-        }
-    }
+    if (!(await mayLeave())) return;
     emit('close');
 }
 /** A successful save closes the panel; nothing is left to discard. */

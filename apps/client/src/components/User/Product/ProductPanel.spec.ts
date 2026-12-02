@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type App, createApp, h } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
-import { click, field, flush, type } from '@/testing/form-dom';
+import { click, field, flush, selectField, type } from '@/testing/form-dom';
 import { Role, type ProductView } from '@grocery-pos/contracts';
 import { useAuthStore } from '@/stores/auth';
 import ProductPanel from './ProductPanel.vue';
@@ -9,6 +9,11 @@ import type { ProductPanelTab } from './product-panel';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), patch: vi.fn() }));
 vi.mock('@/axios', () => ({ default: api }));
+const push = vi.hoisted(() => vi.fn());
+vi.mock('vue-router', async (original) => ({
+    ...(await original<typeof import('vue-router')>()),
+    useRouter: () => ({ push }),
+}));
 
 let app: App | null = null;
 const closed = vi.fn();
@@ -32,28 +37,33 @@ async function mount(
         Promise.resolve({
             data: url.endsWith('/movements/integrity')
                 ? { stock: 4, movementTotal: 4, matches: true }
-                : url === '/suppliers/costs'
-                  ? []
-                  : url === '/inventories/batches'
-                    ? {
-                          data: [
-                              {
-                                  _id: 'b00000001',
-                                  product: {
-                                      _id: 'p1',
-                                      name: 'RICE',
-                                      EAN: '4006381333931',
-                                  },
-                                  receivedQty: 10,
-                                  remainingQty: 4,
-                                  batchNo: 'LOT-7',
-                                  expiryDate: '2026-12-20',
-                                  daysLeft: 18,
-                              },
-                          ],
-                          totalItems: 1,
-                      }
-                    : { data: [], totalItems: 0 },
+                : url === '/categories'
+                  ? {
+                        data: [{ _id: 'c1', name: 'GRAINS', isActive: true }],
+                        totalItems: 1,
+                    }
+                  : url === '/suppliers/costs'
+                    ? []
+                    : url === '/inventories/batches'
+                      ? {
+                            data: [
+                                {
+                                    _id: 'b00000001',
+                                    product: {
+                                        _id: 'p1',
+                                        name: 'RICE',
+                                        EAN: '4006381333931',
+                                    },
+                                    receivedQty: 10,
+                                    remainingQty: 4,
+                                    batchNo: 'LOT-7',
+                                    expiryDate: '2026-12-20',
+                                    daysLeft: 18,
+                                },
+                            ],
+                            totalItems: 1,
+                        }
+                      : { data: [], totalItems: 0 },
         }),
     );
     const pinia = createPinia();
@@ -224,5 +234,71 @@ describe('product panel (#582)', () => {
         expect(saved).toHaveBeenCalledTimes(1);
         expect(closed).toHaveBeenCalledTimes(1);
         expect(document.body.textContent).not.toContain('Discard changes?');
+    });
+
+    it('asks before a batch Write off leaves unsaved Details edits', async () => {
+        await mount({ roles: [Role.Admin], product: { tracksExpiry: true } });
+        await type('Product name', 'brown rice');
+        tab('batches').click();
+        await flush();
+        const writeOff = async () => {
+            document
+                .querySelector<HTMLElement>(
+                    'button[aria-label^="Actions for"]',
+                )!
+                .click();
+            await flush();
+            [...document.querySelectorAll<HTMLElement>('[role=menuitem]')]
+                .find((b) => b.textContent?.trim() === 'Write off')!
+                .click();
+            await flush();
+        };
+        await writeOff();
+        expect(document.body.textContent).toContain('Discard changes?');
+        await click('Keep editing');
+        expect(push).not.toHaveBeenCalled();
+        expect(selected()).toBe('tab-details');
+        expect(field('Product name').value).toBe('brown rice');
+        tab('batches').click();
+        await flush();
+        await writeOff();
+        await click('Discard');
+        expect(push).toHaveBeenCalledWith({ name: 'Adjustments/Add' });
+    });
+
+    it('treats a category picked and set back to Uncategorized as unchanged', async () => {
+        api.patch.mockResolvedValue({ data: null });
+        await mount();
+        const select = selectField('Category');
+        const pick = async (value: string) => {
+            select.value = value;
+            select.dispatchEvent(new Event('change'));
+            await flush();
+        };
+        await pick('c1');
+        await pick('');
+        document
+            .querySelector<HTMLElement>('button[aria-label="Close"]')!
+            .click();
+        await flush();
+        expect(document.body.textContent).not.toContain('Discard changes?');
+        expect(closed).toHaveBeenCalledTimes(1);
+    });
+
+    it('sends no category when it is back to Uncategorized', async () => {
+        api.patch.mockResolvedValue({ data: null });
+        await mount();
+        const select = selectField('Category');
+        select.value = 'c1';
+        select.dispatchEvent(new Event('change'));
+        await flush();
+        select.value = '';
+        select.dispatchEvent(new Event('change'));
+        await flush();
+        await type('Product name', 'brown rice');
+        await click('Save');
+        expect(api.patch).toHaveBeenCalledWith('/products', {
+            updates: [{ product: 'p1', update: { name: 'BROWN RICE' } }],
+        });
     });
 });

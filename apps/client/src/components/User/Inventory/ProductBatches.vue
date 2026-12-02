@@ -104,8 +104,14 @@ import { PackageSearch } from '@lucide/vue';
 import { useAuthStore } from '@/stores/auth';
 import { useAdjustmentPrefillStore } from '@/stores/adjustmentPrefill';
 import { useSettingsStore } from '@/stores/settings';
+// A plain Previous/Next pager, like StockHistory's, rather than
+// BaseTable's #20 pager: a modal tab has no page-size choice or URL state.
 const LIMIT = 25;
-const props = defineProps<{ product: Pick<ProductView, '_id' | 'unit'> }>();
+const props = defineProps<{
+    product: Pick<ProductView, '_id' | 'unit'>;
+    /** Asked before Write off leaves the page (the panel's unsaved edits). */
+    beforeLeave?: () => Promise<boolean>;
+}>();
 const auth = useAuthStore(),
     router = useRouter(),
     prefill = useAdjustmentPrefillStore(),
@@ -151,8 +157,9 @@ function batchStatus(batch: InventoryBatchView): BatchStatus {
     return batch.daysLeft <= settings.settings.expiryAlertDays ? 'soon' : 'ok';
 }
 async function writeOff(batch: InventoryBatchView) {
-    if (canAdjust.value && prefill.prepare(batch))
-        await router.push({ name: 'Adjustments/Add' });
+    if (!canAdjust.value) return;
+    if (props.beforeLeave && !(await props.beforeLeave())) return;
+    if (prefill.prepare(batch)) await router.push({ name: 'Adjustments/Add' });
 }
 let generation = 0;
 onBeforeUnmount(() => generation++);
