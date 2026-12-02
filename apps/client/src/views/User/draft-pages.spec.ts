@@ -75,7 +75,7 @@ const cases: [string, PageCase][] = [
             list: 'Products',
             saveLabel: 'Save All',
             emptyMessage: 'No products to save',
-            emptyState: 'No new products added yet. Click "Add Product"',
+            emptyState: 'No new products added yet. Click "Add product"',
             // Auto-generated barcodes: both EANs are ''.
             draft: (name) => ({
                 EAN: '',
@@ -114,7 +114,7 @@ const cases: [string, PageCase][] = [
             saveLabel: 'Save',
             dialogTitle: 'Save Adjustment Info',
             emptyMessage: 'No adjustments to save',
-            emptyState: 'No adjustments added yet. Click "Adjust Stock"',
+            emptyState: 'No adjustments added yet. Click "Add line"',
             // Two lines for the same product.
             draft: (name) => ({
                 EAN: '4006381333931',
@@ -225,7 +225,7 @@ async function press(text: string) {
 
 async function addDraft(c: PageCase, name: string) {
     nextDraft.value = c.draft(name);
-    // "Add Product" or "Adjust Stock": the page's first button.
+    // "Add product", "Add Product" (restock) or "Add line": the page's first button.
     buttons()[0].click();
     await flush();
     await press('Stub submit');
@@ -842,7 +842,7 @@ describe('products Save All (issue #19)', () => {
         // Busy: the spinner replaces the label and the button is disabled.
         expect(saveAll.disabled).toBe(true);
         expect(button('Clear Drafts').disabled).toBe(true);
-        expect(button('Add Product').disabled).toBe(true);
+        expect(button('Add product').disabled).toBe(true);
         saveAll.click();
         await flush();
         expect(api.post).toHaveBeenCalledTimes(1);

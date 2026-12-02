@@ -3,7 +3,7 @@
         <template #actions>
             <BaseButton size="sm" @click="openAddDialog">
                 <Plus class="w-4 h-4" />
-                Adjust Stock
+                Add line
             </BaseButton>
             <BaseButton size="sm" variant="outline" @click="openSaveDialog">
                 <Save class="w-4 h-4" />
@@ -44,7 +44,7 @@
                 :hint="
                     items.length
                         ? 'No draft matches the search.'
-                        : 'No adjustments added yet. Click &quot;Adjust Stock&quot; to start.'
+                        : 'No adjustments added yet. Click &quot;Add line&quot; to start.'
                 "
             >
                 <template #icon><SlidersHorizontal class="w-6 h-6" /></template>
