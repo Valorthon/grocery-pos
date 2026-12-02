@@ -97,87 +97,68 @@
                         </button>
                     </div>
 
-                    <nav class="px-3 pb-3 space-y-0.5">
-                        <template
-                            v-for="section in sections"
-                            :key="section.title"
+                    <!-- Six entries, no group headings (#580). -->
+                    <nav class="px-3 py-3 space-y-0.5">
+                        <!--
+                            Real links (#143): a modified or middle click
+                            opens a new tab; a plain one goes through the
+                            router, and its guards.
+                        -->
+                        <RouterLink
+                            v-for="item in items"
+                            v-slot="{ href, navigate }"
+                            :key="item.key"
+                            :to="item.to"
+                            custom
                         >
-                            <div
-                                v-if="
-                                    !rail &&
-                                    section.items.some((i) => i.visible)
+                            <a
+                                v-show="item.visible"
+                                :href="href"
+                                class="w-full flex items-center rounded-xl transition-all group relative focus-ring-inverse"
+                                :class="[
+                                    rail
+                                        ? 'justify-center p-3'
+                                        : 'justify-between min-h-11 px-3.5 py-2.5',
+                                    isActive(item.key)
+                                        ? 'bg-leaf-700 text-white font-bold'
+                                        : 'text-leaf-100 hover:bg-leaf-800 hover:text-white font-semibold',
+                                ]"
+                                :title="rail ? item.title : undefined"
+                                :aria-label="rail ? item.title : undefined"
+                                :aria-current="
+                                    isActive(item.key) ? 'page' : undefined
                                 "
-                                class="px-3 pt-4 pb-1.5 text-xs font-bold uppercase tracking-wider text-leaf-300"
+                                :data-testid="`nav-${item.key}`"
+                                @click="follow($event, navigate)"
                             >
-                                {{ section.title }}
-                            </div>
-                            <!--
-                                Real links (#143): a modified or middle
-                                click opens a new tab; a plain one goes
-                                through the router, and its guards.
-                            -->
-                            <RouterLink
-                                v-for="item in section.items"
-                                v-slot="{ href, navigate }"
-                                :key="item.name"
-                                :to="target(item.name)"
-                                custom
-                            >
-                                <a
-                                    v-show="item.visible"
-                                    :href="href"
-                                    class="w-full flex items-center rounded-xl transition-all group relative focus-ring-inverse"
-                                    :class="[
-                                        rail
-                                            ? 'justify-center p-3'
-                                            : 'justify-between min-h-11 px-3.5 py-2.5',
-                                        isActive(item.name)
-                                            ? 'bg-leaf-700 text-white font-bold'
-                                            : 'text-leaf-100 hover:bg-leaf-800 hover:text-white font-semibold',
-                                    ]"
-                                    :title="rail ? item.title : undefined"
-                                    :aria-label="rail ? item.title : undefined"
-                                    :aria-current="
-                                        isActive(item.name) ? 'page' : undefined
-                                    "
-                                    @click="follow($event, navigate)"
-                                >
-                                    <div
-                                        class="flex items-center gap-3 min-w-0"
+                                <div class="flex items-center gap-3 min-w-0">
+                                    <component
+                                        :is="item.icon"
+                                        class="w-5 h-5 shrink-0"
+                                        :class="
+                                            isActive(item.key)
+                                                ? 'text-white'
+                                                : 'text-leaf-300 group-hover:text-white'
+                                        "
+                                    />
+                                    <RailLabel
+                                        v-if="rail"
+                                        :label="item.title"
+                                    />
+                                    <span
+                                        v-if="!rail"
+                                        class="text-sm block truncate"
+                                        >{{ item.title }}</span
                                     >
-                                        <component
-                                            :is="item.icon"
-                                            class="w-5 h-5 shrink-0"
-                                            :class="
-                                                isActive(item.name)
-                                                    ? 'text-white'
-                                                    : 'text-leaf-300 group-hover:text-white'
-                                            "
-                                        />
-                                        <RailLabel
-                                            v-if="rail"
-                                            :label="item.title"
-                                        />
-                                        <span
-                                            v-if="!rail"
-                                            class="text-sm block truncate"
-                                            >{{ item.title }}</span
-                                        >
-                                        <span
-                                            v-if="
-                                                item.name === 'LowStock' &&
-                                                !rail
-                                            "
-                                            class="rounded-full bg-danger-bg px-2 py-0.5 text-xs font-bold text-danger-fg num"
-                                            aria-label="Low stock count"
-                                            >{{
-                                                stockAlerts.count ?? '?'
-                                            }}</span
-                                        >
-                                    </div>
-                                </a>
-                            </RouterLink>
-                        </template>
+                                    <span
+                                        v-if="item.key === 'products' && !rail"
+                                        class="rounded-full bg-danger-bg px-2 py-0.5 text-xs font-bold text-danger-fg num"
+                                        aria-label="Low stock count"
+                                        >{{ stockAlerts.count ?? '?' }}</span
+                                    >
+                                </div>
+                            </a>
+                        </RouterLink>
                     </nav>
                     <div
                         v-if="canViewInventory && stockAlerts.error && !rail"
@@ -207,33 +188,32 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, useTemplateRef, watch } from 'vue';
-import { RouterLink, type RouteLocationRaw, useRoute } from 'vue-router';
+import { type Component, computed, ref, useTemplateRef, watch } from 'vue';
 import {
-    ChartColumn,
-    ClipboardCheck,
-    ClipboardList,
-    Clock,
+    RouterLink,
+    type RouteLocationRaw,
+    useRoute,
+    useRouter,
+} from 'vue-router';
+import {
     LayoutDashboard,
-    Package,
-    PackagePlus,
     PanelLeftClose,
     Receipt,
-    ScrollText,
-    Settings,
     Shield,
     SlidersHorizontal,
     Store,
     Tag,
-    Tags,
-    TriangleAlert,
     Truck,
-    Users,
     X,
 } from '@lucide/vue';
 import { useStockAlertsStore } from '@/stores/stockAlerts';
 import { useAuthStore, Role } from '@/stores/auth';
-import { canViewDashboard } from '@/router/access';
+import {
+    canOpenRoute,
+    canViewDashboard,
+    type RouteAccessMeta,
+} from '@/router/access';
+import { ADMIN_SECTIONS, type SectionKey } from '@/router/sections';
 import UserProfileMenu from '@/components/User/Sales/UserProfileMenu.vue';
 import RailLabel from '@/components/ui/RailLabel.vue';
 import { useIsLarge } from '@/composables/useMediaQuery';
@@ -245,6 +225,7 @@ const props = defineProps<{ modelValue: boolean }>();
 const emit = defineEmits<{ (e: 'update:modelValue', value: boolean): void }>();
 
 const route = useRoute();
+const router = useRouter();
 const authStore = useAuthStore();
 
 const aside = useTemplateRef<HTMLElement>('aside');
@@ -291,159 +272,46 @@ watch(
     },
     { immediate: true },
 );
-const canViewRestocks = computed(
-    () => authStore.hasRole(Role.Restocker) || authStore.isAdmin,
-);
-const canViewAdjustments = computed(
-    () => authStore.hasRole(Role.Adjuster) || authStore.isAdmin,
-);
-const canViewUsers = computed(
-    () => authStore.hasRole(Role.UserManager) || authStore.isAdmin,
-);
+const ICONS: Record<SectionKey, Component> = {
+    sales: Receipt,
+    products: Tag,
+    purchasing: Truck,
+    'stock-corrections': SlidersHorizontal,
+    manage: Shield,
+};
 
-/** Grouped by task (#160); who sees an entry is unchanged. */
-const sections = computed(() => [
-    {
-        title: 'Overview',
-        items: [
-            {
-                name: 'Dashboard',
-                title: 'Dashboard',
-                icon: LayoutDashboard,
-                visible: canViewDashboard(authStore.user?.roles ?? []),
-            },
-        ],
-    },
-    {
-        title: 'Sales',
-        items: [
-            {
-                name: 'SalesHistory',
-                title: 'Sales History',
-                icon: Receipt,
-                visible: authStore.isAdmin,
-            },
-            {
-                name: 'Shifts',
-                title: 'Shifts',
-                icon: Clock,
-                visible: authStore.isAdmin,
-            },
-            {
-                name: 'Reports',
-                title: 'Sales Reports',
-                icon: ChartColumn,
-                visible: authStore.isAdmin,
-            },
-        ],
-    },
-    {
-        title: 'Stock',
-        items: [
-            {
-                name: 'Products',
-                title: 'Product List',
-                icon: Tag,
-                visible: canViewProducts.value,
-            },
-            {
-                name: 'Inventories',
-                title: 'Inventory',
-                icon: Package,
-                visible: canViewInventory.value,
-            },
-            {
-                name: 'LowStock',
-                title: 'Low Stock',
-                icon: TriangleAlert,
-                visible: canViewInventory.value,
-            },
-            {
-                name: 'StockCounts',
-                title: 'Stock Counts',
-                icon: ClipboardCheck,
-                visible: canViewAdjustments.value,
-            },
-            {
-                name: 'Adjustments',
-                title: 'Adjustment History',
-                icon: SlidersHorizontal,
-                visible: canViewAdjustments.value,
-            },
-        ],
-    },
-    {
-        title: 'Purchasing',
-        items: [
-            {
-                name: 'PurchaseOrders',
-                title: 'Purchase Orders',
-                icon: ClipboardList,
-                visible: canViewRestocks.value,
-            },
-            {
-                name: 'Restocks',
-                title: 'Restock History',
-                icon: PackagePlus,
-                visible: canViewRestocks.value,
-            },
-            {
-                name: 'Suppliers',
-                title: 'Suppliers',
-                icon: Truck,
-                visible: canViewRestocks.value,
-            },
-            {
-                name: 'Categories',
-                title: 'Categories',
-                icon: Tags,
-                visible: authStore.isAdmin,
-            },
-        ],
-    },
-    {
-        title: 'Admin',
-        items: [
-            {
-                name: 'Users',
-                title: 'Users',
-                icon: Users,
-                visible: canViewUsers.value,
-            },
-            {
-                name: 'Roles',
-                title: 'Roles',
-                icon: Shield,
-                visible: canViewUsers.value,
-            },
-            {
-                name: 'AuditLog',
-                title: 'Audit Log',
-                icon: ScrollText,
-                visible: authStore.isAdmin,
-            },
-            {
-                name: 'Settings',
-                title: 'Store Settings',
-                icon: Settings,
-                visible: authStore.isAdmin,
-            },
-        ],
-    },
-]);
+/**
+ * Home and the five sections (#580). A section shows when the viewer can
+ * open at least one of its tabs, by the router's own rule.
+ */
+const items = computed(() => {
+    const roles = authStore.user?.roles ?? [];
+    return [
+        {
+            key: 'home',
+            title: 'Home',
+            icon: LayoutDashboard,
+            to: { name: 'Dashboard' } as RouteLocationRaw,
+            visible: canViewDashboard(roles),
+        },
+        ...ADMIN_SECTIONS.map((section) => ({
+            key: section.key,
+            title: section.title,
+            icon: ICONS[section.key],
+            to: section.path,
+            visible: section.tabs.some((tab) =>
+                canOpenRoute(
+                    router.resolve({ name: tab.name }).meta as RouteAccessMeta,
+                    roles,
+                ),
+            ),
+        })),
+    ];
+});
 
-function isActive(name: string) {
-    if (name === 'LowStock')
-        return route.name === 'Inventories' && route.query.lowStock === 'true';
-    if (name === 'Inventories')
-        return route.name === name && route.query.lowStock !== 'true';
-    return route.name === name;
-}
-
-function target(name: string): RouteLocationRaw {
-    return name === 'LowStock'
-        ? { name: 'Inventories', query: { lowStock: 'true' } }
-        : { name };
+function isActive(key: string) {
+    if (key === 'home') return route.name === 'Dashboard';
+    return route.meta.section === key;
 }
 
 /** A plain click closes the drawer and navigates; others are the browser's. */

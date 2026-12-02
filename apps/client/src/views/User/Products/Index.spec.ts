@@ -199,7 +199,9 @@ describe('product list search (issue #20)', () => {
     });
 });
 
-describe('Add Products button (issue #83)', () => {
+// The Products section header offers "Add products" since #580
+// (SectionPage.spec.ts); the tab has no button of its own.
+describe('Add Products button (issue #83, moved in #580)', () => {
     function addButton(): HTMLButtonElement | undefined {
         return [...document.querySelectorAll('button')].find((b) =>
             b.textContent?.includes('Add Products'),
@@ -220,9 +222,9 @@ describe('Add Products button (issue #83)', () => {
         [[Role.Restocker]],
         [[Role.Admin]],
         [[Role.Adjuster, Role.Restocker]],
-    ])('is shown to %j', async (roles) => {
+    ])('is not on the tab for %j (the section has it)', async (roles) => {
         await mountAs(roles);
-        expect(addButton()).toBeDefined();
+        expect(addButton()).toBeUndefined();
     });
 
     it('is hidden with no signed-in user', async () => {

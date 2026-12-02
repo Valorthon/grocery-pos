@@ -1,11 +1,17 @@
 <template>
     <div
-        class="mx-auto w-full"
-        :class="narrow ? 'max-w-3xl' : 'max-w-7xl'"
+        class="w-full"
+        :class="
+            inSection
+                ? narrow && 'max-w-3xl'
+                : ['mx-auto', narrow ? 'max-w-3xl' : 'max-w-7xl']
+        "
         data-testid="page-frame"
     >
         <PageHeader
+            v-if="!inSection || hasHeader"
             :title="shownTitle"
+            :level="inSection ? 2 : 1"
             :description="shownDescription"
             :breadcrumbs="breadcrumbs"
         >
@@ -26,11 +32,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, inject, useSlots } from 'vue';
 import { useRoute } from 'vue-router';
 import { routeDescription, routeTitle } from '@/router/page-title';
 import PageHeader from './PageHeader.vue';
-import type { Breadcrumb } from './page-primitives';
+import { IN_SECTION, type Breadcrumb } from './page-primitives';
 
 /**
  * The admin page frame (#159): the page's one h1 (PageHeader, titled from
@@ -47,10 +53,24 @@ const props = defineProps<{
 }>();
 
 const route = useRoute();
-const shownTitle = computed(
-    () => props.title ?? (route ? routeTitle(route) : undefined) ?? '',
+/** In a section (#580) the section owns the h1; a tab shows its own
+ * title only when it passes one (the PO editor's reference). */
+const inSection = inject(IN_SECTION, false);
+const slots = useSlots();
+const shownTitle = computed(() =>
+    inSection
+        ? (props.title ?? '')
+        : (props.title ?? (route ? routeTitle(route) : undefined) ?? ''),
 );
 const shownDescription = computed(
     () => props.description ?? (route ? routeDescription(route) : undefined),
+);
+const hasHeader = computed(
+    () =>
+        !!shownTitle.value ||
+        !!shownDescription.value ||
+        !!props.breadcrumbs?.length ||
+        !!slots.actions ||
+        !!slots.badge,
 );
 </script>

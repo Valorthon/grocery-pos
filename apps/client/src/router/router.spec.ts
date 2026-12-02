@@ -25,6 +25,20 @@ vi.mock('@/views/User/Dashboard.vue', () => stub);
 vi.mock('@/views/User/Products/Index.vue', () => stub);
 vi.mock('@/views/User/Shifts/Index.vue', () => stub);
 vi.mock('@/views/User/Users/Index.vue', () => stub);
+vi.mock('@/views/User/SectionPage.vue', () => stub);
+vi.mock('@/views/User/Inventories.vue', () => stub);
+vi.mock('@/views/User/Restock/Index.vue', () => stub);
+vi.mock('@/views/User/Restock/Add.vue', () => stub);
+vi.mock('@/views/User/PurchaseOrders/Index.vue', () => stub);
+vi.mock('@/views/User/StockCounts/Index.vue', () => stub);
+vi.mock('@/views/User/Adjustments/Index.vue', () => stub);
+vi.mock('@/views/User/Adjustments/Add.vue', () => stub);
+vi.mock('@/views/User/Products/Add.vue', () => stub);
+vi.mock('@/views/User/Categories/Index.vue', () => stub);
+vi.mock('@/views/User/Suppliers/Index.vue', () => stub);
+vi.mock('@/views/User/Settings/Index.vue', () => stub);
+vi.mock('@/views/User/Audit/Index.vue', () => stub);
+vi.mock('@/views/User/Reports/Index.vue', () => stub);
 
 function signIn(roles: Role[]) {
     localStorage.setItem('user', JSON.stringify({ username: 'u', roles }));
@@ -242,5 +256,139 @@ describe('dashboard access (issue #13)', () => {
         expect(cart.locked).toBe(false);
         expect(shift.zRead).toBeNull();
         expect(shift.loaded).toBe(false);
+    });
+});
+
+describe('admin sections (#580)', () => {
+    beforeEach(() => {
+        localStorage.clear();
+        vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+    });
+    afterEach(() => localStorage.clear());
+
+    // Every address before #580, with a query to keep.
+    const MOVED: [string, string, string][] = [
+        [
+            '/admin/sales?saleNumber=AB12&details=1',
+            'SalesHistory',
+            '/admin/sales/history',
+        ],
+        ['/admin/shifts', 'Shifts', '/admin/sales/shifts'],
+        ['/admin/reports', 'Reports', '/admin/sales/reports'],
+        ['/admin/products?x=1', 'Products', '/admin/products/list'],
+        ['/admin/products/add', 'Products/Add', '/admin/products/add'],
+        [
+            '/admin/inventories?lowStock=true',
+            'Inventories',
+            '/admin/products/inventory',
+        ],
+        [
+            '/admin/inventories?outOfStock=true',
+            'Inventories',
+            '/admin/products/inventory',
+        ],
+        [
+            '/admin/inventories?expiring=true',
+            'Inventories',
+            '/admin/products/inventory',
+        ],
+        ['/admin/categories', 'Categories', '/admin/products/categories'],
+        [
+            '/admin/purchase-orders?id=abc',
+            'PurchaseOrders',
+            '/admin/purchasing/orders',
+        ],
+        [
+            '/admin/restocks?source=abc&purchaseOrder=def',
+            'Restocks',
+            '/admin/purchasing/receipts',
+        ],
+        ['/admin/restocks/add', 'Restocks/Add', '/admin/purchasing/receive'],
+        ['/admin/suppliers', 'Suppliers', '/admin/purchasing/suppliers'],
+        [
+            '/admin/stock-counts?source=abc',
+            'StockCounts',
+            '/admin/stock-corrections/counts',
+        ],
+        [
+            '/admin/adjustments?source=abc',
+            'Adjustments',
+            '/admin/stock-corrections/adjustments',
+        ],
+        [
+            '/admin/adjustments/add',
+            'Adjustments/Add',
+            '/admin/stock-corrections/adjustments/add',
+        ],
+        ['/admin/users', 'Users', '/admin/manage/users'],
+        ['/admin/audit', 'AuditLog', '/admin/manage/audit'],
+        ['/admin/settings', 'Settings', '/admin/manage/settings'],
+    ];
+
+    it.each(MOVED)('sends %s to %s, query kept', async (from, name, path) => {
+        signIn([Role.Admin]);
+        const router = await freshRouter();
+
+        await router.push(from);
+
+        const to = router.currentRoute.value;
+        expect(to.name).toBe(name);
+        expect(to.path).toBe(path);
+        expect(to.fullPath).toBe(path + from.slice(from.split('?')[0].length));
+    });
+
+    it('opens the role dialog on Users for the old Roles page', async () => {
+        signIn([Role.UserManager]);
+        const router = await freshRouter();
+
+        await router.push('/admin/roles');
+
+        expect(router.currentRoute.value.name).toBe('Users');
+        expect(router.currentRoute.value.query).toEqual({ roles: '1' });
+    });
+
+    it.each([
+        [[Role.Admin], '/admin/manage', 'Users'],
+        [[Role.UserManager], '/admin/manage', 'Users'],
+        [[Role.Adjuster], '/admin/products', 'Products'],
+        [[Role.Adjuster], '/admin/stock-corrections', 'StockCounts'],
+        [[Role.Restocker], '/admin/purchasing', 'PurchaseOrders'],
+        [[Role.Admin], '/admin/sales', 'SalesHistory'],
+    ])(
+        'lands %j on %s at its first open tab, %s',
+        async (roles, path, name) => {
+            signIn(roles);
+            const router = await freshRouter();
+
+            await router.push(path);
+
+            expect(router.currentRoute.value.name).toBe(name);
+        },
+    );
+
+    it('turns away a role that can open no tab of the section', async () => {
+        signIn([Role.Restocker]);
+        const router = await freshRouter();
+
+        await router.push('/admin/stock-corrections');
+
+        expect(router.currentRoute.value.name).toBe('Dashboard');
+    });
+
+    it('keeps every tab a child of its section, add pages naming their tab', async () => {
+        const router = await freshRouter();
+        const { ADMIN_SECTIONS } = await import('./sections');
+        for (const section of ADMIN_SECTIONS)
+            for (const tab of section.tabs) {
+                const to = router.resolve({ name: tab.name });
+                expect(to.meta.section, tab.name).toBe(section.key);
+                expect(to.path.startsWith(section.path + '/')).toBe(true);
+            }
+        for (const [name, tab] of [
+            ['Products/Add', 'Products'],
+            ['Restocks/Add', 'Restocks'],
+            ['Adjustments/Add', 'Adjustments'],
+        ])
+            expect(router.resolve({ name }).meta.tab).toBe(tab);
     });
 });

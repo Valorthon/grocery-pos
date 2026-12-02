@@ -1,15 +1,5 @@
 <template>
     <PageFrame>
-        <template #actions>
-            <BaseButton
-                v-if="canAddProducts"
-                size="sm"
-                @click="router.push({ name: 'Products/Add' })"
-            >
-                <Plus class="w-4 h-4" />
-                Add Products
-            </BaseButton>
-        </template>
         <PageCard>
             <FilterBar
                 v-model:search="searchName"
@@ -144,7 +134,6 @@ import {
 } from '@grocery-pos/contracts';
 import { computed, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { Plus } from '@lucide/vue';
 import FilterBar from '@/components/ui/FilterBar.vue';
 import api from '@/axios';
 import PageCard from '@/components/ui/PageCard.vue';
@@ -161,7 +150,6 @@ import { useUIStore, Color } from '@/stores/ui';
 import { apiErrorText } from '@/utils/api-error';
 import BaseTable from '@/components/ui/BaseTable.vue';
 import BaseInput from '@/components/ui/BaseInput.vue';
-import BaseButton from '@/components/ui/BaseButton.vue';
 import RowActions from '@/components/ui/RowActions.vue';
 import type { RowAction } from '@/components/ui/row-actions';
 import { formatCurrency } from '@/utils/currency';

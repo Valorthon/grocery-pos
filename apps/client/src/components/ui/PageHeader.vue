@@ -39,14 +39,21 @@
                 </ol>
             </nav>
             <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <h1
-                    class="font-display text-2xl font-extrabold text-ink leading-tight"
+                <component
+                    :is="level === 2 ? 'h2' : 'h1'"
+                    v-if="title"
+                    class="font-display font-extrabold text-ink leading-tight"
+                    :class="level === 2 ? 'text-xl' : 'text-2xl'"
                 >
                     {{ title }}
-                </h1>
+                </component>
                 <slot name="badge" />
             </div>
-            <p v-if="description" class="mt-1 text-sm text-muted">
+            <p
+                v-if="description"
+                class="text-sm text-muted"
+                :class="title ? 'mt-1' : undefined"
+            >
                 {{ description }}
             </p>
         </div>
@@ -61,8 +68,9 @@ import { ChevronRight } from '@lucide/vue';
 import type { Breadcrumb } from './page-primitives';
 
 defineProps<{
-    /** The page's one h1. */
+    /** The page's one h1 (an h2 at `level` 2, in a section, #580). */
     title: string;
+    level?: 1 | 2;
     description?: string;
     breadcrumbs?: Breadcrumb[];
 }>();

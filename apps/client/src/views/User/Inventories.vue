@@ -16,14 +16,6 @@
                 @click="createPurchaseOrder"
                 >Create purchase order</BaseButton
             >
-            <BaseButton
-                v-if="canAdjust"
-                size="sm"
-                @click="router.push({ name: 'Adjustments/Add' })"
-            >
-                <Pencil class="w-4 h-4" />
-                Adjust
-            </BaseButton>
         </template>
         <PageCard>
             <FilterBar
@@ -140,7 +132,6 @@ import InventoryBatches from '@/components/User/Inventory/InventoryBatches.vue';
 import { formatQuantity, reorderLevelOf } from '@grocery-pos/contracts';
 import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { Pencil } from '@lucide/vue';
 import { PRODUCT_STATUS } from '@/views/User/list-help';
 import StatusBadge from '@/components/ui/StatusBadge.vue';
 import ProductCell from '@/components/ui/ProductCell.vue';
@@ -149,7 +140,6 @@ import { useSettingsStore } from '@/stores/settings';
 import FilterBar from '@/components/ui/FilterBar.vue';
 import api from '@/axios';
 import { useAuthStore, Role } from '@/stores/auth';
-import { canOpenRoute, type RouteAccessMeta } from '@/router/access';
 import { useRestockPrefillStore } from '@/stores/restockPrefill';
 import { usePurchaseOrderPrefillStore } from '@/stores/purchaseOrderPrefill';
 import PageCard from '@/components/ui/PageCard.vue';
@@ -171,14 +161,6 @@ const history = ref<
     | null
 >(null);
 const router = useRouter();
-// Offered only to whoever the router lets onto Adjustments/Add (#206): a
-// Restocker can list inventory but not adjust it.
-const canAdjust = computed(() =>
-    canOpenRoute(
-        router.resolve({ name: 'Adjustments/Add' }).meta as RouteAccessMeta,
-        useAuthStore().user?.roles ?? [],
-    ),
-);
 const route = useRoute();
 const settingsStore = useSettingsStore();
 const auth = useAuthStore();

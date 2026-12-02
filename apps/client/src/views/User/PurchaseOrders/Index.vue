@@ -8,10 +8,7 @@
             />
         </template>
         <template #actions>
-            <BaseButton v-if="!editing" size="sm" @click="startNew([])"
-                >New purchase order</BaseButton
-            >
-            <template v-else>
+            <template v-if="editing">
                 <BaseButton
                     size="sm"
                     variant="outline"
@@ -1175,6 +1172,28 @@ if (prefilled.length) {
     );
     void prefillCosts();
 }
+// The Purchasing section's "New purchase order" (#580) arrives as `?new=1`:
+// it opens an empty draft (after the open one's discard question) and
+// leaves the address without it.
+async function newFromQuery(flag: unknown) {
+    if (flag !== '1') return;
+    const query = { ...(router.currentRoute?.value.query ?? {}) };
+    delete query.new;
+    void router.replace({ query });
+    if (editing.value) {
+        await closeEditor();
+        if (editing.value) {
+            // Declined: the open order stays, and so does its address.
+            if (current.value)
+                void router.replace({
+                    query: { ...query, id: current.value._id },
+                });
+            return;
+        }
+    }
+    startNew([]);
+}
+watch(() => router.currentRoute?.value.query.new, newFromQuery);
 const deepLink = router.currentRoute?.value.query.id;
 // The open order is in the address as `?id=` (#143), so it can be
 // bookmarked or shared; replace, so opening orders adds no history.
@@ -1188,6 +1207,8 @@ watch(
         void router.replace({ query });
     },
 );
+if (!prefilled.length && deepLink === undefined)
+    void newFromQuery(router.currentRoute?.value.query.new);
 if (
     !prefilled.length &&
     typeof deepLink === 'string' &&

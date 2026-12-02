@@ -163,23 +163,18 @@ describe('reorder list and restock draft', () => {
         expect(document.body.textContent).not.toContain(
             'Create purchase order',
         );
-        expect(document.body.textContent).toContain('Adjust');
     });
-    it('offers Adjust only to roles that may open the adjustment page (#206)', async () => {
-        await mount();
-        const labels = () =>
-            [...document.querySelectorAll('button')].map((b) =>
-                b.textContent!.trim(),
-            );
-        expect(labels()).not.toContain('Adjust');
-        app!.unmount();
+    it('has no Adjust button: Stock corrections offers Adjust stock (#580)', async () => {
         useAuthStore().user = {
             userId: 'x',
             username: 'x',
             roles: [Role.Admin],
         };
         await mount();
-        expect(labels()).toContain('Adjust');
+        const labels = [...document.querySelectorAll('button')].map((b) =>
+            b.textContent!.trim(),
+        );
+        expect(labels).not.toContain('Adjust');
     });
     it('describes the empty New restock as adding restock lines (#206)', async () => {
         await mount(RestockAdd);
