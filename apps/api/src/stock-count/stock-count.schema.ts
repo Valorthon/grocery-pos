@@ -75,3 +75,5 @@ export class StockCount {
 }
 export const StockCountSchema = SchemaFactory.createForClass(StockCount);
 StockCountSchema.index({ createdAt: -1, _id: -1 });
+// The status list filter (#585) and the dashboard's To do counts (#583).
+StockCountSchema.index({ status: 1, createdAt: -1 });

@@ -66,7 +66,7 @@
                         v-model="statusFilter"
                         label="Status"
                         :options="statusOptions"
-                        @update:model-value="apply"
+                        @update:model-value="applyStatus"
                     />
                 </div>
                 <p
@@ -684,7 +684,12 @@ const headers = [
 const rows = ref<PurchaseOrderView[]>([]);
 const totalItems = ref(0);
 // Chips (#261): '' is "All" (SegmentedFilter has no null) and sends no status.
-const statusFilter = ref<PurchaseOrderStatus | ''>('');
+// `?status=` (Home's To do, #583) picks the chip the page opens with.
+const statusFilter = ref<PurchaseOrderStatus | ''>(
+    Object.values(PurchaseOrderStatus).find(
+        (s) => s === useRouter().currentRoute?.value.query.status,
+    ) ?? '',
+);
 const statusOptions = [
     { label: 'All', value: '' as const },
     ...Object.values(PurchaseOrderStatus).map((value) => ({
@@ -708,6 +713,16 @@ const { applied, apply } = useAppliedFilters(
     () => ({ status: statusFilter.value, supplier: supplierFilter.value }),
     search,
 );
+/** A chip applies on page 1 with one load and keeps `?status=` in step. */
+function applyStatus() {
+    const query = { ...(router.currentRoute?.value.query ?? {}) };
+    if (statusFilter.value) query.status = statusFilter.value;
+    else delete query.status;
+    // onChipClick may have just dropped the supplier link.
+    if (!supplierFilter.value) delete query.supplier;
+    void router.replace({ query });
+    apply();
+}
 /** "All" clears the supplier deep link too (#584), in the same load. */
 function onChipClick(event: MouseEvent) {
     const chip = (event.target as Element | null)?.closest('button');

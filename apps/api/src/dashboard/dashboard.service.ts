@@ -23,6 +23,16 @@ import {
 import { calendarDateInZone, dayRangeInZone } from '../common/utils/timezone';
 import { reorderLevelExpression } from '../inventory-man/inventory/reorder-query';
 import type { NameRef } from '../common/wire';
+import { Role } from '../auth/types';
+import {
+    OPEN_PURCHASE_ORDER_STATUSES,
+    PurchaseOrderStatus,
+    ShiftStatus,
+    StockCountStatus,
+} from '@grocery-pos/contracts';
+import { StockCount } from '../stock-count/stock-count.schema';
+import { PurchaseOrder } from '../purchase-order/purchase-order.schema';
+import { Shift } from '../shift/shift.schema';
 
 /**
  * A restock in the activity feed: for a non-admin only
@@ -60,11 +70,48 @@ export interface DashboardMoney {
     recentSales: SaleRowDoc[];
 }
 
-export type DashboardResponse = DashboardStats & Partial<DashboardMoney>;
+/**
+ * The To do counts (#583). Each is present only for the roles that may act
+ * on it today; absent for everyone else, like the money figures.
+ */
+export interface DashboardTodo {
+    /** SUBMITTED stock counts. ADMIN. */
+    countsAwaitingApproval: number;
+    /** OPEN stock counts. ADJUSTER, ADMIN. */
+    countsInProgress: number;
+    /** SENT + PARTIALLY_RECEIVED purchase orders. RESTOCKER, ADMIN. */
+    purchaseOrdersAwaitingDelivery: number;
+    /** DRAFT purchase orders. RESTOCKER, ADMIN. */
+    purchaseOrderDrafts: number;
+    /** OPEN shifts of every cashier. ADMIN. */
+    openShifts: number;
+}
+
+export type DashboardResponse = DashboardStats &
+    Partial<DashboardMoney> &
+    Partial<DashboardTodo>;
 
 export interface DashboardOptions {
     /** Whether to include money figures: true for ADMIN only. */
     includeMoney: boolean;
+    /** The caller's roles, for the To do counts (#583). None: no To do counts. */
+    roles?: readonly Role[];
+}
+
+/** Which To do counts a caller receives (#583), by today's access. */
+export function todoAccess(roles: readonly Role[]): {
+    countApprovals: boolean;
+    countsInProgress: boolean;
+    purchaseOrders: boolean;
+    openShifts: boolean;
+} {
+    const admin = roles.includes(Role.Admin);
+    return {
+        countApprovals: admin,
+        countsInProgress: admin || roles.includes(Role.Adjuster),
+        purchaseOrders: admin || roles.includes(Role.Restocker),
+        openShifts: admin,
+    };
 }
 
 /**
@@ -128,7 +175,62 @@ export class DashboardService {
         private batches: InventoryBatchService,
         @InjectSettings(SettingsService)
         private settings: SettingsService,
+        @InjectModel(StockCount.name)
+        private stockCountModel: Model<StockCount>,
+        @InjectModel(PurchaseOrder.name)
+        private purchaseOrderModel: Model<PurchaseOrder>,
+        @InjectModel(Shift.name) private shiftModel: Model<Shift>,
     ) {}
+
+    /** The To do counts the roles may see (#583), exact and status-indexed. */
+    private async todo(
+        roles: readonly Role[],
+    ): Promise<Partial<DashboardTodo>> {
+        const access = todoAccess(roles);
+        const count = <T>(
+            enabled: boolean,
+            model: Model<T>,
+            filter: Record<string, unknown>,
+        ): Promise<number | undefined> =>
+            enabled
+                ? model.countDocuments(filter).exec()
+                : Promise.resolve(undefined);
+        const [
+            countsAwaitingApproval,
+            countsInProgress,
+            purchaseOrdersAwaitingDelivery,
+            purchaseOrderDrafts,
+            openShifts,
+        ] = await Promise.all([
+            count(access.countApprovals, this.stockCountModel, {
+                status: StockCountStatus.SUBMITTED,
+            }),
+            count(access.countsInProgress, this.stockCountModel, {
+                status: StockCountStatus.OPEN,
+            }),
+            count(access.purchaseOrders, this.purchaseOrderModel, {
+                status: { $in: [...OPEN_PURCHASE_ORDER_STATUSES] },
+            }),
+            count(access.purchaseOrders, this.purchaseOrderModel, {
+                status: PurchaseOrderStatus.DRAFT,
+            }),
+            count(access.openShifts, this.shiftModel, {
+                status: ShiftStatus.OPEN,
+            }),
+        ]);
+        const todo: Partial<DashboardTodo> = {};
+        if (countsAwaitingApproval !== undefined)
+            todo.countsAwaitingApproval = countsAwaitingApproval;
+        if (countsInProgress !== undefined)
+            todo.countsInProgress = countsInProgress;
+        if (purchaseOrdersAwaitingDelivery !== undefined)
+            todo.purchaseOrdersAwaitingDelivery =
+                purchaseOrdersAwaitingDelivery;
+        if (purchaseOrderDrafts !== undefined)
+            todo.purchaseOrderDrafts = purchaseOrderDrafts;
+        if (openShifts !== undefined) todo.openShifts = openShifts;
+        return todo;
+    }
 
     /**
      * The dashboard figures. Without `includeMoney` nothing in centavos is
@@ -138,6 +240,7 @@ export class DashboardService {
      */
     async getDashboard({
         includeMoney,
+        roles = [],
     }: DashboardOptions): Promise<DashboardResponse> {
         const settings = await this.settings.read();
         const timeZone = settings.timezone;
@@ -163,6 +266,7 @@ export class DashboardService {
             recentSales,
             recentRestocks,
             recentAdjustments,
+            todo,
         ] = await Promise.all([
             // Exact: a user-facing figure (issue #16); active only (#213).
             this.productModel.countDocuments({ isActive: { $ne: false } }),
@@ -231,6 +335,7 @@ export class DashboardService {
                     select: 'name',
                 })
                 .lean<AdjustmentRowDoc[]>(),
+            this.todo(roles),
         ]);
 
         const todaySales = todaySalesAgg[0];
@@ -249,10 +354,11 @@ export class DashboardService {
             recentAdjustments,
         };
 
-        if (!includeMoney) return stats;
+        if (!includeMoney) return { ...stats, ...todo };
 
         return {
             ...stats,
+            ...todo,
             todaySalesCount: todaySales?.count ?? 0,
             todayRevenue: todaySales?.revenue ?? 0,
             recentSales: recentSales ?? [],

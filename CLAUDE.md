@@ -496,6 +496,15 @@ requestId}`. A 5xx never carries details or internals.
   tile and reorder list share this predicate; out-of-stock (`stock ≤ 0`) may overlap.
   Both ignore archived products and orphan inventory rows. Every dashboard role
   sees stock counts; only inventory roles can follow the list link.
+- Home's To do (#583) comes first: `GET /dashboard` adds
+  `countsAwaitingApproval` (SUBMITTED counts, ADMIN), `countsInProgress`
+  (OPEN, ADJUSTER/ADMIN), `purchaseOrdersAwaitingDelivery` (SENT +
+  PARTIALLY_RECEIVED) and `purchaseOrderDrafts` (RESTOCKER/ADMIN) and
+  `openShifts` (ADMIN), each `countDocuments` on a status index, absent
+  for other roles (`todoAccess`). One row per count above zero, linked
+  (`canOpenRoute`) to Counts/Purchase orders/Shifts `?status=` (PO
+  awaiting delivery links Sent); none: "Nothing waiting for you". Purchase
+  orders take `?status=` and keep it in step with the chips.
 - `GET /sales` takes `cashier` and `dateFrom`/`dateTo`. For ADMIN they filter
   everything. For anyone else they only narrow the own-open-shift scope, and
   naming another cashier returns nothing, except in a `saleNumber`
@@ -842,7 +851,9 @@ requestId}`. A 5xx never carries details or internals.
   box with its Search button, the filters, then Clear Filters at the end
   (no Filters toggle, panel or chips). Clear is enabled only while a filter
   is entered, applied, a date preset or a deep link (Restock `?source=`,
-  `?purchaseOrder=` and `?supplier=`, Adjustments `?source=`, Catalogue `?lowStock=` and
+  `?purchaseOrder=`, `?supplier=` and `?details=`, Adjustments `?source=`
+  and `?details=` (#583: that one record, its details opened once it
+  loads), Catalogue `?lowStock=` and
   `?outOfStock=`), and clears those too. A deep link shows
   a muted line above the table (`data-testid="deep-link-note"`), e.g.
   "Showing receipts for PO-…" (owner-default assumption, reversible).
@@ -902,6 +913,9 @@ requestId}`. A 5xx never carries details or internals.
   nothing. Create validates name (trimmed), password and roles like
   `CreateFields`; a field's error clears when it is edited.
 - Dashboard recent activity is sorted on raw timestamps, then cut to 7.
+  A row links where the viewer may open the target (#583): a sale to
+  `SalesHistory?saleNumber=&details=1`, a restock to `Restocks?details=`,
+  an adjustment to `Adjustments?details=`.
 - Row actions (#311, owner decision 2026-11-12): a row with a destination
   opens by BaseTable `row-click` / `@click:row` (PO/Stock counts → the
   order/count, Suppliers/Categories/Users → Edit, Catalogue → the product

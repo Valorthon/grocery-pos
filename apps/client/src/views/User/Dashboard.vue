@@ -24,6 +24,60 @@
         </div>
 
         <!--
+            To do (#583): what waits for this viewer, first. The API sends
+            only the counts the viewer's roles may act on; zero is hidden.
+        -->
+        <section
+            v-if="data"
+            data-section="todo"
+            aria-labelledby="dashboard-todo-title"
+            class="flex flex-col gap-3"
+        >
+            <h2
+                id="dashboard-todo-title"
+                class="font-display text-base font-bold text-ink"
+            >
+                To do
+            </h2>
+            <ul
+                v-if="todoItems.length"
+                class="divide-y divide-line rounded-card border border-line bg-surface shadow-card"
+            >
+                <li
+                    v-for="item in todoItems"
+                    :key="item.key"
+                    :data-todo="item.key"
+                >
+                    <component
+                        :is="item.to ? RouterLink : 'div'"
+                        v-bind="item.to ? { to: item.to } : {}"
+                        class="flex min-h-11 items-center gap-3 px-5 py-3 text-sm text-ink"
+                        :class="
+                            item.to
+                                ? 'rounded-card hover:bg-leaf-50 focus-ring'
+                                : ''
+                        "
+                    >
+                        <span
+                            class="font-display num min-w-8 text-base font-bold text-leaf-700"
+                            >{{ item.count.toLocaleString() }}</span
+                        >{{ ' ' }}
+                        <span class="flex-1">{{ item.label }}</span>
+                        <ChevronRight
+                            v-if="item.to"
+                            :size="16"
+                            class="text-muted"
+                            aria-hidden="true"
+                        />
+                    </component>
+                </li>
+            </ul>
+            <p v-else data-testid="todo-empty" class="text-sm text-muted">
+                Nothing waiting for you
+            </p>
+        </section>
+
+        <!--
             Stat tiles in two sections (#212), keyed by `stat.key`, never by
             their titles. Needs attention shows only for the roles with a say
             over items (canOpenInventory); USER_MANAGER sees Overview only.
@@ -145,25 +199,35 @@
                     Recent Activity
                 </h2>
                 <div v-if="activities.length" class="space-y-4">
-                    <div
+                    <component
+                        :is="act.to ? RouterLink : 'div'"
                         v-for="act in activities"
                         :key="act.id"
+                        v-bind="act.to ? { to: act.to } : {}"
                         data-testid="activity"
                         class="flex gap-3"
+                        :class="
+                            act.to
+                                ? '-mx-2 min-h-11 rounded-control px-2 hover:bg-leaf-50 focus-ring'
+                                : ''
+                        "
                     >
                         <div
                             class="mt-1 w-2 h-2 rounded-full shrink-0"
                             :class="dotClass(act.color)"
                         />
                         <div>
-                            <div class="text-sm font-medium text-ink">
+                            <div
+                                class="text-sm font-medium text-ink"
+                                :class="act.to ? 'hover:underline' : ''"
+                            >
                                 {{ act.title }}
                             </div>
                             <div class="text-xs text-muted">
                                 {{ act.time }}
                             </div>
                         </div>
-                    </div>
+                    </component>
                 </div>
                 <div
                     v-else-if="loading"
@@ -191,6 +255,7 @@ import { ref, computed, inject, type Component } from 'vue';
 import {
     AlertCircle,
     Banknote,
+    ChevronRight,
     Package,
     PackageX,
     RotateCw,
@@ -210,11 +275,15 @@ import { useListFetch } from '@/composables/useListFetch';
 import { useAuthStore, Role } from '@/stores/auth';
 import { formatCurrency } from '@/utils/currency';
 import { formatStoreDateTime } from '@/utils/datetime';
+import { canOpenRoute, type RouteAccessMeta } from '@/router/access';
 import {
     type DashboardView,
     PaymentType,
+    PurchaseOrderStatus,
     SaleStatus,
     SETTINGS_LIMITS,
+    ShiftStatus,
+    StockCountStatus,
 } from '@grocery-pos/contracts';
 
 const authStore = useAuthStore();
@@ -267,6 +336,74 @@ function openSale(row: { id: string }) {
         query: { saleNumber: row.id, details: '1' },
     });
 }
+
+/**
+ * A link to the named route when this viewer may open it, by the route's
+ * own roles (`canOpenRoute`, as the router's guard decides); else none.
+ */
+function linkTo(
+    name: string,
+    query: Record<string, string>,
+): RouteLocationRaw | undefined {
+    const route = router?.getRoutes().find((r) => r.name === name);
+    if (!route) return undefined;
+    return canOpenRoute(
+        route.meta as RouteAccessMeta,
+        authStore.user?.roles ?? [],
+    )
+        ? { name, query }
+        : undefined;
+}
+
+interface TodoItem {
+    key: string;
+    label: string;
+    count: number;
+    to?: RouteLocationRaw;
+}
+
+/**
+ * To do (#583): one row per count the API sent and is above zero. The API
+ * sends each only to the roles that may act on it; the link also follows
+ * the route's access.
+ */
+const todoItems = computed<TodoItem[]>(() => {
+    const d = data.value;
+    if (!d) return [];
+    const rows: Array<[keyof DashboardView, string, string, string]> = [
+        [
+            'countsAwaitingApproval',
+            'Stock counts waiting for approval',
+            'StockCounts',
+            StockCountStatus.SUBMITTED,
+        ],
+        [
+            'countsInProgress',
+            'Stock counts in progress',
+            'StockCounts',
+            StockCountStatus.OPEN,
+        ],
+        [
+            'purchaseOrdersAwaitingDelivery',
+            'Purchase orders awaiting delivery',
+            'PurchaseOrders',
+            PurchaseOrderStatus.SENT,
+        ],
+        [
+            'purchaseOrderDrafts',
+            'Draft purchase orders',
+            'PurchaseOrders',
+            PurchaseOrderStatus.DRAFT,
+        ],
+        ['openShifts', 'Shifts still open', 'Shifts', ShiftStatus.OPEN],
+    ];
+    return rows.flatMap(([key, label, name, status]) => {
+        const n = d[key];
+        return typeof n === 'number' && n > 0
+            ? [{ key, label, count: n, to: linkTo(name, { status }) }]
+            : [];
+    });
+});
 
 function count(n: number | undefined): string {
     return n === undefined ? '-' : n.toLocaleString();
@@ -440,6 +577,7 @@ const activities = computed(() => {
         createdAt: string;
         at: number;
         color: string;
+        to?: RouteLocationRaw;
     }> = [];
 
     (data.value.recentSales ?? []).forEach((s) => {
@@ -449,6 +587,7 @@ const activities = computed(() => {
             createdAt: s.createdAt,
             at: timestamp(s.createdAt),
             color: 'success',
+            to: linkTo('SalesHistory', { saleNumber: s._id, details: '1' }),
         });
     });
 
@@ -459,6 +598,7 @@ const activities = computed(() => {
             createdAt: r.createdAt,
             at: timestamp(r.createdAt),
             color: 'info',
+            to: linkTo('Restocks', { details: r._id }),
         });
     });
 
@@ -469,16 +609,18 @@ const activities = computed(() => {
             createdAt: a.createdAt,
             at: timestamp(a.createdAt),
             color: 'warning',
+            to: linkTo('Adjustments', { details: a._id }),
         });
     });
 
     return items
         .sort((a, b) => b.at - a.at)
         .slice(0, 7)
-        .map(({ id, title, color, createdAt }) => ({
+        .map(({ id, title, color, createdAt, to }) => ({
             id,
             title,
             color,
+            to,
             time: formatRelative(createdAt),
         }));
 });

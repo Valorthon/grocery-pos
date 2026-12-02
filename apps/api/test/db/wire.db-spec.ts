@@ -892,6 +892,19 @@ describe('dashboard', () => {
         for (const key of DASHBOARD_MONEY_KEYS) {
             expect({ key, sent: key in body }).toEqual({ key, sent: true });
         }
+        // To do counts (#583): every one for an ADMIN, integers.
+        for (const key of [
+            'countsAwaitingApproval',
+            'countsInProgress',
+            'purchaseOrdersAwaitingDelivery',
+            'purchaseOrderDrafts',
+            'openShifts',
+        ]) {
+            expect({ key, value: Number.isSafeInteger(body[key]) }).toEqual({
+                key,
+                value: true,
+            });
+        }
         for (const restock of expectEach(
             'recentRestocks',
             body.recentRestocks,

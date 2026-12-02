@@ -251,7 +251,42 @@ async function renderWithRouter(roles: string[], payload: unknown) {
             { path: '/', name: 'Dashboard', component: Dashboard },
             { path: '/expiring', name: 'ProductsExpiring', component: stub },
             { path: '/products', name: 'Products', component: stub },
-            { path: '/sales', name: 'SalesHistory', component: stub },
+            {
+                path: '/sales',
+                name: 'SalesHistory',
+                component: stub,
+                meta: { roles: ['ADMIN'] },
+            },
+            {
+                path: '/counts',
+                name: 'StockCounts',
+                component: stub,
+                meta: { roles: ['ADJUSTER', 'ADMIN'] },
+            },
+            {
+                path: '/orders',
+                name: 'PurchaseOrders',
+                component: stub,
+                meta: { roles: ['RESTOCKER', 'ADMIN'] },
+            },
+            {
+                path: '/shifts',
+                name: 'Shifts',
+                component: stub,
+                meta: { roles: ['ADMIN'] },
+            },
+            {
+                path: '/receipts',
+                name: 'Restocks',
+                component: stub,
+                meta: { roles: ['RESTOCKER', 'ADMIN'] },
+            },
+            {
+                path: '/adjustments',
+                name: 'Adjustments',
+                component: stub,
+                meta: { roles: ['ADJUSTER', 'ADMIN'] },
+            },
         ],
     });
     await router.push('/');
@@ -299,13 +334,15 @@ function sectionTiles(): Record<string, string[]> {
 describe('Dashboard sections (issue #212)', () => {
     it('gives an admin Needs attention then Overview, with all six tiles', async () => {
         await renderWithRouter(['ADMIN'], WITH_MONEY);
-        expect(sectionKeys()).toEqual(['attention', 'overview']);
+        expect(sectionKeys()).toEqual(['todo', 'attention', 'overview']);
         expect(sectionTiles()).toEqual({
+            todo: [],
             attention: ['expiring', 'lowStock', 'outOfStock'],
             overview: ['products', 'todaySales', 'todayRevenue'],
         });
         const headings = [...document.querySelectorAll('[data-section] h2')];
         expect(headings.map((h) => h.textContent?.trim())).toEqual([
+            'To do',
             'Needs attention',
             'Overview',
         ]);
@@ -316,6 +353,7 @@ describe('Dashboard sections (issue #212)', () => {
         async (role) => {
             await renderWithRouter([role], STATS);
             expect(sectionTiles()).toEqual({
+                todo: [],
                 attention: ['expiring', 'lowStock', 'outOfStock'],
                 overview: ['products'],
             });
@@ -329,7 +367,7 @@ describe('Dashboard sections (issue #212)', () => {
             outOfStockCount: 0,
             expiringBatchCount: 0,
         });
-        expect(sectionKeys()).toEqual(['attention', 'overview']);
+        expect(sectionKeys()).toEqual(['todo', 'attention', 'overview']);
     });
 
     it('links Out of Stock to the out-of-stock inventory list', async () => {
@@ -372,7 +410,7 @@ describe('Dashboard tiles per role (issue #166)', () => {
     it('hides Needs attention from a USER_MANAGER: Overview only, no links', async () => {
         await renderWithRouter(['USER_MANAGER'], STATS);
         expect(tileLinks()).toEqual({ products: null });
-        expect(sectionKeys()).toEqual(['overview']);
+        expect(sectionKeys()).toEqual(['todo', 'overview']);
         expect(document.body.textContent).not.toContain('Needs attention');
         expect(document.querySelector('a')).toBeNull();
     });
@@ -663,5 +701,175 @@ describe('Dashboard card subtitles (#213)', () => {
     it("hides Today's Sales from non-admins", async () => {
         await render(STATS, ['USER_MANAGER']);
         expect(document.querySelector('[data-stat="todaySales"]')).toBeNull();
+    });
+});
+
+describe('Dashboard To do (#583)', () => {
+    const ALL_TODO = {
+        countsAwaitingApproval: 2,
+        countsInProgress: 1,
+        purchaseOrdersAwaitingDelivery: 3,
+        purchaseOrderDrafts: 4,
+        openShifts: 5,
+    };
+
+    /** Each To do row's key, count text and link. */
+    function todoRows() {
+        return [...document.querySelectorAll('[data-todo]')].map((li) => {
+            const a = li.querySelector('a');
+            return {
+                key: li.getAttribute('data-todo'),
+                text: li.textContent?.replace(/\s+/g, ' ').trim(),
+                href: a?.getAttribute('href') ?? null,
+            };
+        });
+    }
+
+    it('comes first, above Needs attention and Overview', async () => {
+        await renderWithRouter(['ADMIN'], { ...WITH_MONEY, ...ALL_TODO });
+        expect(sectionKeys()).toEqual(['todo', 'attention', 'overview']);
+    });
+
+    it('gives an admin every row, linked to the filtered list', async () => {
+        await renderWithRouter(['ADMIN'], { ...WITH_MONEY, ...ALL_TODO });
+        expect(todoRows()).toEqual([
+            {
+                key: 'countsAwaitingApproval',
+                text: '2 Stock counts waiting for approval',
+                href: '/counts?status=SUBMITTED',
+            },
+            {
+                key: 'countsInProgress',
+                text: '1 Stock counts in progress',
+                href: '/counts?status=OPEN',
+            },
+            {
+                key: 'purchaseOrdersAwaitingDelivery',
+                text: '3 Purchase orders awaiting delivery',
+                href: '/orders?status=SENT',
+            },
+            {
+                key: 'purchaseOrderDrafts',
+                text: '4 Draft purchase orders',
+                href: '/orders?status=DRAFT',
+            },
+            {
+                key: 'openShifts',
+                text: '5 Shifts still open',
+                href: '/shifts?status=OPEN',
+            },
+        ]);
+    });
+
+    it('gives an adjuster its counts in progress only', async () => {
+        await renderWithRouter(['ADJUSTER'], { ...STATS, countsInProgress: 1 });
+        expect(todoRows()).toEqual([
+            {
+                key: 'countsInProgress',
+                text: '1 Stock counts in progress',
+                href: '/counts?status=OPEN',
+            },
+        ]);
+    });
+
+    it('gives a restocker its purchase orders', async () => {
+        await renderWithRouter(['RESTOCKER'], {
+            ...STATS,
+            purchaseOrdersAwaitingDelivery: 3,
+            purchaseOrderDrafts: 4,
+        });
+        expect(todoRows().map((r) => r.href)).toEqual([
+            '/orders?status=SENT',
+            '/orders?status=DRAFT',
+        ]);
+    });
+
+    it('never links a row the viewer cannot open', async () => {
+        await renderWithRouter(['RESTOCKER'], { ...STATS, openShifts: 5 });
+        expect(todoRows()).toEqual([
+            { key: 'openShifts', text: '5 Shifts still open', href: null },
+        ]);
+    });
+
+    it('hides rows at zero and says when nothing is waiting', async () => {
+        await renderWithRouter(['ADMIN'], {
+            ...WITH_MONEY,
+            countsAwaitingApproval: 0,
+            countsInProgress: 0,
+            purchaseOrdersAwaitingDelivery: 0,
+            purchaseOrderDrafts: 0,
+            openShifts: 0,
+        });
+        expect(todoRows()).toEqual([]);
+        expect(
+            document.querySelector('[data-testid="todo-empty"]')?.textContent,
+        ).toContain('Nothing waiting for you');
+    });
+
+    it('tells a user manager nothing is waiting', async () => {
+        await renderWithRouter(['USER_MANAGER'], STATS);
+        expect(sectionKeys()).toEqual(['todo', 'overview']);
+        expect(
+            document.querySelector('[data-testid="todo-empty"]')?.textContent,
+        ).toContain('Nothing waiting for you');
+    });
+});
+
+describe('Dashboard recent activity links (#583)', () => {
+    const PAYLOAD = {
+        ...WITH_MONEY,
+        recentAdjustments: [
+            {
+                _id: 'a1',
+                description: 'broken jars',
+                createdAt: NOW,
+                adjustedBy: { name: 'ada' },
+            },
+        ],
+    };
+
+    function hrefs(): Array<string | null> {
+        return [...document.querySelectorAll('[data-testid="activity"]')].map(
+            (el) => (el.tagName === 'A' ? el.getAttribute('href') : null),
+        );
+    }
+
+    it('links each kind to its record for an admin', async () => {
+        await renderWithRouter(['ADMIN'], PAYLOAD);
+        expect(hrefs().sort()).toEqual(
+            [
+                '/adjustments?details=a1',
+                '/receipts?details=r1',
+                '/sales?saleNumber=s1&details=1',
+            ].sort(),
+        );
+    });
+
+    it('links a restocker only to what it may open', async () => {
+        await renderWithRouter(['RESTOCKER'], {
+            ...STATS,
+            recentAdjustments: PAYLOAD.recentAdjustments,
+        });
+        expect(
+            hrefs().sort((a, b) => String(a).localeCompare(String(b))),
+        ).toEqual(['/receipts?details=r1', null]);
+    });
+
+    it('links an adjuster to adjustments, not receipts', async () => {
+        await renderWithRouter(['ADJUSTER'], {
+            ...STATS,
+            recentAdjustments: PAYLOAD.recentAdjustments,
+        });
+        expect(
+            hrefs().sort((a, b) => String(a).localeCompare(String(b))),
+        ).toEqual(['/adjustments?details=a1', null]);
+    });
+
+    it('links nothing for a user manager', async () => {
+        await renderWithRouter(['USER_MANAGER'], {
+            ...STATS,
+            recentAdjustments: PAYLOAD.recentAdjustments,
+        });
+        expect(hrefs()).toEqual([null, null]);
     });
 });

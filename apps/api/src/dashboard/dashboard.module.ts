@@ -17,6 +17,15 @@ import {
     Adjustment,
     AdjustmentSchema,
 } from '../inventory-man/adjustment/adjustment.schema';
+import {
+    StockCount,
+    StockCountSchema,
+} from '../stock-count/stock-count.schema';
+import {
+    PurchaseOrder,
+    PurchaseOrderSchema,
+} from '../purchase-order/purchase-order.schema';
+import { Shift, ShiftSchema } from '../shift/shift.schema';
 
 @Module({
     imports: [
@@ -27,6 +36,9 @@ import {
             { name: Product.name, schema: ProductSchema },
             { name: Restock.name, schema: RestockSchema },
             { name: Adjustment.name, schema: AdjustmentSchema },
+            { name: StockCount.name, schema: StockCountSchema },
+            { name: PurchaseOrder.name, schema: PurchaseOrderSchema },
+            { name: Shift.name, schema: ShiftSchema },
         ]),
     ],
     providers: [DashboardService],

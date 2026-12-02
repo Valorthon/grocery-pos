@@ -25,6 +25,9 @@ import { Inventory } from '../inventory-man/inventory/inventory.schema';
 import { Product } from '../product/product.schema';
 import { Restock } from '../inventory-man/restock/restock.schema';
 import { Adjustment } from '../inventory-man/adjustment/adjustment.schema';
+import { StockCount } from '../stock-count/stock-count.schema';
+import { PurchaseOrder } from '../purchase-order/purchase-order.schema';
+import { Shift } from '../shift/shift.schema';
 import { DashboardController } from './dashboard.controller';
 import { DashboardService } from './dashboard.service';
 
@@ -88,6 +91,18 @@ const ADJUSTMENT = {
     createdAt: new Date().toISOString(),
 };
 
+/** `countDocuments` answering a fixed figure per status filter. */
+function countByStatus(figures: Record<string, number>) {
+    return (filter: { status: unknown }) => ({
+        exec: () =>
+            Promise.resolve(
+                figures[
+                    typeof filter.status === 'string' ? filter.status : 'open'
+                ],
+            ),
+    });
+}
+
 /** The management roles that reach the dashboard without ADMIN. */
 const MANAGEMENT = [Role.Adjuster, Role.Restocker, Role.UserManager];
 
@@ -130,6 +145,25 @@ describe('GET /dashboard access by role (e2e)', () => {
                     provide: getModelToken(Adjustment.name),
                     useValue: { find: findOver([ADJUSTMENT]) },
                 },
+                {
+                    provide: getModelToken(StockCount.name),
+                    useValue: {
+                        countDocuments: countByStatus({
+                            SUBMITTED: 1,
+                            OPEN: 2,
+                        }),
+                    },
+                },
+                {
+                    provide: getModelToken(PurchaseOrder.name),
+                    useValue: {
+                        countDocuments: countByStatus({ open: 3, DRAFT: 4 }),
+                    },
+                },
+                {
+                    provide: getModelToken(Shift.name),
+                    useValue: { countDocuments: countByStatus({ OPEN: 5 }) },
+                },
             ],
         );
     });
@@ -169,8 +203,39 @@ describe('GET /dashboard access by role (e2e)', () => {
             recentSales: [SALE],
             recentRestocks: [RESTOCK],
             recentAdjustments: [ADJUSTMENT],
+            countsAwaitingApproval: 1,
+            countsInProgress: 2,
+            purchaseOrdersAwaitingDelivery: 3,
+            purchaseOrderDrafts: 4,
+            openShifts: 5,
         });
     });
+
+    it.each([
+        [Role.Adjuster, { countsInProgress: 2 }],
+        [
+            Role.Restocker,
+            { purchaseOrdersAwaitingDelivery: 3, purchaseOrderDrafts: 4 },
+        ],
+        [Role.UserManager, {}],
+    ] as const)(
+        'gives %s only its own To do counts (#583)',
+        async (role, todo) => {
+            const body = (await (await get(role)).json()) as Row;
+            const keys = [
+                'countsAwaitingApproval',
+                'countsInProgress',
+                'purchaseOrdersAwaitingDelivery',
+                'purchaseOrderDrafts',
+                'openShifts',
+            ];
+            expect(
+                Object.fromEntries(
+                    keys.filter((k) => k in body).map((k) => [k, body[k]]),
+                ),
+            ).toEqual(todo);
+        },
+    );
 
     it.each(MANAGEMENT)(
         'gives %s stock and activity, with no money fields',
@@ -192,6 +257,11 @@ describe('GET /dashboard access by role (e2e)', () => {
                     },
                 ],
                 recentAdjustments: [ADJUSTMENT],
+                ...(role === Role.Adjuster && { countsInProgress: 2 }),
+                ...(role === Role.Restocker && {
+                    purchaseOrdersAwaitingDelivery: 3,
+                    purchaseOrderDrafts: 4,
+                }),
             });
             expect(JSON.stringify(body)).not.toMatch(
                 /todayRevenue|todaySalesCount|recentSales|totalCost|amount/,

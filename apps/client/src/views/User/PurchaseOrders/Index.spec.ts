@@ -727,6 +727,43 @@ describe('Purchase order list and receipts (#123)', () => {
         ).toEqual([['/purchase-orders', { params: { page: 1, limit: 10 } }]]);
     });
 
+    it('opens on a ?status= deep link and keeps it in step with the chips (#583)', async () => {
+        nav.route.value = { query: { status: PurchaseOrderStatus.DRAFT } };
+        api.get.mockImplementation((url: string) =>
+            url === '/purchase-orders'
+                ? Promise.resolve({ data: { data: [], totalItems: 0 } })
+                : Promise.resolve({ data: [] }),
+        );
+        await mount();
+        const listCalls = () =>
+            api.get.mock.calls.filter(([url]) => url === '/purchase-orders');
+        expect(listCalls()).toEqual([
+            [
+                '/purchase-orders',
+                {
+                    params: {
+                        page: 1,
+                        limit: 10,
+                        status: PurchaseOrderStatus.DRAFT,
+                    },
+                },
+            ],
+        ]);
+        expect(
+            document
+                .querySelector(
+                    '[role=group][aria-label=Status] [aria-pressed=true]',
+                )
+                ?.textContent?.trim(),
+        ).toBe('Draft');
+        await chip('Sent');
+        expect(nav.replace).toHaveBeenLastCalledWith({
+            query: { status: PurchaseOrderStatus.SENT },
+        });
+        await chip('All');
+        expect(nav.replace).toHaveBeenLastCalledWith({ query: {} });
+    });
+
     it('validates receipt lines before posting', async () => {
         await mount();
         await press('Open');

@@ -17,6 +17,10 @@ import { Adjustment } from '../inventory-man/adjustment/adjustment.schema';
 import { TypedConfigService } from '../common/typed-config/typed-config.service';
 import { InventoryBatchService } from '../inventory-man/batch/batch.service';
 import { SettingsService } from '../settings/settings.service';
+import { StockCount } from '../stock-count/stock-count.schema';
+import { PurchaseOrder } from '../purchase-order/purchase-order.schema';
+import { Shift } from '../shift/shift.schema';
+import { Role } from '../auth/types';
 import {
     DASHBOARD_MONEY_KEYS,
     DASHBOARD_VIEW_SHAPE,
@@ -52,6 +56,9 @@ describe('DashboardService.getDashboard', () => {
     let restockQuery: RecentQuery;
     let inventoryAggregate: jest.Mock;
     let productCount: jest.Mock;
+    let countCount: jest.Mock;
+    let poCount: jest.Mock;
+    let shiftCount: jest.Mock;
 
     beforeEach(async () => {
         // The API container runs in UTC; the store is in Manila (UTC+8).
@@ -65,6 +72,13 @@ describe('DashboardService.getDashboard', () => {
         restockQuery = recentQuery();
         inventoryAggregate = jest.fn().mockResolvedValue([]);
         productCount = jest.fn().mockResolvedValue(0);
+        const counter = (byStatus: (f: { status: unknown }) => number) =>
+            jest.fn((filter: { status: unknown }) => ({
+                exec: () => Promise.resolve(byStatus(filter)),
+            }));
+        countCount = counter((f) => (f.status === 'SUBMITTED' ? 2 : 3));
+        poCount = counter((f) => (f.status === 'DRAFT' ? 4 : 5));
+        shiftCount = counter(() => 6);
 
         const moduleRef = await Test.createTestingModule({
             providers: [
@@ -90,6 +104,18 @@ describe('DashboardService.getDashboard', () => {
                 {
                     provide: getModelToken(Adjustment.name),
                     useValue: { find },
+                },
+                {
+                    provide: getModelToken(StockCount.name),
+                    useValue: { countDocuments: countCount },
+                },
+                {
+                    provide: getModelToken(PurchaseOrder.name),
+                    useValue: { countDocuments: poCount },
+                },
+                {
+                    provide: getModelToken(Shift.name),
+                    useValue: { countDocuments: shiftCount },
                 },
                 {
                     provide: TypedConfigService,
@@ -368,6 +394,82 @@ describe('DashboardService.getDashboard', () => {
 
             expect(admin.todaySalesCount).toBe(1);
             expect(other).not.toHaveProperty('todaySalesCount');
+        });
+    });
+
+    describe('To do counts (#583)', () => {
+        const TODO_KEYS = [
+            'countsAwaitingApproval',
+            'countsInProgress',
+            'purchaseOrdersAwaitingDelivery',
+            'purchaseOrderDrafts',
+            'openShifts',
+        ] as const;
+
+        it.each([
+            [
+                [Role.Admin],
+                {
+                    countsAwaitingApproval: 2,
+                    countsInProgress: 3,
+                    purchaseOrdersAwaitingDelivery: 5,
+                    purchaseOrderDrafts: 4,
+                    openShifts: 6,
+                },
+            ],
+            [[Role.Adjuster], { countsInProgress: 3 }],
+            [
+                [Role.Restocker],
+                { purchaseOrdersAwaitingDelivery: 5, purchaseOrderDrafts: 4 },
+            ],
+            [
+                [Role.Adjuster, Role.Restocker],
+                {
+                    countsInProgress: 3,
+                    purchaseOrdersAwaitingDelivery: 5,
+                    purchaseOrderDrafts: 4,
+                },
+            ],
+            [[Role.UserManager], {}],
+            [[Role.Supervisor, Role.Adjuster], { countsInProgress: 3 }],
+        ])('roles %j get exactly %j', async (roles, expected) => {
+            const result = await service.getDashboard({
+                includeMoney: roles.includes(Role.Admin),
+                roles,
+            });
+            const todo = Object.fromEntries(
+                TODO_KEYS.filter((k) => k in result).map((k) => [k, result[k]]),
+            );
+            expect(todo).toEqual(expected);
+            expect(wireShapeDiff(result, DASHBOARD_VIEW_SHAPE)).toEqual({
+                missing: [],
+                unexpected: [],
+            });
+        });
+
+        it('counts by indexed status filters, nothing for a role without access', async () => {
+            await service.getDashboard({
+                includeMoney: true,
+                roles: [Role.Admin],
+            });
+            expect(countCount).toHaveBeenCalledWith({ status: 'SUBMITTED' });
+            expect(countCount).toHaveBeenCalledWith({ status: 'OPEN' });
+            expect(poCount).toHaveBeenCalledWith({
+                status: { $in: ['SENT', 'PARTIALLY_RECEIVED'] },
+            });
+            expect(poCount).toHaveBeenCalledWith({ status: 'DRAFT' });
+            expect(shiftCount).toHaveBeenCalledWith({ status: 'OPEN' });
+
+            countCount.mockClear();
+            poCount.mockClear();
+            shiftCount.mockClear();
+            await service.getDashboard({
+                includeMoney: false,
+                roles: [Role.UserManager],
+            });
+            expect(countCount).not.toHaveBeenCalled();
+            expect(poCount).not.toHaveBeenCalled();
+            expect(shiftCount).not.toHaveBeenCalled();
         });
     });
 });
