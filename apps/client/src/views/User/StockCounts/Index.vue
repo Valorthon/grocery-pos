@@ -72,7 +72,11 @@
                                         ? 'No stock counts with this status'
                                         : 'No stock counts yet'
                                 "
-                                hint="Use New count to compare shelves with recorded stock."
+                                :hint="
+                                    applied.status
+                                        ? undefined
+                                        : 'Use New count to compare shelves with recorded stock.'
+                                "
                             >
                                 <template #icon
                                     ><ClipboardList :size="24"
@@ -475,6 +479,11 @@ async function run(
     } catch (cause) {
         if (!live(turn, owner)) return;
         const text = apiErrorText(cause, 'Stock count could not be updated.');
+        // A refused Start count stays in the dialog's error row (#282, #321).
+        if (kind === 'action' && newOpen.value) {
+            validation.value = text;
+            return;
+        }
         if (kind === 'action') uiStore.queueMessage(Color.ERROR, text);
         if (kind === 'load' || apiErrorCode(cause) === ErrorCode.CONFLICT)
             error.value = text;
@@ -531,8 +540,26 @@ function applyStatus() {
 // A `?status=` link arriving while the page is open (Home's To do, #583).
 watch(
     () => router.currentRoute?.value.query.status,
-    () => {
+    async () => {
         const next = statusFromQuery();
+        if (selected.value) {
+            // Leave the open count first, asking about unsaved entries.
+            if (busy.value || !(await discardLocal())) {
+                // Declined: the address names the count still shown.
+                const query = { ...(router.currentRoute?.value.query ?? {}) };
+                delete query.status;
+                if (selected.value)
+                    void router.replace({
+                        query: { ...query, source: selected.value._id },
+                    });
+                return;
+            }
+            selected.value = null;
+            dirty.value = false;
+            statusFilter.value = next;
+            apply();
+            return;
+        }
         if (next === applied.value.status) return;
         statusFilter.value = next;
         apply();
@@ -551,7 +578,8 @@ function scopeText(count: StockCountView): string {
         const name = categories.value.find(
             (row) => row._id === count.category,
         )?.name;
-        return name ? `Category: ${name}` : 'One category';
+        // Categories failed or are still loading: say so, no guessed name.
+        return name ? `Category: ${name}` : 'Category (name unavailable)';
     }
     return 'Picked barcodes';
 }

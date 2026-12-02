@@ -822,3 +822,71 @@ describe('Counts list pattern (#585)', () => {
         expect(api.post).not.toHaveBeenCalled();
     });
 });
+
+describe('Review fixes (#585)', () => {
+    afterEach(() => {
+        routing.route.value = { query: {} };
+        routing.replace.mockReset();
+    });
+    const listCalls = () =>
+        api.get.mock.calls.filter(([url]) => url === '/stock-counts');
+
+    it('shows a refused Start count in the dialog, not a toast', async () => {
+        await mount();
+        await openNew();
+        api.post.mockRejectedValueOnce(conflict('Too many lines.'));
+        await exact('Start count');
+        expect(
+            document.querySelector('[data-testid="new-count-error"]')
+                ?.textContent,
+        ).toContain('Too many lines.');
+        expect(useUIStore().toasts).toEqual([]);
+        expect(document.querySelector('[role=dialog]')).not.toBeNull();
+    });
+
+    it('leaves an open count for a ?status= link and lists that status', async () => {
+        await mount();
+        await exact('Open count');
+        api.get.mockClear();
+        routing.route.value = { query: { status: 'SUBMITTED' } };
+        await flush();
+        expect(document.querySelector(`#count-${line}`)).toBeNull();
+        expect(listCalls()).toEqual([
+            [
+                '/stock-counts',
+                { params: { page: 1, limit: 10, status: 'SUBMITTED' } },
+            ],
+        ]);
+    });
+
+    it('keeps the count and its address when unsaved entries are kept', async () => {
+        await mount();
+        await exact('Open count');
+        await enter('0.5');
+        routing.route.value = { query: { status: 'SUBMITTED' } };
+        await flush();
+        await exact('Stay');
+        await flush();
+        expect(document.querySelector(`#count-${line}`)).not.toBeNull();
+        expect(routing.replace).toHaveBeenLastCalledWith({
+            query: { source: id },
+        });
+    });
+
+    it('never guesses a category name it could not load', async () => {
+        count.scope = 'category';
+        count.category = 'unknown';
+        await mount();
+        await exact('Open count');
+        expect(
+            document.querySelector('[data-testid="details-meta"]')?.textContent,
+        ).toContain('Category (name unavailable)');
+    });
+
+    it('drops the New count hint from a filtered empty list', async () => {
+        routing.route.value = { query: { status: 'CANCELLED' } };
+        api.get.mockResolvedValue({ data: { data: [], totalItems: 0 } });
+        await mount();
+        expect(document.body.textContent).not.toContain('Use New count');
+    });
+});
