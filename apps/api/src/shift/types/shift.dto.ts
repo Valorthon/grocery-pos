@@ -13,6 +13,7 @@ import {
     Min,
     registerDecorator,
 } from 'class-validator';
+import { IsCalendarDate, IsNotBefore } from '../../common/validators';
 import {
     type BillCounts,
     CASHIER_DRAWER_MOVEMENTS,
@@ -136,6 +137,22 @@ export class ListShiftsDto {
     @IsOptional()
     @IsEnum(ShiftStatus)
     status?: ShiftStatus;
+
+    /** Only this cashier's shifts (#586). */
+    @IsOptional()
+    @IsMongoId()
+    cashier?: string;
+
+    /** Shifts opened on or after this store day, `YYYY-MM-DD`. */
+    @IsOptional()
+    @IsCalendarDate()
+    dateFrom?: string;
+
+    /** Shifts opened on or before this store day, `YYYY-MM-DD`. */
+    @IsOptional()
+    @IsCalendarDate()
+    @IsNotBefore('dateFrom')
+    dateTo?: string;
 }
 
 export class ShiftIdParamDto {

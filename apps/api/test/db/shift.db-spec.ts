@@ -18,8 +18,10 @@ import {
     caller,
     DbApp,
     FLOAT_COUNTS,
+    cashSale,
     openShift,
     read,
+    seedProduct,
 } from './db-app';
 
 const MONGO_DUPLICATE_KEY = 11000;
@@ -140,5 +142,104 @@ describe('one open shift per cashier (e2e, real MongoDB)', () => {
             shiftDoc(seller.userId, ShiftStatus.CLOSED),
             shiftDoc(seller.userId, ShiftStatus.CLOSED),
         ]);
+    });
+});
+
+describe('shift and sales filters (#586, real MongoDB)', () => {
+    const admin = caller(`admin-${randomUUID().slice(0, 8)}`, Role.Admin);
+
+    it('indexes shifts by cashier and opened time', async () => {
+        const indexes = await db.connection.db!.collection('shifts').indexes();
+        expect(
+            indexes.some(
+                (i) =>
+                    JSON.stringify(i.key) ===
+                    JSON.stringify({ cashier: 1, openedAt: -1 }),
+            ),
+        ).toBe(true);
+    });
+
+    it('lists an ADMIN the shifts of one cashier opened on store days', async () => {
+        const seller = newSeller();
+        const other = newSeller();
+        const [late, early] = await db.model('Shift').create([
+            // 00:00:00 on 2026-09-25 in Manila...
+            {
+                ...shiftDoc(seller.userId, ShiftStatus.CLOSED),
+                openedAt: new Date('2026-09-24T16:00:00Z'),
+            },
+            // ...and one second before, still the 24th.
+            {
+                ...shiftDoc(seller.userId, ShiftStatus.CLOSED),
+                openedAt: new Date('2026-09-24T15:59:59Z'),
+            },
+        ]);
+        await db.model('Shift').create({
+            ...shiftDoc(other.userId, ShiftStatus.CLOSED),
+            openedAt: new Date('2026-09-24T17:00:00Z'),
+        });
+        const list = async (query: string) => {
+            const { status, body } = await read<{
+                data: { _id: string }[];
+                totalItems: number;
+            }>(
+                await db.call(
+                    admin,
+                    'GET',
+                    `/shifts?page=1&limit=10&cashier=${seller.userId}&${query}`,
+                ),
+            );
+            expect(status).toBe(200);
+            return body.data.map((row) => row._id);
+        };
+
+        expect(await list('')).toEqual([String(late._id), String(early._id)]);
+        expect(await list('dateFrom=2026-09-25&dateTo=2026-09-25')).toEqual([
+            String(late._id),
+        ]);
+        expect(await list('dateTo=2026-09-24')).toEqual([String(early._id)]);
+        expect(
+            (
+                await db.call(
+                    admin,
+                    'GET',
+                    '/shifts?page=1&limit=10&dateFrom=2026-09-25&dateTo=2026-09-24',
+                )
+            ).status,
+        ).toBe(400);
+    });
+
+    it('lists an ADMIN one shift’s sales; a seller’s shift filter lists nothing', async () => {
+        const ana = newSeller();
+        const ben = newSeller();
+        const product = await seedProduct(db, 100, 10);
+        const anaShift = await openShift(db, ana);
+        await openShift(db, ben);
+        for (const who of [ana, ben])
+            expect(
+                (
+                    await db.call(
+                        who,
+                        'POST',
+                        '/sales',
+                        cashSale(product, 1, 100),
+                    )
+                ).status,
+            ).toBe(201);
+        const list = async (who: typeof ana, shift: string) =>
+            (
+                await read<{ data: { shift: string }[]; totalItems: number }>(
+                    await db.call(
+                        who,
+                        'GET',
+                        `/sales?page=1&limit=10&shift=${shift}`,
+                    ),
+                )
+            ).body;
+
+        const forAdmin = await list(admin, anaShift);
+        expect(forAdmin.totalItems).toBe(1);
+        expect(forAdmin.data.map((sale) => sale.shift)).toEqual([anaShift]);
+        expect(await list(ana, anaShift)).toEqual({ data: [], totalItems: 0 });
     });
 });

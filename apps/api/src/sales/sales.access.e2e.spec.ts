@@ -532,6 +532,35 @@ describe('Sales history scoping (e2e)', () => {
             expect(body.ids).toEqual(ids(A_SALE, A_REFUNDED));
         });
 
+        it('filters an admin’s list by shift (#586)', async () => {
+            const body = await listWith(ADMIN, `shift=${String(A_OLD_SHIFT)}`);
+            const open = await listWith(
+                ADMIN,
+                `shift=${String(OPEN_SHIFTS[SELLER_A.userId])}&dateFrom=2026-09-25`,
+            );
+
+            expect(body).toEqual({ ids: ids(A_OLD_SALE), totalItems: 1 });
+            expect(open.ids).toEqual(ids(A_REFUNDED));
+        });
+
+        it('returns nothing when a seller filters by any shift, their own open one too (#586)', async () => {
+            for (const shift of [
+                OPEN_SHIFTS[SELLER_A.userId],
+                OPEN_SHIFTS[SELLER_B.userId],
+                A_OLD_SHIFT,
+            ]) {
+                expect(
+                    await listWith(SELLER_A, `shift=${String(shift)}`),
+                ).toEqual({ ids: [], totalItems: 0 });
+            }
+            expect(
+                await listWith(
+                    SELLER_A,
+                    `shift=${String(OPEN_SHIFTS[SELLER_B.userId])}&saleNumber=${String(B_SALE._id)}`,
+                ),
+            ).toEqual({ ids: [], totalItems: 0 });
+        });
+
         it('returns nothing, not the other cashier’s sales, when a seller names someone else', async () => {
             const body = await listWith(SELLER_A, `cashier=${SELLER_B.userId}`);
 

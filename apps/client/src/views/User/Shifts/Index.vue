@@ -2,11 +2,62 @@
     <PageFrame>
         <template #actions>
             <SegmentedFilter
-                v-model="statusFilter"
+                v-model="filters.status"
                 label="Status"
                 :options="statusOptions"
+                @update:model-value="applyFilters"
             />
         </template>
+        <FilterBar
+            :searchable="false"
+            compact
+            :active="filtersActive"
+            :filters-count="filters.cashier ? 1 : 0"
+            class="mb-4"
+            @clear="clearFilters"
+        >
+            <DateRangeFilter
+                v-model:from="filters.dateFrom"
+                v-model:to="filters.dateTo"
+                id-prefix="shifts"
+                to-label="To (inclusive)"
+                :preset="datePreset"
+                :error="dateRangeError(filters.dateFrom, filters.dateTo)"
+                edit-on="change"
+                :limit-range="false"
+                @preset="pickPreset"
+                @edit="editDate"
+            />
+            <template #more>
+                <BaseSelect
+                    id="shifts-cashier"
+                    v-model="filters.cashier"
+                    label="Cashier"
+                    all-label="All cashiers"
+                    :options="
+                        cashiers.map((row) => ({
+                            label: row.name,
+                            value: row._id,
+                        }))
+                    "
+                    @update:model-value="applyFilters"
+                />
+            </template>
+        </FilterBar>
+        <p v-if="filterError" role="alert" class="mb-4 text-sm text-red-700">
+            {{ filterError }}
+            <BaseButton variant="outline" @click="refreshLookups"
+                >Retry filters</BaseButton
+            >
+        </p>
+        <p
+            v-if="linkNotice"
+            role="status"
+            data-testid="shift-link-notice"
+            class="mb-4 text-sm text-muted"
+        >
+            {{ linkNotice }}
+        </p>
         <BaseTable
             v-model:page="page"
             v-model:items-per-page="limit"
@@ -98,6 +149,14 @@
 
             <template #footer>
                 <BaseButton
+                    v-if="selected"
+                    variant="outline"
+                    data-testid="shift-view-sales"
+                    :disabled="closing"
+                    @click="viewSales(selected)"
+                    >View sales</BaseButton
+                >
+                <BaseButton
                     v-if="selected && !selected.report"
                     variant="danger"
                     :loading="closing"
@@ -119,7 +178,16 @@
 <script setup lang="ts">
 import { SHIFT_HELP, SHIFT_STATUS } from '../list-help';
 import PageFrame from '@/components/ui/PageFrame.vue';
-import { computed, ref, watch } from 'vue';
+import { computed, reactive, ref, toRef, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import SegmentedFilter from '@/components/ui/SegmentedFilter.vue';
+import FilterBar from '@/components/ui/FilterBar.vue';
+import DateRangeFilter from '@/components/ui/DateRangeFilter.vue';
+import BaseSelect from '@/components/ui/BaseSelect.vue';
+import { useDatePreset } from '@/composables/useDatePreset';
+import { type DatePreset } from '@/views/User/Reports/presets';
+import { useSalesLookups } from '@/composables/useSalesLookups';
+import { dateRangeError } from '@/utils/rules';
 import {
     billCountTotal,
     type BillCounts,
@@ -135,7 +203,6 @@ import BaseModal from '@/components/ui/BaseModal.vue';
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue';
 import { useConfirm } from '@/composables/useConfirm';
 import BaseButton from '@/components/ui/BaseButton.vue';
-import SegmentedFilter from '@/components/ui/SegmentedFilter.vue';
 import StatusBadge from '@/components/ui/StatusBadge.vue';
 import BillCountInput from '@/components/User/Sales/BillCountInput.vue';
 import { countsError } from '@/components/User/Sales/shift';
@@ -156,13 +223,102 @@ const uiStore = useUIStore();
 const { page, limit, search } = useListPaging(() => fetchShifts(), 10);
 const totalItems = ref(0);
 const shifts = ref<ShiftListItem[]>([]);
-const statusFilter = ref<'' | ShiftStatus>('');
+const router = useRouter();
+const route = useRoute();
+const {
+    cashiers,
+    error: filterError,
+    refresh: refreshLookups,
+} = useSalesLookups(true);
 
 const statusOptions: { label: string; value: '' | ShiftStatus }[] = [
     { label: 'All shifts', value: '' },
     { label: 'Open', value: ShiftStatus.OPEN },
     { label: 'Closed', value: ShiftStatus.CLOSED },
 ];
+
+function queryString(key: string): string {
+    const value = route?.query[key];
+    return typeof value === 'string' ? value : '';
+}
+
+/** `?status=OPEN|CLOSED` (Home's To do, #583) applies that status. */
+const linkedStatus = Object.values(ShiftStatus).find(
+    (status) => String(status) === queryString('status'),
+);
+/** `?id=<shift>` (Sale details, #586) opens that shift's dialog once. */
+const linkedId = /^[a-f\d]{24}$/i.test(queryString('id'))
+    ? queryString('id')
+    : null;
+
+const filters = reactive({
+    dateFrom: '',
+    dateTo: '',
+    status: '',
+    cashier: null as string | null,
+});
+if (linkedStatus) filters.status = linkedStatus;
+const applied = ref<Record<string, string>>(
+    linkedStatus ? { status: linkedStatus } : {},
+);
+const linkNotice = ref('');
+
+/** Shifts opened in the date range, by status and cashier (#586). */
+function applyFilters() {
+    linkNotice.value = '';
+    if (dateRangeError(filters.dateFrom, filters.dateTo)) return;
+    applied.value = Object.fromEntries(
+        Object.entries(filters)
+            .filter(([, value]) => value)
+            .map(([key, value]) => [key, String(value)]),
+    );
+    if (route?.query.status || route?.query.id) {
+        const query = { ...route.query };
+        delete query.status;
+        delete query.id;
+        void router?.replace({ query });
+    }
+    search();
+}
+const {
+    preset: datePreset,
+    choose: choosePreset,
+    edited: presetEdited,
+    reset: resetPreset,
+} = useDatePreset(
+    toRef(filters, 'dateFrom'),
+    toRef(filters, 'dateTo'),
+    applyFilters,
+);
+function pickPreset(value: string | null) {
+    void choosePreset(value as DatePreset | null);
+}
+function editDate() {
+    presetEdited();
+    applyFilters();
+}
+const filtersActive = computed(
+    () =>
+        !!datePreset.value ||
+        Object.values(filters).some((value) => !!value) ||
+        Object.keys(applied.value).length > 0,
+);
+function clearFilters() {
+    resetPreset();
+    Object.assign(filters, {
+        dateFrom: '',
+        dateTo: '',
+        status: '',
+        cashier: null,
+    });
+    applyFilters();
+}
+
+/** Sales history narrowed to this shift (#586). */
+function viewSales(shift: ShiftListItem) {
+    isDialogOpen.value = false;
+    void router?.push({ name: 'SalesHistory', query: { shift: shift._id } });
+}
 
 const headers = [
     { key: 'cashier', title: 'Cashier' },
@@ -214,7 +370,7 @@ const {
             params: {
                 page: page.value,
                 limit: limit.value,
-                ...(statusFilter.value && { status: statusFilter.value }),
+                ...applied.value,
             },
         }),
     (res) => {
@@ -225,7 +381,22 @@ const {
 );
 
 void fetchShifts();
-watch(statusFilter, search);
+if (linkedId) void openLinked(linkedId);
+
+/** Opens the deep-linked shift, whatever page it is on. */
+async function openLinked(id: string) {
+    try {
+        const res = await api.get<ShiftListItem>(`/shifts/${id}`);
+        select({ shift: res.data });
+    } catch {
+        linkNotice.value = "That shift couldn't be found.";
+    }
+    if (route?.query.id) {
+        const query = { ...route.query };
+        delete query.id;
+        void router?.replace({ query });
+    }
+}
 
 const { request, confirm, answer } = useConfirm();
 const isDialogOpen = ref(false);

@@ -46,6 +46,7 @@ import {
     ValidationError,
 } from '../common/errors';
 import { runInTransaction } from '../common/utils/db';
+import { dateRangeFilter } from '../common/utils/timezone';
 import { requireTerminalId } from './terminal-id';
 import { NUMERIC_LIMITS, STRING_LIMITS } from '../constants';
 import { isDuplicateKey } from '../sales/idempotency';
@@ -954,8 +955,16 @@ export class ShiftService {
 
     /** Every shift, newest first; ADMIN only. */
     async list(dto: ListShiftsDto): Promise<Paginated<ShiftListItem>> {
-        const { page, limit, status } = dto;
-        const filter = status ? { status } : {};
+        const { page, limit, status, cashier } = dto;
+        const filter: Record<string, unknown> = {};
+        if (status) filter.status = status;
+        if (cashier) filter.cashier = new Types.ObjectId(cashier);
+        const openedAt = dateRangeFilter(
+            dto.dateFrom,
+            dto.dateTo,
+            await this.settings.timezone(),
+        );
+        if (openedAt) filter.openedAt = openedAt;
 
         const [rows, totalItems] = await Promise.all([
             this.model
