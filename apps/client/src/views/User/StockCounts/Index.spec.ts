@@ -101,6 +101,15 @@ async function exact(text: string) {
     button.click();
     await flush();
 }
+/** The section's "New count" arrives as `?new=1` (#580, #585). */
+async function openNew() {
+    routing.route.value = { query: { new: '1' } };
+    await flush();
+    routing.route.value = { query: {} };
+    await flush();
+}
+const inDialog = (selector: string) =>
+    document.querySelectorAll<HTMLSelectElement>(`[role=dialog] ${selector}`);
 async function enter(value: string) {
     const input = document.querySelector<HTMLInputElement>(`#count-${line}`)!;
     input.value = value;
@@ -189,8 +198,15 @@ afterEach(() => {
 describe('physical stock count workflow', () => {
     it('loads sessions, shows opening reference/caveat, starts and resumes a scoped count', async () => {
         await mount();
-        expect(document.body.textContent).toContain('opening reference');
+        expect(document.body.textContent).not.toContain('opening reference');
+        await openNew();
+        expect(document.querySelector('[role=dialog]')?.textContent).toContain(
+            'opening reference',
+        );
         await exact('Start count');
+        await vi.waitFor(() =>
+            expect(document.querySelector('[role=dialog]')).toBeNull(),
+        );
         expect(api.post).toHaveBeenCalledWith('/stock-counts', {
             scope: 'all',
         });
@@ -293,7 +309,11 @@ describe('physical stock count workflow', () => {
                 context: { stockCount: { countId: id, version: 2 } },
             }),
         );
-        expect(document.body.textContent).toContain('APPROVED');
+        expect(
+            document
+                .querySelector('[data-testid="count-title-status"]')
+                ?.textContent?.trim(),
+        ).toBe('Approved');
     });
     it('cancels only after confirmation and leaves stock untouched before the confirmed call', async () => {
         await mount();
@@ -428,7 +448,8 @@ describe('physical stock count workflow', () => {
     });
     it('creates a picked scope from server-resolved barcodes and category scope with explicit reference', async () => {
         await mount();
-        const select = document.querySelector('select')!;
+        await openNew();
+        const select = inDialog('select')[0];
         select.value = 'products';
         select.dispatchEvent(new Event('change'));
         await flush();
@@ -439,12 +460,12 @@ describe('physical stock count workflow', () => {
             products: [product],
         });
         await exact('Back to counts');
-        // The list view re-renders its form: query the new scope select.
-        const scopeSelect = document.querySelector('select')!;
+        await openNew();
+        const scopeSelect = inDialog('select')[0];
         scopeSelect.value = 'category';
         scopeSelect.dispatchEvent(new Event('change'));
         await flush();
-        const category = document.querySelectorAll('select')[1];
+        const category = inDialog('select')[1];
         category.value = 'category';
         category.dispatchEvent(new Event('change'));
         await flush();
@@ -474,11 +495,10 @@ describe('physical stock count workflow', () => {
                 : Promise.resolve({ data: { data: [], totalItems: 0 } }),
         );
         await mount();
-        expect(document.body.textContent).toContain('Reload');
         expect(document.body.textContent).not.toContain('No stock counts yet');
-        expect(document.body.textContent).toContain(
-            'Stock counts could not be loaded.',
-        );
+        expect(
+            document.querySelector('[data-testid="table-error"]')?.textContent,
+        ).toContain('Stock counts could not be loaded.');
     });
     it('shows list loading errors with retry and paginates sessions', async () => {
         let failed = false;
@@ -496,17 +516,25 @@ describe('physical stock count workflow', () => {
         });
         await mount();
         expect(document.querySelector('[role=alert]')).not.toBeNull();
-        await exact('Reload');
+        await exact('Retry');
+        expect(document.querySelector('[role=alert]')).toBeNull();
+        expect(
+            document.querySelector('[data-testid="count-status"]'),
+        ).not.toBeNull();
     });
     it('validates category and picked scope before sending a snapshot request', async () => {
         await mount();
-        const scope = document.querySelector('select')!;
+        await openNew();
+        const scope = inDialog('select')[0];
         scope.value = 'category';
         scope.dispatchEvent(new Event('change'));
         await flush();
         await exact('Start count');
         expect(api.post).not.toHaveBeenCalled();
-        expect(document.body.textContent).toContain('Choose a category');
+        expect(
+            document.querySelector('[data-testid="new-count-error"]')
+                ?.textContent,
+        ).toContain('Choose a category');
         scope.value = 'products';
         scope.dispatchEvent(new Event('change'));
         await flush();
@@ -521,13 +549,14 @@ describe('physical stock count workflow', () => {
                 : Promise.resolve({ data: { data: [], totalItems: 0 } }),
         );
         await mount();
-        await exact('Next');
         expect(api.get).toHaveBeenCalledWith('/stock-counts', {
-            params: { page: 2, limit: 20 },
+            params: { page: 1, limit: 10 },
         });
-        await exact('Previous');
+        api.get.mockClear();
+        await exact('Next');
+        expect(api.get).toHaveBeenCalledTimes(1);
         expect(api.get).toHaveBeenCalledWith('/stock-counts', {
-            params: { page: 1, limit: 20 },
+            params: { page: 2, limit: 10 },
         });
     });
     it('reloads a stale detail only after confirming unsaved edits, not merely the background list', async () => {
@@ -561,7 +590,7 @@ describe('physical stock count workflow', () => {
         expect(document.body.textContent).toContain('Nov 6, 2026');
         expect(document.body.textContent).toContain('12:30');
         await exact('Open count');
-        expect(document.body.textContent).toMatch(/Reference:\s*Nov 6, 2026/);
+        expect(document.body.textContent).toMatch(/Created\s*Nov 6, 2026/);
     });
     it('refuses submitting uncounted lines inline without a confirm or request', async () => {
         await mount();
@@ -645,10 +674,9 @@ describe('New count from the Stock corrections section (#580)', () => {
         routing.route.value = { query: { new: '1' } };
         await mount();
         await flush();
-        expect(document.activeElement?.tagName).toBe('SELECT');
-        expect(document.activeElement?.closest('form')?.textContent).toContain(
-            'Start count',
-        );
+        const dialog = document.activeElement?.closest('[role=dialog]');
+        expect(dialog?.textContent).toContain('New count');
+        expect(dialog?.textContent).toContain('Start count');
         expect(routing.replace).toHaveBeenCalledWith({ query: {} });
     });
 
@@ -665,5 +693,200 @@ describe('New count from the Stock corrections section (#580)', () => {
         expect(routing.replace).toHaveBeenLastCalledWith({
             query: { source: id },
         });
+    });
+});
+
+describe('Counts list pattern (#585)', () => {
+    afterEach(() => {
+        routing.route.value = { query: {} };
+        routing.replace.mockReset();
+    });
+    const listCalls = () =>
+        api.get.mock.calls.filter(([url]) => url === '/stock-counts');
+    const chip = (label: string) =>
+        [
+            ...document.querySelectorAll<HTMLButtonElement>(
+                'button[aria-pressed]',
+            ),
+        ].find((b) => b.textContent?.trim() === label)!;
+
+    it('offers every status as a chip and applies one on page 1 with one load, kept in ?status=', async () => {
+        api.get.mockImplementation((url: string) =>
+            Promise.resolve({
+                data: {
+                    data: url === '/stock-counts' ? [count] : [],
+                    totalItems: url === '/stock-counts' ? 40 : 0,
+                },
+            }),
+        );
+        await mount();
+        expect(
+            [...document.querySelectorAll('button[aria-pressed]')].map((b) =>
+                b.textContent?.trim(),
+            ),
+        ).toEqual(['All', 'Open', 'Submitted', 'Approved', 'Cancelled']);
+        await exact('Next');
+        api.get.mockClear();
+        chip('Submitted').click();
+        await flush();
+        expect(listCalls()).toEqual([
+            [
+                '/stock-counts',
+                { params: { page: 1, limit: 10, status: 'SUBMITTED' } },
+            ],
+        ]);
+        expect(routing.replace).toHaveBeenLastCalledWith({
+            query: { status: 'SUBMITTED' },
+        });
+        api.get.mockClear();
+        chip('All').click();
+        await flush();
+        expect(listCalls()).toEqual([
+            ['/stock-counts', { params: { page: 1, limit: 10 } }],
+        ]);
+        expect(routing.replace).toHaveBeenLastCalledWith({ query: {} });
+    });
+
+    it('opens filtered by a ?status= deep link, and ignores an unknown one', async () => {
+        routing.route.value = { query: { status: 'SUBMITTED' } };
+        await mount();
+        expect(listCalls()).toEqual([
+            [
+                '/stock-counts',
+                { params: { page: 1, limit: 10, status: 'SUBMITTED' } },
+            ],
+        ]);
+        expect(chip('Submitted').getAttribute('aria-pressed')).toBe('true');
+        app?.unmount();
+        document.body.innerHTML = '';
+        api.get.mockClear();
+        routing.route.value = { query: { status: 'bogus' } };
+        await mount();
+        expect(listCalls()).toEqual([
+            ['/stock-counts', { params: { page: 1, limit: 10 } }],
+        ]);
+    });
+
+    it('follows a ?status= link that arrives while the list is open', async () => {
+        await mount();
+        api.get.mockClear();
+        routing.route.value = { query: { status: 'OPEN' } };
+        await flush();
+        expect(listCalls()).toEqual([
+            [
+                '/stock-counts',
+                { params: { page: 1, limit: 10, status: 'OPEN' } },
+            ],
+        ]);
+        expect(chip('Open').getAttribute('aria-pressed')).toBe('true');
+    });
+
+    it('names a filtered empty list by its status', async () => {
+        routing.route.value = { query: { status: 'CANCELLED' } };
+        api.get.mockResolvedValue({ data: { data: [], totalItems: 0 } });
+        await mount();
+        expect(document.body.textContent).toContain(
+            'No stock counts with this status',
+        );
+    });
+
+    it('lists counts by reference and heads the editor with reference, badge and meta line', async () => {
+        count.scope = 'category';
+        count.category = 'category';
+        await mount();
+        expect(document.querySelector('tbody')?.textContent).toContain(
+            'Stock count 99439011',
+        );
+        await exact('Open count');
+        expect(document.querySelector('h1')?.textContent).toContain(
+            'Stock count 99439011',
+        );
+        const badge = document.querySelector(
+            '[data-testid="count-title-status"]',
+        )!;
+        expect(badge.textContent?.trim()).toBe('Open');
+        const meta = document.querySelector('[data-testid="details-meta"]')!;
+        expect(meta.textContent).toContain('Created');
+        expect(meta.textContent).toContain('by counter');
+        expect(meta.textContent).toContain('Category: Food');
+        expect(document.body.textContent).not.toContain('Reference:');
+    });
+
+    it('closes the New count dialog on Cancel without a request', async () => {
+        await mount();
+        await openNew();
+        await exact('Cancel');
+        await vi.waitFor(() =>
+            expect(document.querySelector('[role=dialog]')).toBeNull(),
+        );
+        expect(api.post).not.toHaveBeenCalled();
+    });
+});
+
+describe('Review fixes (#585)', () => {
+    afterEach(() => {
+        routing.route.value = { query: {} };
+        routing.replace.mockReset();
+    });
+    const listCalls = () =>
+        api.get.mock.calls.filter(([url]) => url === '/stock-counts');
+
+    it('shows a refused Start count in the dialog, not a toast', async () => {
+        await mount();
+        await openNew();
+        api.post.mockRejectedValueOnce(conflict('Too many lines.'));
+        await exact('Start count');
+        expect(
+            document.querySelector('[data-testid="new-count-error"]')
+                ?.textContent,
+        ).toContain('Too many lines.');
+        expect(useUIStore().toasts).toEqual([]);
+        expect(document.querySelector('[role=dialog]')).not.toBeNull();
+    });
+
+    it('leaves an open count for a ?status= link and lists that status', async () => {
+        await mount();
+        await exact('Open count');
+        api.get.mockClear();
+        routing.route.value = { query: { status: 'SUBMITTED' } };
+        await flush();
+        expect(document.querySelector(`#count-${line}`)).toBeNull();
+        expect(listCalls()).toEqual([
+            [
+                '/stock-counts',
+                { params: { page: 1, limit: 10, status: 'SUBMITTED' } },
+            ],
+        ]);
+    });
+
+    it('keeps the count and its address when unsaved entries are kept', async () => {
+        await mount();
+        await exact('Open count');
+        await enter('0.5');
+        routing.route.value = { query: { status: 'SUBMITTED' } };
+        await flush();
+        await exact('Stay');
+        await flush();
+        expect(document.querySelector(`#count-${line}`)).not.toBeNull();
+        expect(routing.replace).toHaveBeenLastCalledWith({
+            query: { source: id },
+        });
+    });
+
+    it('never guesses a category name it could not load', async () => {
+        count.scope = 'category';
+        count.category = 'unknown';
+        await mount();
+        await exact('Open count');
+        expect(
+            document.querySelector('[data-testid="details-meta"]')?.textContent,
+        ).toContain('Category (name unavailable)');
+    });
+
+    it('drops the New count hint from a filtered empty list', async () => {
+        routing.route.value = { query: { status: 'CANCELLED' } };
+        api.get.mockResolvedValue({ data: { data: [], totalItems: 0 } });
+        await mount();
+        expect(document.body.textContent).not.toContain('Use New count');
     });
 });

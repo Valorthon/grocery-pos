@@ -3,7 +3,7 @@
         <template #actions>
             <BaseButton size="sm" :disabled="saving" @click="openAddDialog">
                 <Plus class="w-4 h-4" />
-                Add Product
+                Add product
             </BaseButton>
             <BaseButton
                 size="sm"
@@ -49,7 +49,7 @@
                 :hint="
                     items.length
                         ? 'No draft matches the search.'
-                        : 'No new products added yet. Click &quot;Add Product&quot; to start.'
+                        : 'No new products added yet. Click &quot;Add product&quot; to start.'
                 "
             >
                 <template #icon><PackagePlus class="w-6 h-6" /></template>

@@ -240,6 +240,14 @@ Rules:
 - A count contains at most 200 posting lines (including batches), so split larger
   scopes. Initial scope is active products: all, category or picked barcodes.
   Cancelled/approved counts retain their immutable snapshots and identities.
+- Counts screen (#585): a `PageCard` + `BaseTable` list (`useListPaging`/
+  `useListFetch`, inline error + Retry) with status chips like the PO list
+  and a `?status=` deep link (kept in step by the chips; "All" drops it).
+  The Stock corrections "New count" (`?new=1`) opens a `BaseModal` "New
+  count" with the scope form and the opening-reference text; no inline
+  form. The editor is headed "Stock count <REF>" (last 8, as adjustments
+  name it) with a `StatusBadge`, a muted meta line (created, by, scope) and
+  "Back to counts" in the page header.
 
 **Suppliers and latest-receipt costs** (#41)
 
@@ -796,7 +804,10 @@ requestId}`. A 5xx never carries details or internals.
   (#261). Purchase orders filter status with `SegmentedFilter` chips (All ·
   Draft · Sent · Partially received · Received · Cancelled, labels from
   `STATUS_LABELS`, "All" is `''` and sends no status) inside the card,
-  with no FilterBar; a tap applies on page 1 with one load.
+  with no FilterBar; a tap applies on page 1 with one load. Stock counts
+  do the same (All · Open · Submitted · Approved · Cancelled, labels from
+  `STOCK_COUNT_STATUS`), plus `?status=` (#585). Draft pages' add-line
+  buttons: Add products "Add product", Adjust stock "Add line" (#585).
 - Compact filter rows (#254, owner decision 2026-11-11; supersedes #215's
   "no Filters toggle, panel or chips" on these screens): Sales, Adjustments,
   Restocks, Audit and Reports use `FilterBar compact`: one aligned row of

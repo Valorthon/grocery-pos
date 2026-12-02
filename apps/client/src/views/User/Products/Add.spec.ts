@@ -266,7 +266,7 @@ describe('Add Products save, every clash at once (#470)', () => {
 
 describe('Edit that draft from the dialog (#478)', () => {
     const openNew = async () => {
-        await click('Add Product');
+        await click('Add product');
         expect(dialog.props.modelValue).toBe(true);
     };
     const idOf = (name: string) =>
