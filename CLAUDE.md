@@ -411,8 +411,8 @@ requestId}`. A 5xx never carries details or internals.
   barcode-shaped term (`isBarcode`, check digit not enforced) + Enter
   opens its exact product, archived too, via
   `GET /products/:EAN?includeArchived=true` (same roles; without the flag
-  an archived product is still refused) (Edit for RESTOCKER/ADMIN, else
-  Stock history), else the normal search.
+  an archived product is still refused) (the product panel, #582), else
+  the normal search.
   Restock, adjustments, stock counts and the DRAFT PO editor capture scans
   page-wide with `useBarcodeCapture` (digits at most 200 ms apart + Enter,
   generous for slow Bluetooth wedges; not in
@@ -718,10 +718,22 @@ requestId}`. A 5xx never carries details or internals.
   footer above the buttons, height-capped so the body still scrolls
   (#321): Shift In/Out, Checkout, force-close, PO Receive and Pending
   offline cash sales use it. Field errors stay inline; toasts stay toasts.
-- Edit Product (#282) groups Details, Pricing (ADMIN only, the
-  latest-receipt summary beside the price) and Stock planning under a
-  header of barcode, unit badge (unit can't change) and status (display
-  only; Archive/Restore stays in the row menu). Client checks are inline
+- Product panel (#582): a Catalogue row click or a barcode + Enter opens
+  one large `ProductPanel` modal (name as title; barcode, unit badge,
+  status) with tabs Details, Stock history and, only for expiry-tracked
+  products, Batches (`ProductBatches`: `GET /inventories/batches?product=`,
+  the Expiring list's roles, no costs, 25 per page, Write off for
+  adjusters). It opens on Details for RESTOCKER/ADMIN, on Stock history
+  for anyone else (Details then read-only, no Save); the ⋯ menu has Stock
+  history (that tab) and Archive/Restore. Details stays mounted, so tab
+  switches keep its edits; closing with unsaved edits asks "Discard
+  changes?" (Keep editing returns to Details); a successful save closes
+  it. `EditProductDialog`/`StockHistory` take `embedded` for the panel.
+- Edit Product (#282, the panel's Details tab) groups Details, Pricing
+  (ADMIN only, the latest-receipt summary beside the price) and Stock
+  planning; the panel header shows barcode, unit badge (unit can't
+  change) and status (display only; Archive/Restore stays in the row
+  menu). Client checks are inline
   per field, and a taken name (`isDuplicateName` in `utils/api-error.ts`,
   shared with the Users editor) shows "A product with this name already
   exists" under the name; other failures are toasts. The expiry box is
@@ -856,8 +868,8 @@ requestId}`. A 5xx never carries details or internals.
 - Dashboard recent activity is sorted on raw timestamps, then cut to 7.
 - Row actions (#311, owner decision 2026-11-12): a row with a destination
   opens by BaseTable `row-click` / `@click:row` (PO/Stock counts → the
-  order/count, Suppliers/Categories/Users → Edit, Catalogue → Edit for
-  editors else Stock history, Audit → the event); no
+  order/count, Suppliers/Categories/Users → Edit, Catalogue → the product
+  panel (#582), Audit → the event); no
   open-only column or button (`RowOpenButton` is gone). A row the viewer
   can't open isn't clickable (`rowClickable`), and its ⋯ menu shows the
   item disabled with a `reason`. Everything else is one ⋯ `RowActions`
@@ -1501,7 +1513,8 @@ on upstream fixes).
 - Inventory roles see quantities and permitted source links, never procurement costs
   or unrestricted sales finances. Integrity compares ledger sum to inventory in one
   snapshot and reports discrepancies without changing either side.
-- Stock history header (#258): tiles for Current stock (the integrity
+- Stock history header (#258, the product panel's Stock history tab,
+  #582): tiles for Current stock (the integrity
   check's server `stock`, never the row's), Low stock at and EAN (the Catalogue
   passes the same `ean`/`reorderLevel` props), then a Ledger badge:
   "Reconciled", "Mismatch" (both figures and "Investigate before posting

@@ -5,7 +5,7 @@
             label="Category"
             :options="options"
             all-label="Uncategorized"
-            :disabled="loading || !!error"
+            :disabled="disabled || loading || !!error"
         />
         <p v-if="error" role="alert" class="text-sm text-red-700">
             {{ error }}
@@ -20,7 +20,11 @@ import { computed, watch } from 'vue';
 import BaseSelect from '@/components/ui/BaseSelect.vue';
 import { useCategories } from '@/composables/useCategories';
 const model = defineModel<string | undefined>();
-const props = defineProps<{ current?: string | null; refreshKey?: boolean }>();
+const props = defineProps<{
+    current?: string | null;
+    refreshKey?: boolean;
+    disabled?: boolean;
+}>();
 const { categories, loading, error, refresh } = useCategories();
 watch(
     () => props.refreshKey,

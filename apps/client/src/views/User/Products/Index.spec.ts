@@ -110,6 +110,22 @@ async function rowAction(label: string, row = 'milk') {
     await flush();
 }
 
+/** Opens the product panel (#582) by clicking the product's row. */
+async function openProduct(row = 'milk') {
+    const tr = [
+        ...document.querySelectorAll<HTMLElement>('tr[data-row-click]'),
+    ].find((r) => r.textContent?.includes(row));
+    if (!tr) throw new Error(`no row for ${row}`);
+    tr.click();
+    await flush();
+}
+
+/** The product panel's selected tab ("tab-details", …), or null. */
+const selectedTab = () =>
+    document
+        .querySelector('[role=dialog] [role=tab][aria-selected=true]')
+        ?.getAttribute('data-testid') ?? null;
+
 const params = () => api.get.mock.calls.map(([, config]) => config?.params);
 
 describe('product list FilterBar (#171, #215)', () => {
@@ -313,7 +329,7 @@ describe('product editing and archival', () => {
     });
     it('sends changed prices in integer centavos and closes only after save', async () => {
         await mount();
-        await rowAction('Edit');
+        await openProduct();
         await type('Product name', 'new milk');
         await type('Selling price (₱)', '65.25');
         await click('Save');
@@ -337,7 +353,7 @@ describe('product editing and archival', () => {
                     }),
             );
             await mount();
-            await rowAction('Edit');
+            await openProduct();
             await type('Selling price (₱)', '65.25');
             await click('Save');
             expect(api.patch).toHaveBeenCalledTimes(1);
@@ -381,7 +397,7 @@ describe('product editing and archival', () => {
             roles: [Role.Restocker],
         };
         await mount();
-        await rowAction('Edit');
+        await openProduct();
         expect(document.body.textContent).not.toContain('Selling price (₱)');
         await type('Product name', 'renamed milk');
         await click('Save');
@@ -392,7 +408,7 @@ describe('product editing and archival', () => {
     it('keeps failed edits open with an error', async () => {
         api.patch.mockRejectedValue(new Error('network'));
         await mount();
-        await rowAction('Edit');
+        await openProduct();
         await click('Save');
         expect(document.querySelector('[role=dialog]')).not.toBeNull();
         expect(useUIStore().toasts).toHaveLength(1);
@@ -423,7 +439,7 @@ it('validates product names and prices before saving', async () => {
         roles: [Role.Admin],
     };
     await mount();
-    await rowAction('Edit');
+    await openProduct();
     await type('Product name', ' ');
     await click('Save');
     expect(api.patch).not.toHaveBeenCalled();
@@ -487,7 +503,7 @@ it('restocker sets measured reorder settings without gaining price permission', 
         },
     });
     await mount();
-    await rowAction('Edit', 'rice');
+    await openProduct('rice');
     expect(document.body.textContent).not.toContain('Selling price (₱)');
     await type('Low stock at (kg)', '0.450');
     await type('Restock amount (kg)', '2.500');
@@ -512,7 +528,7 @@ it('rejects fractional pieces, negative levels and blank reorder quantities befo
         roles: [Role.Restocker],
     };
     await mount();
-    await rowAction('Edit');
+    await openProduct();
     for (const [label, value, message] of [
         ['Low stock at (pc)', '0.5', 'Enter a valid low stock level.'],
         ['Low stock at (pc)', '-1', 'Enter a valid low stock level.'],
@@ -561,9 +577,7 @@ describe('columns and row menu (#172)', () => {
         await flush();
         expect(menuItems()).toEqual(['Stock history']);
         await rowAction('Stock history');
-        expect(document.querySelector('[role=dialog]')?.textContent).toContain(
-            'Stock history — milk',
-        );
+        expect(selectedTab()).toBe('tab-history');
     });
     it('opens from the keyboard and gives the focus back to the trigger', async () => {
         useAuthStore().user = {
@@ -580,7 +594,7 @@ describe('columns and row menu (#172)', () => {
             new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }),
         );
         await flush();
-        expect(menuItems()).toEqual(['Stock history', 'Edit', 'Archive']);
+        expect(menuItems()).toEqual(['Stock history', 'Archive']);
         expect(document.activeElement?.textContent?.trim()).toBe(
             'Stock history',
         );
@@ -645,12 +659,12 @@ describe('product list scans (#214)', () => {
         await flush();
     }
 
-    it('opens Edit for a product editor, archived too, and searches the list once', async () => {
+    it('opens the panel on Details for a product editor, archived too, and searches the list once', async () => {
         useAuthStore().user = { username: 'r', roles: [Role.Restocker] };
         answer(archived);
         await mount();
         await scanInto('Search name or barcode');
-        expect(document.body.textContent).toContain('Edit Product');
+        expect(selectedTab()).toBe('tab-details');
         expect(params()[0]).toEqual({ includeArchived: true });
         // An archived product switches the status to All (#444).
         expect(listParams()).toEqual([
@@ -731,7 +745,7 @@ describe('product list scans (#214)', () => {
         await flush();
         late[`/products/${SCAN}`]!.ok({ data: archived });
         await flush();
-        expect(document.body.textContent).not.toContain('Edit Product');
+        expect(selectedTab()).toBeNull();
         expect(listParams()).toEqual([
             expect.objectContaining({ page: 1, EAN: OTHER }),
         ]);
@@ -751,7 +765,7 @@ describe('product list scans (#214)', () => {
         );
         await mount();
         await scanInto('Search name or barcode');
-        expect(document.body.textContent).toContain('Edit Product');
+        expect(selectedTab()).toBe('tab-details');
         const lists = listParams();
         expect(lists).toEqual([
             expect.objectContaining({ page: 1, EAN: SCAN }),
@@ -771,13 +785,12 @@ describe('product list scans (#214)', () => {
         expect(document.querySelector('[data-testid=row-ean]')).toBeNull();
     });
 
-    it('opens Stock history for an Adjuster, from the name box too', async () => {
+    it('opens the panel on Stock history for an Adjuster, from the name box too', async () => {
         useAuthStore().user = { username: 'a', roles: [Role.Adjuster] };
         answer(archived);
         await mount();
         await scanInto('Search name or barcode');
-        expect(document.body.textContent).toContain('Stock history — milk');
-        expect(document.body.textContent).not.toContain('Edit Product');
+        expect(selectedTab()).toBe('tab-history');
         // The same EAN and reorder level tiles as Inventory (#258).
         const tiles = document.querySelector(
             '[data-testid="stock-history-tiles"]',
@@ -796,7 +809,7 @@ describe('product list scans (#214)', () => {
         answer(null);
         await mount();
         await scanInto('Search name or barcode');
-        expect(document.body.textContent).not.toContain('Edit Product');
+        expect(selectedTab()).toBeNull();
         expect(params()).toEqual([
             { includeArchived: true },
             expect.objectContaining({ page: 1, EAN: SCAN, status: 'active' }),
@@ -871,23 +884,20 @@ describe('shared table pieces (#242)', () => {
         }
     });
     it.each([
-        [[Role.Admin], 'Edit Product'],
-        [[Role.Restocker], 'Edit Product'],
-        [[Role.Adjuster], 'Stock history — milk'],
-    ])('a row click for %s opens %s', async (roles, title) => {
+        [[Role.Admin], 'tab-details'],
+        [[Role.Restocker], 'tab-details'],
+        [[Role.Adjuster], 'tab-history'],
+    ])('a row click for %s opens the panel on %s', async (roles, tab) => {
         as(roles);
         await mount();
         const hint = document.getElementById(
             row().getAttribute('aria-describedby')!,
         )!.textContent;
-        expect(hint).toBe(
-            roles.includes(Role.Adjuster)
-                ? 'Press Enter to open its stock history'
-                : 'Press Enter to edit the product',
-        );
+        expect(hint).toBe('Press Enter to open the product');
         row().click();
         await flush();
-        expect(dialogText()).toContain(title);
+        expect(selectedTab()).toBe(tab);
+        expect(dialogText()).toContain('milk');
     });
     it.each(['Enter', ' '])('the row opens with %j', async (key) => {
         as([Role.Adjuster]);
@@ -897,14 +907,14 @@ describe('shared table pieces (#242)', () => {
             new KeyboardEvent('keydown', { key, bubbles: true }),
         );
         await flush();
-        expect(dialogText()).toContain('Stock history — milk');
+        expect(selectedTab()).toBe('tab-history');
     });
     it('the row menu works without opening the row', async () => {
         as([Role.Admin]);
         await mount();
         await rowAction('Archive');
         expect(dialogText()).toContain('Archive product?');
-        expect(dialogText()).not.toContain('Edit Product');
+        expect(selectedTab()).toBeNull();
         expect(document.querySelectorAll('[role=dialog]')).toHaveLength(1);
     });
 });

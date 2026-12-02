@@ -145,25 +145,13 @@
                     />
                 </template>
             </BaseTable>
-            <StockHistory
-                v-if="history"
-                :key="history._id"
-                :product="history"
-                :ean="history.EAN"
-                :reorder-level="
-                    formatQuantity(reorderLevelOf(history), history.unit)
-                "
-                @close="history = null"
-            />
-            <EditProductDialog
-                v-if="editing"
-                :product="editing"
-                :model-value="true"
-                @update:model-value="
-                    (value) => {
-                        if (!value) editing = null;
-                    }
-                "
+            <ProductPanel
+                v-if="panel"
+                :key="panel.product._id"
+                :product="panel.product"
+                :editable="canAddProducts"
+                :initial-tab="panel.tab"
+                @close="panel = null"
                 @saved="fetchCatalogue"
             />
             <ConfirmDialog :request="request" @answer="answer" />
@@ -204,8 +192,8 @@ import FilterBar from '@/components/ui/FilterBar.vue';
 import api from '@/axios';
 import PageCard from '@/components/ui/PageCard.vue';
 import PageFrame from '@/components/ui/PageFrame.vue';
-import StockHistory from '@/components/User/Inventory/StockHistory.vue';
-import EditProductDialog from '@/components/User/Product/EditProductDialog.vue';
+import ProductPanel from '@/components/User/Product/ProductPanel.vue';
+import type { ProductPanelTab } from '@/components/User/Product/product-panel';
 import BaseSelect from '@/components/ui/BaseSelect.vue';
 import BaseButton from '@/components/ui/BaseButton.vue';
 import SegmentedFilter from '@/components/ui/SegmentedFilter.vue';
@@ -238,7 +226,11 @@ const categoryFilter = ref<string | number | null>(null);
 const router = useRouter();
 const route = useRoute();
 const authStore = useAuthStore();
-const history = ref<ProductView | null>(null);
+/** The open product panel (#582) and the tab it opened on. */
+const panel = ref<{ product: ProductView; tab?: ProductPanelTab } | null>(null);
+function openPanel(product: ProductView, tab?: ProductPanelTab) {
+    panel.value = { product, tab };
+}
 // Offered only to whoever the router lets onto Products/Add (#83): an
 // Adjuster can list products but not edit them.
 const canAddProducts = computed(() =>
@@ -349,7 +341,6 @@ const totalItems = ref(0);
 const searchTerm = ref('');
 // A scanned code searches barcodes; any other term, names.
 const searchEAN = ref('');
-const editing = ref<CatalogueRow | null>(null);
 const saving = ref(false);
 const { request, confirm, answer } = useConfirm();
 async function archive(item: CatalogueRow) {
@@ -393,8 +384,8 @@ const { applied, apply: applySearch } = useAppliedFilters(
 );
 
 /**
- * A scan (a barcode-shaped term + Enter) opens its one exact product,
- * archived too: Edit for product editors, else Stock history (#214).
+ * A scan (a barcode-shaped term + Enter) opens its one exact product's
+ * panel, archived too (#214, #582).
  * Found or not, the list is searched for the code (#444).
  */
 // Only the latest search acts: a late exact lookup is dropped (#444).
@@ -407,9 +398,7 @@ async function onSearch() {
         const found = await findExactProduct(code).catch(() => null);
         if (seq !== searchSeq) return;
         if (found) {
-            const row = toRow({ product: found, stock: 0 });
-            if (canAddProducts.value) editing.value = row;
-            else history.value = row;
+            openPanel(found);
             // An archived product's row shows under All (#444, #445).
             if (found.isActive === false) productStatus.value = 'all';
         }
@@ -455,24 +444,24 @@ const headers = [
     { key: 'actions', title: 'Actions', align: 'right' as const },
 ];
 
-/** A row opens Edit for product editors, else Stock history (#311). */
-const rowHint = computed(() =>
-    canAddProducts.value
-        ? 'Press Enter to edit the product'
-        : 'Press Enter to open its stock history',
-);
+/**
+ * A row opens the product panel (#582): on Details for product editors,
+ * else on Stock history.
+ */
+const rowHint = 'Press Enter to open the product';
 function openRow(item: CatalogueRow) {
-    if (canAddProducts.value) editing.value = item;
-    else history.value = item;
+    openPanel(item);
 }
 
-/** History for everyone here; Edit and Archive/Restore for editors (#83). */
+/** Stock history for everyone here; Archive/Restore for editors (#83). */
 function rowActions(item: CatalogueRow): RowAction[] {
     return [
-        { label: 'Stock history', onSelect: () => (history.value = item) },
+        {
+            label: 'Stock history',
+            onSelect: () => openPanel(item, 'history'),
+        },
         ...(canAddProducts.value
             ? [
-                  { label: 'Edit', onSelect: () => (editing.value = item) },
                   {
                       label: item.isActive === false ? 'Restore' : 'Archive',
                       disabled: saving.value,
