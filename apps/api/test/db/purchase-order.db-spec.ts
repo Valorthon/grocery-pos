@@ -439,3 +439,51 @@ it('rolls a failed receive back with no audit entry, and an audit outage back wi
         await poEvents(po._id, AuditAction.PURCHASE_ORDER_RECEIVED),
     ).toHaveLength(1);
 });
+
+it("lists one supplier's open orders and filters receipts by supplier (#584)", async () => {
+    const supplier = await seedSupplier(db);
+    const product = await seedProduct(db, 1000, 0);
+    const line = { product, orderedQty: 4, expectedCost: 100 };
+    const draft = await call('POST', '/purchase-orders', {
+        supplier,
+        lines: [line],
+    });
+    expect(draft.status).toBe(201);
+    const sent = await sentOrder([line], supplier);
+    const partial = await receive(await sentOrder([line], supplier), [
+        { quantity: 1, unitCost: 100 },
+    ]);
+    const done = await receive(await sentOrder([line], supplier), [
+        { quantity: 4, unitCost: 100 },
+    ]);
+    expect(done.body.status).toBe(PurchaseOrderStatus.RECEIVED);
+    await sentOrder([line]); // another supplier's open order
+
+    const open = await read<Paginated<PurchaseOrderView>>(
+        await db.call(
+            restocker,
+            'GET',
+            `/purchase-orders?page=1&limit=20&open=true&supplier=${supplier}`,
+        ),
+    );
+    expect(open.status).toBe(200);
+    expect(open.body.totalItems).toBe(2);
+    expect(open.body.data.map((po) => po._id).sort()).toEqual(
+        [sent._id, partial.body._id].sort(),
+    );
+
+    const receipts = await read<
+        Paginated<{ _id: string; supplier?: { _id: string } }>
+    >(
+        await db.call(
+            restocker,
+            'GET',
+            `/restocks?page=1&limit=20&supplier=${supplier}`,
+        ),
+    );
+    expect(receipts.status).toBe(200);
+    expect(receipts.body.totalItems).toBe(2);
+    expect(
+        receipts.body.data.every((row) => row.supplier?._id === supplier),
+    ).toBe(true);
+});

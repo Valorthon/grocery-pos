@@ -94,7 +94,56 @@ describe('restock history purchase-order links (#123)', () => {
         expect(clear.disabled).toBe(false);
         clear.click();
         expect(nav.replace).toHaveBeenCalledWith({
-            query: { purchaseOrder: undefined, source: undefined },
+            query: {
+                purchaseOrder: undefined,
+                source: undefined,
+                supplier: undefined,
+            },
+        });
+    });
+    it("filters a supplier's receipts, names it and clears it (#584)", async () => {
+        const SUPPLIER = '507f1f77bcf86cd799439022';
+        nav.route.value = { query: { supplier: SUPPLIER } };
+        api.get.mockImplementation((url: string) =>
+            Promise.resolve(
+                url === '/restocks/users'
+                    ? { data: [] }
+                    : {
+                          data: {
+                              data: [
+                                  {
+                                      _id: 'r1',
+                                      description: 'Delivery from Farm',
+                                      supplier: { _id: SUPPLIER, name: 'Farm' },
+                                      restockedBy: { name: 'rex' },
+                                      totalCost: 100,
+                                      createdAt: '2026-11-06T00:00:00.000Z',
+                                  },
+                              ],
+                              totalItems: 1,
+                          },
+                      },
+            ),
+        );
+        await mount([Role.Restocker]);
+        expect(
+            api.get.mock.calls.find((c) => c[0] === '/restocks')?.[1]?.params,
+        ).toMatchObject({ supplier: SUPPLIER });
+        expect(
+            document.querySelector('[data-testid="deep-link-note"]')
+                ?.textContent,
+        ).toContain('Showing receipts from Farm');
+        const clear = [...document.querySelectorAll('button')].find((b) =>
+            b.textContent?.includes('Clear Filters'),
+        )!;
+        expect(clear.disabled).toBe(false);
+        clear.click();
+        expect(nav.replace).toHaveBeenCalledWith({
+            query: {
+                supplier: undefined,
+                purchaseOrder: undefined,
+                source: undefined,
+            },
         });
     });
     it('gates the link on the roles that can open purchase orders', () => {

@@ -176,8 +176,14 @@ export class PurchaseOrderService {
     async list(
         dto: PurchaseOrderQueryDto,
     ): Promise<Paginated<PurchaseOrderView>> {
+        const statuses = dto.open
+            ? OPEN_PURCHASE_ORDER_STATUSES.filter(
+                  (status) => !dto.status || status === dto.status,
+              )
+            : undefined;
         const filter = {
             ...(dto.status && { status: dto.status }),
+            ...(statuses && { status: { $in: statuses } }),
             ...(dto.supplier && {
                 supplier: new Types.ObjectId(dto.supplier),
             }),

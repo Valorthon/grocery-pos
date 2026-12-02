@@ -11,6 +11,11 @@ const api = vi.hoisted(() => ({
     delete: vi.fn(),
 }));
 vi.mock('@/axios', () => ({ default: api }));
+const push = vi.hoisted(() => vi.fn());
+vi.mock('vue-router', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('vue-router')>()),
+    useRouter: () => ({ push }),
+}));
 const row = {
     _id: '507f1f77bcf86cd799439011',
     name: 'Farm',
@@ -264,7 +269,24 @@ describe('columns and row menu (#172)', () => {
             [...document.querySelectorAll('[role=menuitem]')].map((b) =>
                 b.textContent?.trim(),
             ),
-        ).toEqual(['Edit', 'Archive', 'Delete']);
+        ).toEqual([
+            'Edit',
+            'View orders',
+            'View receipts',
+            'Archive',
+            'Delete',
+        ]);
+    });
+    it.each([
+        ['View orders', 'PurchaseOrders'],
+        ['View receipts', 'Restocks'],
+    ])('%s deep-links to the supplier (#584)', async (label, name) => {
+        await mount();
+        await rowAction(label);
+        expect(push).toHaveBeenCalledWith({
+            name,
+            query: { supplier: row._id },
+        });
     });
     it('opens Edit from the row (click, Enter), right-aligns Actions (#311)', async () => {
         await mount();

@@ -2,14 +2,13 @@
     <BaseModal
         v-model="model"
         :closable="!saving"
-        title="Save Restock Info"
+        title="Save receipt"
         max-width="28rem"
     >
-        <SupplierSelect
-            v-model="supplier"
-            :disabled="saving"
-            :field-error="errors.supplier"
-        />
+        <p class="text-sm text-muted" data-testid="save-supplier">
+            Supplier:
+            <span class="font-medium text-ink">{{ supplierName }}</span>
+        </p>
         <BaseInput
             v-model="formData.invoiceNumber"
             label="Supplier invoice / DR number (optional)"
@@ -17,7 +16,8 @@
         />
         <BaseInput
             v-model="formData.description"
-            label="Description (required)"
+            label="Description (optional)"
+            :placeholder="restockDescription('', supplierName)"
             :maxlength="STRING_LIMITS.DESCRIPTION"
             :error="errors.description"
         />
@@ -37,7 +37,6 @@
 </template>
 
 <script setup lang="ts">
-import SupplierSelect from '@/components/User/Supplier/SupplierSelect.vue';
 import { computed, reactive, ref } from 'vue';
 import { Save } from '@lucide/vue';
 import BaseModal from '@/components/ui/BaseModal.vue';
@@ -47,7 +46,7 @@ import { Color, useUIStore } from '@/stores/ui';
 import { apiErrorMessages } from '@/utils/api-error';
 import { STRING_LIMITS, SUPPLIER_LIMITS } from '@grocery-pos/contracts';
 import { SaveForm } from './dto';
-import { restockSaveErrors } from './validation';
+import { restockDescription, restockSaveErrors } from './validation';
 
 const props = defineProps<{
     modelValue: boolean;
@@ -57,6 +56,11 @@ const props = defineProps<{
      * busy, until this settles, and closes only on success (issue #18).
      */
     save: (payload: SaveForm) => Promise<boolean>;
+    /**
+     * The supplier picked on the page (#584); an empty description is
+     * sent as "Delivery from <supplierName>".
+     */
+    supplierName: string;
 }>();
 const emit = defineEmits<{
     (e: 'update:modelValue', value: boolean): void;
@@ -75,24 +79,22 @@ const model = computed({
 });
 
 const formData = reactive<SaveForm>({ description: '', invoiceNumber: '' });
-const supplier = ref<string | number | null>('');
 const errors = ref<Record<string, string>>({});
 
 async function handleSubmit() {
     if (saving.value) return;
-    errors.value = restockSaveErrors({
-        ...formData,
-        supplier: String(supplier.value ?? ''),
-    });
-    if (!supplier.value) errors.value.supplier = 'Choose an active supplier.';
+    errors.value = restockSaveErrors(formData);
     if (Object.keys(errors.value).length) return;
 
     saving.value = true;
     let saved = false;
     try {
         saved = await props.save({
-            ...formData,
-            supplier: String(supplier.value),
+            invoiceNumber: formData.invoiceNumber,
+            description: restockDescription(
+                formData.description,
+                props.supplierName,
+            ),
         });
     } catch (error) {
         // A save that threw instead of reporting: never fail silently.
@@ -106,7 +108,6 @@ async function handleSubmit() {
     if (!saved) return;
     formData.description = '';
     formData.invoiceNumber = '';
-    supplier.value = '';
     model.value = false;
 }
 </script>

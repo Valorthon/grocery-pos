@@ -1,9 +1,9 @@
 <template>
     <PageFrame>
         <template #actions>
-            <BaseButton size="sm" @click="openAddDialog">
+            <BaseButton size="sm" :disabled="!supplier" @click="openAddDialog">
                 <Plus class="w-4 h-4" />
-                Add Product
+                Add item
             </BaseButton>
             <BaseButton
                 size="sm"
@@ -16,6 +16,87 @@
             </BaseButton>
         </template>
         <PageCard>
+            <!-- Supplier first (#584): its open orders are offered before
+                 any ad-hoc line. -->
+            <div
+                class="px-5 py-4 border-b border-line grid grid-cols-1 md:grid-cols-2 gap-3"
+                data-testid="receive-supplier"
+            >
+                <SupplierSelect
+                    :key="supplierKey"
+                    v-model:name="supplierName"
+                    :model-value="supplier"
+                    :disabled="saving"
+                    :field-error="supplierError"
+                    @update:model-value="pickSupplier"
+                />
+                <p
+                    v-if="!supplier"
+                    class="text-sm text-muted md:self-end md:pb-3"
+                    data-testid="supplier-first"
+                >
+                    Choose the supplier first. Its open purchase orders show
+                    here; otherwise add the items received.
+                </p>
+            </div>
+            <section
+                v-if="openOrders.length"
+                class="px-5 py-4 border-b border-line"
+                aria-labelledby="open-orders-title"
+                data-testid="open-orders"
+            >
+                <h2 id="open-orders-title" class="text-base font-bold">
+                    Open orders from {{ supplierName }}
+                </h2>
+                <p class="text-sm text-muted">
+                    Receiving one of these? Receive it against the order.
+                    Otherwise add the items below.
+                </p>
+                <ul class="mt-2 divide-y divide-line">
+                    <li
+                        v-for="order in openOrders"
+                        :key="order._id"
+                        class="flex flex-wrap items-center justify-between gap-2 py-2"
+                        data-testid="open-order"
+                    >
+                        <span class="min-w-0">
+                            <span class="font-semibold">{{
+                                purchaseOrderReference(order._id)
+                            }}</span>
+                            <span class="text-sm text-muted">
+                                · {{ formatStoreDateTime(order.createdAt) }} ·
+                                {{ countOf(outstandingLines(order), 'line') }}
+                                outstanding</span
+                            >
+                        </span>
+                        <RouterLink
+                            :to="{
+                                name: 'PurchaseOrders',
+                                query: { id: order._id, receive: '1' },
+                            }"
+                            class="inline-flex min-h-11 items-center rounded-control border border-line px-3 text-sm font-semibold text-ink hover:bg-paper focus-ring"
+                            >Receive this order</RouterLink
+                        >
+                    </li>
+                </ul>
+                <p
+                    v-if="openOrdersTotal > openOrders.length"
+                    class="mt-1 text-sm text-muted"
+                >
+                    The newest {{ openOrders.length }} of
+                    {{ openOrdersTotal }} open orders are shown.
+                </p>
+            </section>
+            <p
+                v-else-if="openOrdersError"
+                role="alert"
+                class="px-5 py-3 border-b border-line text-sm text-danger-fg"
+            >
+                {{ openOrdersError }}
+                <BaseButton size="sm" variant="outline" @click="loadOpenOrders"
+                    >Retry</BaseButton
+                >
+            </p>
             <div
                 class="px-5 py-4 bg-paper border-b border-line grid grid-cols-1 md:grid-cols-4 gap-3"
             >
@@ -41,13 +122,13 @@
 
             <EmptyState
                 v-if="filteredItems.length === 0"
-                :title="
-                    items.length ? 'No matching drafts' : 'No restock lines yet'
-                "
+                :title="items.length ? 'No matching drafts' : 'No items yet'"
                 :hint="
                     items.length
                         ? 'No draft matches the search.'
-                        : 'Click &quot;Add Product&quot; to add a line for each product received.'
+                        : supplier
+                          ? 'Click &quot;Add item&quot; to add a line for each product received.'
+                          : 'Choose the supplier, then click &quot;Add item&quot; to add a line for each product received.'
                 "
             >
                 <template #icon><PackagePlus class="w-6 h-6" /></template>
@@ -132,7 +213,11 @@
         @update="handleUpdateItem"
     />
 
-    <RestockSaveDialog v-model="isSaveDialogOpen" :save="saveToDB" />
+    <RestockSaveDialog
+        v-model="isSaveDialogOpen"
+        :save="saveToDB"
+        :supplier-name="supplierName"
+    />
 
     <ConfirmDialog :request="confirmRequest" @answer="answerConfirm" />
 </template>
@@ -140,11 +225,18 @@
 <script setup lang="ts">
 import {
     formatQuantity,
+    PAGINATION,
+    purchaseOrderReference,
     quantityAmount,
+    type Paginated,
     type ProductCostView,
+    type PurchaseOrderView,
 } from '@grocery-pos/contracts';
 import { computed, onBeforeUnmount, ref } from 'vue';
-import { useRouter } from 'vue-router';
+import { RouterLink, useRouter } from 'vue-router';
+import SupplierSelect from '@/components/User/Supplier/SupplierSelect.vue';
+import { formatStoreDateTime } from '@/utils/datetime';
+import { countOf } from '@/utils/plural';
 import { PackagePlus, Plus, Save, Trash2 } from '@lucide/vue';
 import DraftRowActions from '@/components/ui/DraftRowActions.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
@@ -163,7 +255,7 @@ import { AddForm, SaveForm } from '@/components/User/Restock/dto';
 import { zeroCostRequest } from '@/components/User/Restock/validation';
 import { Color, useUIStore } from '@/stores/ui';
 import { formatCurrency } from '@/utils/currency';
-import { apiErrorMessages } from '@/utils/api-error';
+import { apiErrorMessages, apiErrorText } from '@/utils/api-error';
 import { isExpiryDate } from '@grocery-pos/contracts';
 import { newProductLines, toRestockBody } from '@/utils/payloads';
 import { useRestockPrefillStore } from '@/stores/restockPrefill';
@@ -183,7 +275,7 @@ import {
 
 type Row = WithDraftId<AddForm>;
 
-const NOTHING_TO_SAVE = 'No restock lines to save';
+const NOTHING_TO_SAVE = 'No items to save';
 
 const isAddDialogOpen = ref(false);
 const isSaveDialogOpen = ref(false);
@@ -201,7 +293,7 @@ for (const line of prefilled) add(line);
 if (prefilled.length)
     uiStore.queueMessage(
         Color.INFO,
-        'Review restock quantities and enter the actual unit costs before saving.',
+        'Choose the supplier, then review the quantities and enter the actual unit costs before saving.',
     );
 const router = useRouter();
 
@@ -277,6 +369,77 @@ if (prefilled.length) {
         });
 }
 
+// ------------------------------------------------ supplier first (#584)
+const supplier = ref('');
+const supplierName = ref('');
+const supplierError = ref('');
+/** Bumped to redraw the select with the kept supplier after a "Keep". */
+const supplierKey = ref(0);
+const openOrders = ref<PurchaseOrderView[]>([]);
+const openOrdersTotal = ref(0);
+const openOrdersError = ref('');
+let ordersGeneration = 0;
+
+/** The chosen supplier's SENT / PARTIALLY_RECEIVED orders, newest first. */
+async function loadOpenOrders() {
+    const current = ++ordersGeneration;
+    const id = supplier.value;
+    openOrders.value = [];
+    openOrdersTotal.value = 0;
+    openOrdersError.value = '';
+    if (!id) return;
+    try {
+        const result = await api.get<Paginated<PurchaseOrderView>>(
+            '/purchase-orders',
+            {
+                params: {
+                    page: 1,
+                    limit: PAGINATION.LIMIT_MAX,
+                    supplier: id,
+                    open: true,
+                },
+            },
+        );
+        if (unmounted || current !== ordersGeneration) return;
+        openOrders.value = result.data.data;
+        openOrdersTotal.value = result.data.totalItems;
+    } catch (cause) {
+        if (unmounted || current !== ordersGeneration) return;
+        openOrdersError.value = apiErrorText(
+            cause,
+            'Could not load the open orders.',
+        );
+    }
+}
+
+function outstandingLines(order: PurchaseOrderView): number {
+    return order.lines.filter((line) => line.outstandingQty > 0).length;
+}
+
+/**
+ * Lines are kept on a change (the supplier is a header field); it asks
+ * first only when lines exist and the change would hide offered orders.
+ */
+async function pickSupplier(value: string | number | null) {
+    const next = String(value ?? '');
+    if (next === supplier.value) return;
+    if (items.value.length && openOrders.value.length) {
+        const change = await confirm({
+            title: 'Change supplier?',
+            message: `The open orders from ${supplierName.value} will no longer be offered. Your lines are kept.`,
+            confirmLabel: 'Change supplier',
+            cancelLabel: 'Keep supplier',
+        });
+        if (!change || unmounted) {
+            supplierKey.value++;
+            return;
+        }
+    }
+    supplier.value = next;
+    supplierError.value = '';
+    void loadOpenOrders();
+}
+
 const filteredItems = computed(() => {
     const q = search.value.trim().toLowerCase();
     if (!q) return items.value;
@@ -296,6 +459,10 @@ const openSaveDialog = async () => {
     if (costDefaultsPending.value) return;
     if (items.value.length === 0) {
         uiStore.queueMessage(Color.ERROR, NOTHING_TO_SAVE);
+        return;
+    }
+    if (!supplier.value) {
+        supplierError.value = 'Choose an active supplier.';
         return;
     }
     const zeroCost = zeroCostRequest(items.value);
@@ -329,7 +496,7 @@ const saveToDB = async (saveForm: SaveForm): Promise<boolean> => {
             toRestockBody(
                 items.value,
                 saveForm.description,
-                saveForm.supplier,
+                supplier.value,
                 saveForm.invoiceNumber,
             ),
         );
@@ -349,7 +516,7 @@ const saveToDB = async (saveForm: SaveForm): Promise<boolean> => {
     if (unmounted) return true;
     // Saved: nothing is left unsaved, so the leave guard lets this go.
     clear();
-    uiStore.queueMessage(Color.SUCCESS, 'Restock saved.');
+    uiStore.queueMessage(Color.SUCCESS, 'Receipt saved.');
     void router.push({ name: 'Restocks' });
     return true;
 };
@@ -370,6 +537,11 @@ function openScanned(line: ScannedLine) {
  * product filled in. Archived products are refused.
  */
 async function onScan(code: string) {
+    if (!supplier.value) {
+        supplierError.value = 'Choose an active supplier.';
+        uiStore.queueMessage(Color.ERROR, 'Choose the supplier first.');
+        return;
+    }
     try {
         const found = await lookupActiveBarcode(code);
         if (unmounted) return;
@@ -400,6 +572,7 @@ const confirmClear = async () => {
 };
 
 const openAddDialog = () => {
+    if (!supplier.value) return;
     scanned.value = undefined;
     editItem.value = undefined;
     editingId.value = null;

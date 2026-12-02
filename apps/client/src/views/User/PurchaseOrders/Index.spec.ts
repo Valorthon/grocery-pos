@@ -853,6 +853,118 @@ describe('Purchase order references and draft warnings (#123)', () => {
             query: { purchaseOrder: ID },
         });
     });
+
+    it('opens the receive dialog over a ?receive=1 deep link and drops the flag (#584)', async () => {
+        nav.route.value = { query: { id: ID, receive: '1' } };
+        api.get.mockImplementation((url: string) =>
+            Promise.resolve(
+                url === '/purchase-orders'
+                    ? { data: { data: [], totalItems: 0 } }
+                    : { data: { ...order(), _id: ID } },
+            ),
+        );
+        await mount();
+        expect(nav.replace).toHaveBeenCalledWith({ query: { id: ID } });
+        expect(
+            [...document.querySelectorAll('h2')].map((h) =>
+                h.textContent?.trim(),
+            ),
+        ).toContain('Receive purchase order');
+    });
+
+    it('does not open the receive dialog for a received order (#584)', async () => {
+        nav.route.value = { query: { id: ID, receive: '1' } };
+        api.get.mockImplementation((url: string) =>
+            Promise.resolve(
+                url === '/purchase-orders'
+                    ? { data: { data: [], totalItems: 0 } }
+                    : {
+                          data: {
+                              ...order(PurchaseOrderStatus.RECEIVED),
+                              _id: ID,
+                          },
+                      },
+            ),
+        );
+        await mount();
+        expect(document.body.textContent).not.toContain(
+            'Receive purchase order',
+        );
+    });
+
+    it('filters a ?supplier= deep link, names it, and All clears it in one load (#584)', async () => {
+        const SUPPLIER = '507f1f77bcf86cd799439022';
+        nav.route.value = { query: { supplier: SUPPLIER } };
+        api.get.mockImplementation((url: string) =>
+            Promise.resolve(
+                url === '/purchase-orders'
+                    ? {
+                          data: {
+                              data: [
+                                  {
+                                      ...order(),
+                                      supplier: {
+                                          _id: SUPPLIER,
+                                          name: 'Farm',
+                                          isActive: true,
+                                      },
+                                  },
+                              ],
+                              totalItems: 1,
+                          },
+                      }
+                    : { data: [] },
+            ),
+        );
+        await mount();
+        const listCalls = () =>
+            api.get.mock.calls.filter(([url]) => url === '/purchase-orders');
+        expect(listCalls()).toEqual([
+            [
+                '/purchase-orders',
+                { params: { page: 1, limit: 10, supplier: SUPPLIER } },
+            ],
+        ]);
+        const note = () =>
+            document.querySelector('[data-testid="deep-link-note"]');
+        expect(note()?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+            'Showing orders from Farm',
+        );
+
+        // A status keeps the supplier.
+        await chip('Sent');
+        expect(listCalls()[listCalls().length - 1]).toEqual([
+            '/purchase-orders',
+            {
+                params: {
+                    page: 1,
+                    limit: 10,
+                    status: PurchaseOrderStatus.SENT,
+                    supplier: SUPPLIER,
+                },
+            },
+        ]);
+        api.get.mockClear();
+        await chip('All');
+        expect(listCalls()).toEqual([
+            ['/purchase-orders', { params: { page: 1, limit: 10 } }],
+        ]);
+        expect(nav.replace).toHaveBeenCalledWith({ query: {} });
+        expect(note()).toBeNull();
+    });
+
+    it('lets a re-picked All clear the supplier deep link (#584)', async () => {
+        nav.route.value = { query: { supplier: '507f1f77bcf86cd799439022' } };
+        await mount();
+        api.get.mockClear();
+        await chip('All');
+        expect(
+            api.get.mock.calls.filter(([url]) => url === '/purchase-orders'),
+        ).toEqual([['/purchase-orders', { params: { page: 1, limit: 10 } }]]);
+        expect(
+            document.querySelector('[data-testid="deep-link-note"]'),
+        ).toBeNull();
+    });
 });
 
 describe('Purchase order scanning (#214)', () => {

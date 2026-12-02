@@ -104,6 +104,25 @@ describe('Purchase order access and validation (e2e, #123)', () => {
         expect(service.receive.mock.calls[0][2].lines[0].batchNo).toBe('B1');
     });
 
+    it('reads open=true as a boolean and refuses other values (#584)', async () => {
+        const ok = await harness.call(
+            caller(Role.Restocker),
+            'GET',
+            `/purchase-orders?page=1&limit=20&open=true&supplier=${ID}`,
+        );
+        expect(ok.status).toBe(200);
+        expect(service.list.mock.calls[0][0]).toMatchObject({
+            open: true,
+            supplier: ID,
+        });
+        const bad = await harness.call(
+            caller(Role.Restocker),
+            'GET',
+            '/purchase-orders?page=1&limit=20&open=yes',
+        );
+        expect(bad.status).toBe(400);
+    });
+
     it('refuses an invalid id', async () => {
         const res = await harness.call(
             caller(Role.Restocker),

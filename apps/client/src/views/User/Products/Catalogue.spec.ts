@@ -192,11 +192,11 @@ describe('reorder list and restock draft', () => {
         );
         expect(labels).not.toContain('Adjust');
     });
-    it('describes the empty New restock as adding restock lines (#206)', async () => {
+    it('describes the empty New restock as adding items, supplier first (#206, #584)', async () => {
         await mount(RestockAdd);
-        expect(document.body.textContent).toContain('No restock lines yet');
+        expect(document.body.textContent).toContain('No items yet');
         expect(document.body.textContent).toContain(
-            'Click "Add Product" to add a line for each product received.',
+            'Choose the supplier, then click "Add item" to add a line for each product received.',
         );
         expect(document.body.textContent).not.toContain('No new products');
     });

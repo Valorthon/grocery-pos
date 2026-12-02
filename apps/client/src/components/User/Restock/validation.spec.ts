@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { AddFormInput } from './dto';
-import { restockLineErrors, restockSaveErrors } from './validation';
+import {
+    restockDescription,
+    restockLineErrors,
+    restockSaveErrors,
+} from './validation';
 
 const EXISTING: AddFormInput = {
     isNewProduct: false,
@@ -97,14 +101,22 @@ describe('restockLineErrors (#17)', () => {
     });
 });
 
-describe('restockSaveErrors (#17)', () => {
-    it('requires a description within the contracts limit', () => {
+describe('restockSaveErrors (#17, #584)', () => {
+    it('takes an optional description within the contracts limit', () => {
         expect(restockSaveErrors({ description: 'Delivery' })).toEqual({});
-        expect(restockSaveErrors({ description: '  ' }).description).toBe(
-            'This field is required',
-        );
+        expect(restockSaveErrors({ description: '  ' })).toEqual({});
         expect(
             restockSaveErrors({ description: 'x'.repeat(301) }).description,
         ).toBe('At most 300 characters');
+    });
+});
+
+describe('restockDescription (#584)', () => {
+    it('keeps a typed description and defaults an empty one', () => {
+        expect(restockDescription('  weekly  ', 'Farm')).toBe('weekly');
+        expect(restockDescription('  ', ' Farm Co ')).toBe(
+            'Delivery from Farm Co',
+        );
+        expect(restockDescription('', 'x'.repeat(400))).toHaveLength(300);
     });
 });

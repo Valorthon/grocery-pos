@@ -45,6 +45,8 @@ import { canOpenRoute, type RouteAccessMeta } from '@/router/access';
 import { useSuppliers } from '@/composables/useSuppliers';
 import { useAuthStore } from '@/stores/auth';
 const model = defineModel<string | number | null>({ default: '' });
+/** The chosen supplier's name, '' while none (Receive stock, #584). */
+const name = defineModel<string>('name', { default: '' });
 /** `fieldError`: the inline reason a submit refused this field. */
 defineProps<{ disabled?: boolean; fieldError?: string }>();
 const { suppliers, loading, error, refresh } = useSuppliers();
@@ -71,6 +73,14 @@ const noSuppliers = computed(
         !loading.value &&
         !error.value &&
         !suppliers.value.some((row) => row.isActive),
+);
+watch(
+    [model, suppliers],
+    () => {
+        name.value =
+            suppliers.value.find((row) => row._id === model.value)?.name ?? '';
+    },
+    { immediate: true },
 );
 const options = computed(() => [
     { label: 'Choose an active supplier', value: '' },

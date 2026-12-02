@@ -116,7 +116,7 @@ describe('Restock AddDialog (#17)', () => {
         await open();
         await searchAndPick('bear');
         await type('Quantity', '6');
-        await click('Restock');
+        await click('Add item');
         expect(fieldError('Unit Cost')).toBe('This field is required');
         expect(added).toEqual([]);
     });
@@ -125,7 +125,7 @@ describe('Restock AddDialog (#17)', () => {
         await open();
         await searchAndPick('bear');
         await type('Unit Cost', '12.50');
-        await click('Restock');
+        await click('Add item');
         expect(fieldError('Quantity')).toBe('This field is required');
         expect(added).toEqual([]);
     });
@@ -135,7 +135,7 @@ describe('Restock AddDialog (#17)', () => {
         await type('Search Product', 'bear');
         await type('Quantity', '6');
         await type('Unit Cost', '12.50');
-        await click('Restock');
+        await click('Add item');
         expect(fieldError('Search Product')).toBe(
             'Pick a product from the matches',
         );
@@ -148,7 +148,7 @@ describe('Restock AddDialog (#17)', () => {
         expect(field('Search Product').value).toBe(MILK.EAN);
         await type('Quantity', '6');
         await type('Unit Cost', '12.50');
-        await click('Restock');
+        await click('Add item');
         expect(added).toHaveLength(1);
         expect(added[0]).toMatchObject({
             isNewProduct: false,
@@ -167,7 +167,7 @@ describe('Restock AddDialog (#17)', () => {
         await type('Product Name', 'Coffee');
         await type('Quantity', '2');
         await type('Unit Cost', '5');
-        await click('Restock');
+        await click('Add item');
         expect(fieldError('Selling Price')).toBe('This field is required');
         expect(added).toEqual([]);
     });
@@ -180,7 +180,7 @@ describe('Restock AddDialog (#17)', () => {
         await type('Selling Price', '9.75');
         await type('Quantity', '2');
         await type('Unit Cost', '5');
-        await click('Restock');
+        await click('Add item');
         expect(added).toHaveLength(1);
         expect(added[0]).toMatchObject({
             isNewProduct: true,
@@ -230,7 +230,7 @@ describe('Restock AddDialog (#17)', () => {
         await type('Selling Price', '20');
         await type('Quantity', '1');
         await type('Unit Cost', '10');
-        await click('Restock');
+        await click('Add item');
         expect(added).toHaveLength(1);
         expect(added[0]).toMatchObject({ EAN: '4006381333931', price: 2000 });
     });
@@ -249,7 +249,7 @@ describe('Restock AddDialog (#17)', () => {
         expect(field('Search Product').value).toBe('');
         await type('Quantity', '6');
         await type('Unit Cost', '12.50');
-        await click('Restock');
+        await click('Add item');
         expect(added).toEqual([]);
         expect(fieldError('Search Product')).toBe(
             'Pick a product from the matches',
@@ -265,7 +265,7 @@ describe('Restock AddDialog (#17)', () => {
         await type('Selling Price', '15');
         await type('Quantity', '6');
         await type('Unit Cost', '12.50');
-        await click('Restock');
+        await click('Add item');
         expect(added).toHaveLength(1);
         expect(added[0]).not.toHaveProperty('product');
         expect(added[0]).toMatchObject({
@@ -285,7 +285,7 @@ describe('Restock AddDialog (#17)', () => {
         await searchAndPick('bear');
         await type('Quantity', '1');
         await type('Unit Cost', '3');
-        await click('Restock');
+        await click('Add item');
         expect(added).toHaveLength(1);
         expect(added[0]).not.toHaveProperty('price');
         expect(added[0]).toMatchObject({
@@ -300,7 +300,7 @@ describe('Restock AddDialog (#17)', () => {
     it('shows a correct pick made after a failed submit', async () => {
         await open();
         await type('Search Product', 'bear');
-        await click('Restock');
+        await click('Add item');
         expect(fieldError('Search Product')).toBe(
             'Pick a product from the matches',
         );
@@ -324,7 +324,7 @@ describe('Restock AddDialog (#17)', () => {
         expect(document.body.textContent).toContain('Selected:');
         expect(field('Unit Cost').value).toBe('12.50');
         await type('Quantity', '8');
-        await click('Update Restock');
+        await click('Update item');
         expect(updated).toHaveLength(1);
         expect(updated[0]).toMatchObject({
             product: MILK.product,
@@ -348,7 +348,7 @@ describe('Restock AddDialog (#17)', () => {
         expect(field('Product Name').value).toBe('Pens');
         expect(field('Selling Price').value).toBe('20.00');
         await type('Selling Price', '21');
-        await click('Update Restock');
+        await click('Update item');
         expect(updated).toHaveLength(1);
         expect(updated[0]).not.toHaveProperty('product');
         expect(updated[0]).toMatchObject({
@@ -370,7 +370,7 @@ it('accepts a decimal kg delivery and emits integer grams at cost per kg', async
     expect(field('Quantity').getAttribute('min')).toBe('0.001');
     await type('Quantity', '1.250');
     await type('Unit Cost', '100.00');
-    await click('Restock');
+    await click('Add item');
     expect(added[0]).toMatchObject({
         quantity: 1250,
         unit: UnitOfMeasure.KG,
@@ -396,7 +396,7 @@ it('offers one unit selector for a new measured product and uses it for the deli
     await type('Selling Price', '180');
     await type('Quantity', '0.450');
     await type('Unit Cost', '100');
-    await click('Restock');
+    await click('Add item');
     expect(added[0]).toMatchObject({
         isNewProduct: true,
         quantity: 450,
@@ -422,11 +422,11 @@ it('requires a real expiry date for tracked stock and preserves batch metadata o
     expect(field('Expiry date').value).toBe('2026-02-28');
     expect(field('Batch number').value).toBe('LOT-A');
     await type('Expiry date', '');
-    await click('Update Restock');
+    await click('Update item');
     expect(updated).toEqual([]);
     expect(document.body.textContent).toContain('Choose a valid expiry date.');
     await type('Expiry date', '2026-03-01');
-    await click('Update Restock');
+    await click('Update item');
     expect(updated[0]).toMatchObject({
         tracksExpiry: true,
         expiryDate: '2026-03-01',
@@ -443,11 +443,11 @@ it('creates a new tracked receipt line with required expiry and no stale metadat
     await type('Selling Price', '20');
     await type('Quantity', '1');
     await type('Unit Cost', '10');
-    await click('Restock');
+    await click('Add item');
     expect(added).toHaveLength(0);
     await type('Expiry date', '2026-12-31');
     await type('Batch number', ' A ');
-    await click('Restock');
+    await click('Add item');
     expect(added[0]).toMatchObject({
         tracksExpiry: true,
         expiryDate: '2026-12-31',
@@ -468,10 +468,10 @@ it('requires expiry for a freshly picked tracked product from the catalogue', as
     await searchAndPick('Milk');
     await type('Quantity', '2');
     await type('Unit Cost', '5');
-    await click('Restock');
+    await click('Add item');
     expect(added).toHaveLength(0);
     await type('Expiry date', '2026-11-01');
-    await click('Restock');
+    await click('Add item');
     expect(added[0]).toMatchObject({
         tracksExpiry: true,
         expiryDate: '2026-11-01',
@@ -493,7 +493,7 @@ describe('Restock AddDialog scans (#214)', () => {
         expect(field('Search Product').value).toBe(MILK.EAN);
         await type('Quantity', '2');
         await type('Unit Cost', '1');
-        await click('Restock');
+        await click('Add item');
         expect(added[0]).toMatchObject({
             isNewProduct: false,
             product: MILK.product,
@@ -510,7 +510,7 @@ describe('Restock AddDialog scans (#214)', () => {
         await type('Selling Price', '20');
         await type('Quantity', '1');
         await type('Unit Cost', '10');
-        await click('Restock');
+        await click('Add item');
         expect(api.get).toHaveBeenCalledWith(
             'products/ensureValid',
             expect.anything(),
