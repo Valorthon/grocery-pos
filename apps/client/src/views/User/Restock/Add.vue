@@ -232,7 +232,7 @@ import {
     type ProductCostView,
     type PurchaseOrderView,
 } from '@grocery-pos/contracts';
-import { computed, onBeforeUnmount, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref } from 'vue';
 import { RouterLink, useRouter } from 'vue-router';
 import SupplierSelect from '@/components/User/Supplier/SupplierSelect.vue';
 import { formatStoreDateTime } from '@/utils/datetime';
@@ -412,6 +412,16 @@ async function loadOpenOrders() {
     }
 }
 
+/** Brings the refused supplier select into view with the focus (#584). */
+async function focusSupplier() {
+    await nextTick();
+    const select = document.querySelector<HTMLSelectElement>(
+        '[data-testid="receive-supplier"] select',
+    );
+    select?.focus();
+    select?.scrollIntoView?.({ block: 'nearest' });
+}
+
 function outstandingLines(order: PurchaseOrderView): number {
     return order.lines.filter((line) => line.outstandingQty > 0).length;
 }
@@ -463,6 +473,7 @@ const openSaveDialog = async () => {
     }
     if (!supplier.value) {
         supplierError.value = 'Choose an active supplier.';
+        await focusSupplier();
         return;
     }
     const zeroCost = zeroCostRequest(items.value);

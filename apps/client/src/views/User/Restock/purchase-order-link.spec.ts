@@ -146,6 +146,29 @@ describe('restock history purchase-order links (#123)', () => {
             },
         });
     });
+    it('looks the supplier up by id when no receipt names it (#584)', async () => {
+        const SUPPLIER = '507f1f77bcf86cd799439022';
+        nav.route.value = { query: { supplier: SUPPLIER } };
+        api.get.mockImplementation((url: string) =>
+            Promise.resolve(
+                url === '/restocks/users'
+                    ? { data: [] }
+                    : url === '/suppliers'
+                      ? {
+                            data: {
+                                data: [{ _id: SUPPLIER, name: 'Metro Dairy' }],
+                                totalItems: 1,
+                            },
+                        }
+                      : { data: { data: [], totalItems: 0 } },
+            ),
+        );
+        await mount([Role.Restocker]);
+        expect(
+            document.querySelector('[data-testid="deep-link-note"]')
+                ?.textContent,
+        ).toContain('Showing receipts from Metro Dairy');
+    });
     it('gates the link on the roles that can open purchase orders', () => {
         const has = (roles: Role[]) => (role: Role) => roles.includes(role);
         expect(canOpenPurchaseOrders(has([Role.Restocker]))).toBe(true);

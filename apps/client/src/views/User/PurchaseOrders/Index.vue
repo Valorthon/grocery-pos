@@ -635,6 +635,7 @@ import {
     PURCHASE_ORDER_HELP,
 } from '@/components/User/PurchaseOrder/purchase-order';
 import { useConfirm } from '@/composables/useConfirm';
+import { lookupSupplierName } from '@/composables/supplier-name';
 import { useUnsavedDraftsGuard } from '@/composables/useDrafts';
 import {
     lookupActiveBarcode,
@@ -693,15 +694,15 @@ const statusOptions = [
 ];
 const { page, limit, search } = useListPaging(() => load(), 10);
 /** `?supplier=<id>`, a supplier's "View orders" (#584). */
-function supplierQuery(): string {
-    // Read at setup, before `router` below is declared.
-    const candidate = useRouter().currentRoute?.value.query.supplier;
+function supplierQuery(
+    candidate: unknown = useRouter().currentRoute?.value.query.supplier,
+): string {
     return typeof candidate === 'string' && /^[a-f0-9]{24}$/i.test(candidate)
         ? candidate
         : '';
 }
 const supplierFilter = ref(supplierQuery());
-/** The linked supplier's name, read from its orders once one loads. */
+/** The linked supplier's name: from its loaded orders, else looked up. */
 const linkedSupplierName = ref('');
 const { applied, apply } = useAppliedFilters(
     () => ({ status: statusFilter.value, supplier: supplierFilter.value }),
@@ -1275,5 +1276,27 @@ if (
         .catch((cause) => {
             if (!unmounted) ui.queueMessage(Color.ERROR, apiErrorText(cause));
         });
+// The section's tabs reuse this page (#584): a new `?supplier=` (or none,
+// e.g. the Purchase orders tab after View orders) replaces the filter.
+watch(
+    () => supplierQuery(router.currentRoute?.value.query.supplier),
+    (id) => {
+        if (id === supplierFilter.value) return;
+        supplierFilter.value = id;
+        apply();
+    },
+);
+watch(
+    () => applied.value.supplier,
+    (id) => {
+        linkedSupplierName.value = '';
+        if (!id) return;
+        void lookupSupplierName(id).then((name) => {
+            if (!unmounted && applied.value.supplier === id && name)
+                linkedSupplierName.value = name;
+        });
+    },
+    { immediate: true },
+);
 void load();
 </script>

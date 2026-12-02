@@ -74,6 +74,7 @@
 <script setup lang="ts">
 import { RESTOCK_HELP } from '../list-help';
 import { computed, onMounted, ref, watch } from 'vue';
+import { lookupSupplierName } from '@/composables/supplier-name';
 import { useRouter } from 'vue-router';
 import api from '@/axios';
 import PageCard from '@/components/ui/PageCard.vue';
@@ -323,10 +324,19 @@ const {
 
 // Vue Router reuses this component for source links and ordinary sidebar
 // navigation. Follow the current route without applying unsearched inputs.
-watch([sourceId, purchaseOrderId, supplierId], () => {
-    supplierName.value = '';
-    search();
-});
+watch([sourceId, purchaseOrderId, supplierId], () => search());
+// The note names the linked supplier (#584): from its receipts, else looked up.
+watch(
+    supplierId,
+    (id) => {
+        supplierName.value = '';
+        if (!id) return;
+        void lookupSupplierName(id).then((name) => {
+            if (supplierId.value === id && name) supplierName.value = name;
+        });
+    },
+    { immediate: true },
+);
 
 void fetchRestock();
 

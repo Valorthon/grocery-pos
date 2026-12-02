@@ -1157,6 +1157,7 @@ describe('Receive stock: supplier first, open orders offered (#584)', () => {
             restockCase.dialogTitle,
         );
         expect(supplierSelect().getAttribute('aria-invalid')).toBe('true');
+        expect(document.activeElement).toBe(supplierSelect());
         expect(api.post).not.toHaveBeenCalled();
     });
 

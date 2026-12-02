@@ -217,9 +217,11 @@ Rules:
 - Suppliers rows' ⋯ menu has View orders (`/purchase-orders?supplier=`)
   and View receipts (`/restocks?supplier=`, `RestockListQuery.supplier`,
   index `{supplier, createdAt}`), each with a deep-link note ("Showing
-  orders/receipts from <supplier>", the name read from the loaded rows);
-  Receipts' Clear Filters clears it, and on Purchase orders the "All" chip
-  does (re-picked too), in one load.
+  orders/receipts from <supplier>", the name from the loaded rows, else
+  looked up via `GET /suppliers`); Receipts' Clear Filters clears it, and
+  on Purchase orders the "All" chip does (re-picked too), in one load. Both
+  follow the address (another or no `?supplier=` replaces the filter). A
+  Save refused for a missing supplier focuses the supplier select.
 - A draft whose supplier is archived or that has archived products
   (`productActive: false` on the line) shows a warning in the list and the
   editor (`draftSendBlockers`); sending still refuses it. ₱0 expected cost
