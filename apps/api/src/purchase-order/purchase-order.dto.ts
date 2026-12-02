@@ -1,7 +1,8 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
     ArrayMaxSize,
     ArrayNotEmpty,
+    IsBoolean,
     IsIn,
     IsInt,
     IsMongoId,
@@ -53,6 +54,14 @@ export class PurchaseOrderQueryDto {
     @ValidateIf(defined)
     @IsMongoId()
     supplier?: string;
+    /** Only orders still awaiting delivery: SENT or PARTIALLY_RECEIVED (#584). */
+    @ValidateIf(defined)
+    @IsBoolean()
+    @Transform(({ obj, key }) => {
+        const raw = (obj as Record<string, unknown>)[key];
+        return raw === 'true' ? true : raw === 'false' ? false : raw;
+    })
+    open?: boolean;
 }
 export class PurchaseOrderLineDto implements PurchaseOrderLineInput {
     @IsMongoId() product!: string;

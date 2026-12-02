@@ -39,7 +39,7 @@
                 :items="serverItems"
                 :loading="loading"
                 :error="loadError"
-                empty-text="No restocks found"
+                empty-text="No receipts found"
                 :items-length="totalItems"
                 row-click
                 @click:row="showDetails"
@@ -63,7 +63,7 @@
 
     <BaseModal
         v-model="isDialogOpen"
-        title="Restock Details"
+        title="Receipt details"
         max-width="52rem"
         scrollable
     >
@@ -74,6 +74,7 @@
 <script setup lang="ts">
 import { RESTOCK_HELP } from '../list-help';
 import { computed, onMounted, ref, watch } from 'vue';
+import { lookupSupplierName } from '@/composables/supplier-name';
 import { useRouter } from 'vue-router';
 import api from '@/axios';
 import PageCard from '@/components/ui/PageCard.vue';
@@ -115,9 +116,20 @@ const purchaseOrderId = computed(() => {
         ? candidate
         : undefined;
 });
+/** Deep-link filter from a supplier's "View receipts" (#584). */
+const supplierId = computed(() => {
+    const candidate = router.currentRoute?.value.query.supplier;
+    return typeof candidate === 'string' && /^[a-f0-9]{24}$/i.test(candidate)
+        ? candidate
+        : undefined;
+});
+/** The linked supplier's name, read from its receipts once one loads. */
+const supplierName = ref('');
 /** The deep links have no field, so a muted line names them (#215). */
 const deepLinkNote = computed(() =>
     [
+        supplierId.value &&
+            `Showing receipts from ${supplierName.value || 'this supplier'}`,
         purchaseOrderId.value &&
             `Showing receipts for ${purchaseOrderReference(purchaseOrderId.value)}`,
         sourceId.value && `Showing the restock from source ${sourceId.value}`,
@@ -241,7 +253,8 @@ const filtersActive = computed(
             datePreset.value ||
             Object.values(applied.value).some(Boolean) ||
             sourceId.value ||
-            purchaseOrderId.value
+            purchaseOrderId.value ||
+            supplierId.value
         ),
 );
 
@@ -255,7 +268,7 @@ const resetFilters = () => {
         dateFrom: undefined,
         dateTo: undefined,
     };
-    if (sourceId.value || purchaseOrderId.value) {
+    if (sourceId.value || purchaseOrderId.value || supplierId.value) {
         // The route watcher performs the single reload after clearing the
         // deep link; other query parameters belong to the router.
         void router.replace({
@@ -263,6 +276,7 @@ const resetFilters = () => {
                 ...router.currentRoute.value.query,
                 source: undefined,
                 purchaseOrder: undefined,
+                supplier: undefined,
             },
         });
     } else search();
@@ -278,12 +292,18 @@ const {
             params: {
                 source: sourceId.value,
                 purchaseOrder: purchaseOrderId.value,
+                supplier: supplierId.value,
                 page: page.value,
                 limit: limit.value,
                 ...applied.value,
             },
         }),
     (result) => {
+        const linked = result.data.data.find(
+            (restock) =>
+                supplierId.value && restock.supplier?._id === supplierId.value,
+        )?.supplier?.name;
+        if (linked) supplierName.value = linked;
         serverItems.value = result.data.data.map((restock) => ({
             id: restock._id,
             description: restock.description,
@@ -299,12 +319,24 @@ const {
 
         totalItems.value = result.data.totalItems;
     },
-    'Could not load the restocks.',
+    'Could not load the receipts.',
 );
 
 // Vue Router reuses this component for source links and ordinary sidebar
 // navigation. Follow the current route without applying unsearched inputs.
-watch([sourceId, purchaseOrderId], () => search());
+watch([sourceId, purchaseOrderId, supplierId], () => search());
+// The note names the linked supplier (#584): from its receipts, else looked up.
+watch(
+    supplierId,
+    (id) => {
+        supplierName.value = '';
+        if (!id) return;
+        void lookupSupplierName(id).then((name) => {
+            if (supplierId.value === id && name) supplierName.value = name;
+        });
+    },
+    { immediate: true },
+);
 
 void fetchRestock();
 

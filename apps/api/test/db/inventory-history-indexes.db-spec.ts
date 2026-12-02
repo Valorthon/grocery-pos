@@ -10,6 +10,7 @@ interface Fixture {
     restockedBy?: Types.ObjectId;
     adjustedBy?: Types.ObjectId;
     purchaseOrder?: Types.ObjectId;
+    supplier?: Types.ObjectId;
     createdAt: Date;
     updatedAt: Date;
     [key: string]: unknown;
@@ -49,6 +50,7 @@ function cursorExplain(value: unknown): Explain {
 
 const actorIds = Array.from({ length: 20 }, () => new Types.ObjectId());
 const poIds = Array.from({ length: 25 }, () => new Types.ObjectId());
+const supplierIds = Array.from({ length: 15 }, () => new Types.ObjectId());
 const start = Date.UTC(2024, 0, 1);
 const dayMs = 86_400_000;
 const dateFrom = '2025-02-04';
@@ -72,6 +74,7 @@ for (const [model, actor, route] of [
                 [actor]: actorIds[i % actorIds.length],
                 ...(model === 'Restock' && {
                     purchaseOrder: poIds[i % poIds.length],
+                    supplier: supplierIds[i % supplierIds.length],
                     totalCost: 100,
                 }),
                 createdAt: new Date(start + i * dayMs),
@@ -87,6 +90,7 @@ for (const [model, actor, route] of [
                 restockedBy?: Types.ObjectId;
                 adjustedBy?: Types.ObjectId;
                 purchaseOrder?: Types.ObjectId;
+                supplier?: Types.ObjectId;
                 createdAt?: typeof dates;
             };
             query: string;
@@ -113,6 +117,19 @@ for (const [model, actor, route] of [
                           name: 'purchase order and date',
                           filter: { purchaseOrder: poIds[7], createdAt: dates },
                           query: `purchaseOrder=${poIds[7].toString()}&dateFrom=${dateFrom}&dateTo=${dateTo}`,
+                      },
+                      {
+                          name: 'supplier (#584)',
+                          filter: { supplier: supplierIds[4] },
+                          query: `supplier=${supplierIds[4].toString()}`,
+                      },
+                      {
+                          name: 'supplier and date (#584)',
+                          filter: {
+                              supplier: supplierIds[4],
+                              createdAt: dates,
+                          },
+                          query: `supplier=${supplierIds[4].toString()}&dateFrom=${dateFrom}&dateTo=${dateTo}`,
                       },
                   ]
                 : []),
@@ -166,6 +183,12 @@ for (const [model, actor, route] of [
                             filter.purchaseOrder &&
                             row.purchaseOrder?.toHexString() !==
                                 filter.purchaseOrder.toHexString()
+                        )
+                            return false;
+                        if (
+                            filter.supplier &&
+                            row.supplier?.toHexString() !==
+                                filter.supplier.toHexString()
                         )
                             return false;
                         return (

@@ -147,6 +147,10 @@ export class GetAllDto implements RestockListQuery {
     @ValidateIf((_o, value: unknown) => value !== undefined)
     @IsMongoId()
     purchaseOrder?: string;
+    /** Only receipts from this supplier (#584). */
+    @ValidateIf((_o, value: unknown) => value !== undefined)
+    @IsMongoId()
+    supplier?: string;
     @IsMongoId()
     @IsOptional()
     restockedBy?: string;

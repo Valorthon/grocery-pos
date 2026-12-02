@@ -509,6 +509,36 @@ describe('PurchaseOrderService', () => {
     });
 });
 
+describe('PurchaseOrderService open filter (#584)', () => {
+    it('lists only orders awaiting delivery, narrowed by a status', async () => {
+        const f = fixture();
+        await f.service.list({
+            page: 1,
+            limit: 20,
+            open: true,
+            supplier: String(f.supplierId),
+        });
+        expect(f.orders.find).toHaveBeenLastCalledWith({
+            status: {
+                $in: [
+                    PurchaseOrderStatus.SENT,
+                    PurchaseOrderStatus.PARTIALLY_RECEIVED,
+                ],
+            },
+            supplier: f.supplierId,
+        });
+        await f.service.list({
+            page: 1,
+            limit: 20,
+            open: true,
+            status: PurchaseOrderStatus.DRAFT,
+        });
+        expect(f.orders.find).toHaveBeenLastCalledWith({
+            status: { $in: [] },
+        });
+    });
+});
+
 describe('PurchaseOrderService edge views', () => {
     it('reads missing references, timestamps, note and legacy receipts safely', async () => {
         const f = fixture(PurchaseOrderStatus.CANCELLED);

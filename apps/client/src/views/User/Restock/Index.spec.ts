@@ -118,7 +118,7 @@ describe('restock history errors (issue #18)', () => {
         await mount();
 
         expect(tableError()?.textContent).toContain(
-            'Could not load the restocks.',
+            'Could not load the receipts.',
         );
         expect(log).toHaveBeenCalledWith(expect.any(TypeError));
         expect(document.querySelector('.animate-pulse')).toBeNull();

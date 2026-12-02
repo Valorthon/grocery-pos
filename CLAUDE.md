@@ -198,7 +198,30 @@ Rules:
   Receipts (Restock history before #580) shows the linked PO (a link to it when the viewer may open
   Purchase Orders) and filters by `purchaseOrder` (GetAll DTO /
   `RestockListQuery`, deep link `?purchaseOrder=` from "View receipts",
-  cleared by Clear Filters). `/purchase-orders?id=` opens one order.
+  cleared by Clear Filters). `/purchase-orders?id=` opens one order;
+  `&receive=1` also opens its Receive dialog when the order is open (the
+  flag is then dropped from the address). `GET /purchase-orders` takes
+  `open=true` (SENT or PARTIALLY_RECEIVED, #584) beside `status`/`supplier`.
+- Receive stock (`Restocks/Add`, #584, owner decision 2026-12-02): the
+  supplier comes first (`SupplierSelect` at the top, required); "Add item"
+  and scans are refused until it is chosen (low-stock handoff lines wait
+  for it, and Save asks for it). Once chosen, that supplier's open orders
+  are listed (one `?open=true&supplier=` read: reference, created, lines
+  outstanding) with "Receive this order" (`?id=&receive=1`); none, no list.
+  Otherwise lines are added ad hoc as before, "This is a new product"
+  included. Changing the supplier keeps the lines and asks first only when
+  lines exist and offered orders would disappear. The Save receipt dialog
+  names the supplier, keeps invoice/DR optional and makes Description
+  optional: empty sends `Delivery from <supplier>` (`restockDescription`;
+  the API still requires one).
+- Suppliers rows' ⋯ menu has View orders (`/purchase-orders?supplier=`)
+  and View receipts (`/restocks?supplier=`, `RestockListQuery.supplier`,
+  index `{supplier, createdAt}`), each with a deep-link note ("Showing
+  orders/receipts from <supplier>", the name from the loaded rows, else
+  looked up via `GET /suppliers`); Receipts' Clear Filters clears it, and
+  on Purchase orders the "All" chip does (re-picked too), in one load. Both
+  follow the address (another or no `?supplier=` replaces the filter). A
+  Save refused for a missing supplier focuses the supplier select.
 - A draft whose supplier is archived or that has archived products
   (`productActive: false` on the line) shows a warning in the list and the
   editor (`draftSendBlockers`); sending still refuses it. ₱0 expected cost
@@ -252,7 +275,8 @@ Rules:
 **Suppliers and latest-receipt costs** (#41)
 
 - ADMIN and RESTOCKER manage suppliers and receipt-cost defaults. Every new
-  restock requires an active supplier; invoice/DR number is optional. Existing
+  restock requires an active supplier (chosen first on Receive stock,
+  #584); invoice/DR number and description are optional in the UI. Existing
   receipts without supplier keep that unknown history. Archive referenced
   suppliers rather than deleting their receipt links.
 - Product `lastCost` is the last received line's integer-centavo unit cost per
@@ -706,7 +730,9 @@ requestId}`. A 5xx never carries details or internals.
 - Money is typed as text and parsed by `parsePesos`.
 - A restock unit cost may be ₱0 (`NUMERIC_LIMITS.UNIT_COST_MIN`, DTO and
   schemas alike), never negative; saving asks "Record at ₱0 cost?" naming
-  the ₱0 lines, and "Go back" keeps the drafts (#85).
+  the ₱0 lines, and "Go back" keeps the drafts (#85). On Receive stock it
+  is asked after the supplier check and before the Save receipt dialog
+  (#584).
 - `BaseInput` has `inheritAttrs: false`: attrs go on the `<input>`, class and
   style on the wrapper.
 - Dialog footers (#282): `BaseModal`'s footer is right-aligned
@@ -805,8 +831,8 @@ requestId}`. A 5xx never carries details or internals.
 - Filter bars (#215): `FilterBar` is one inline, wrapping row: the search
   box with its Search button, the filters, then Clear Filters at the end
   (no Filters toggle, panel or chips). Clear is enabled only while a filter
-  is entered, applied, a date preset or a deep link (Restock `?source=` and
-  `?purchaseOrder=`, Adjustments `?source=`, Catalogue `?lowStock=` and
+  is entered, applied, a date preset or a deep link (Restock `?source=`,
+  `?purchaseOrder=` and `?supplier=`, Adjustments `?source=`, Catalogue `?lowStock=` and
   `?outOfStock=`), and clears those too. A deep link shows
   a muted line above the table (`data-testid="deep-link-note"`), e.g.
   "Showing receipts for PO-…" (owner-default assumption, reversible).

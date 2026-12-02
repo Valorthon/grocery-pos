@@ -245,6 +245,8 @@ export interface UpdateProductsRequest {
 export interface RestockListQuery {
     source?: string;
     purchaseOrder?: string;
+    /** Only receipts from this supplier (#584). */
+    supplier?: string;
     restockedBy?: string;
     dateFrom?: string;
     dateTo?: string;

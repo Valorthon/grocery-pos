@@ -72,6 +72,10 @@ beforeEach(() => {
 const READ_ROUTES: { path: string; roles: Role[] }[] = [
     { path: '/restocks?page=1&limit=10', roles: [Role.Restocker] },
     {
+        path: `/restocks?page=1&limit=10&supplier=${ID}`,
+        roles: [Role.Restocker],
+    },
+    {
         path: `/restocks/details/${ID}?page=1&limit=10`,
         roles: [Role.Restocker],
     },
@@ -93,6 +97,26 @@ describe.each(READ_ROUTES)('GET $path', ({ path, roles }) => {
         const allowed = role === Role.Admin || roles.includes(role);
         const res = await harness.call(caller(role), 'GET', path);
         expect(res.status).toBe(allowed ? 200 : 403);
+    });
+});
+
+describe('GET /restocks supplier filter (#584)', () => {
+    it('passes the supplier on and refuses a malformed one', async () => {
+        const ok = await harness.call(
+            caller(Role.Restocker),
+            'GET',
+            `/restocks?page=1&limit=10&supplier=${ID}`,
+        );
+        expect(ok.status).toBe(200);
+        expect(restockService.getAll.mock.calls[0][0]).toMatchObject({
+            supplier: ID,
+        });
+        const bad = await harness.call(
+            caller(Role.Restocker),
+            'GET',
+            '/restocks?page=1&limit=10&supplier=nope',
+        );
+        expect(bad.status).toBe(400);
     });
 });
 

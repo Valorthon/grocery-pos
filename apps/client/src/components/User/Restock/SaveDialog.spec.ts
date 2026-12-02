@@ -15,7 +15,7 @@ vi.mock('@/axios', () => ({
     },
 }));
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { type App, createApp, h, ref } from 'vue';
+import { type App, type Component, createApp, h, ref } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import { click, flush, type, field, fieldError } from '@/testing/form-dom';
 import { useUIStore } from '@/stores/ui';
@@ -46,7 +46,7 @@ function deferred<T>() {
 }
 
 async function open(
-    dialog: typeof RestockSaveDialog,
+    dialog: Component,
     save: (form: SaveForm) => Promise<boolean>,
 ) {
     const isOpen = ref(true);
@@ -58,6 +58,7 @@ async function open(
                 modelValue: isOpen.value,
                 'onUpdate:modelValue': (v: boolean) => (isOpen.value = v),
                 save,
+                supplierName: 'Farm',
             }),
     });
     app.mount(host);
@@ -92,11 +93,7 @@ describe.each([
 
         expect(save).toHaveBeenCalledWith(
             dialog === RestockSaveDialog
-                ? {
-                      description: 'weekly delivery',
-                      supplier: '507f1f77bcf86cd799439011',
-                      invoiceNumber: '',
-                  }
+                ? { description: 'weekly delivery', invoiceNumber: '' }
                 : { description: 'weekly delivery' },
         );
         expect(isOpen.value).toBe(true);
@@ -152,7 +149,10 @@ describe.each([
     it('does not save an invalid description', async () => {
         const save = vi.fn(() => Promise.resolve(true));
         const isOpen = await open(dialog, save);
-        await type('Description', '');
+        await type(
+            'Description',
+            dialog === RestockSaveDialog ? 'x'.repeat(301) : '',
+        );
 
         await click('Save');
 
@@ -161,31 +161,25 @@ describe.each([
     });
 });
 
-describe('restock save dialog required fields (#424)', () => {
-    it('labels Description as required', async () => {
-        await open(
-            RestockSaveDialog,
-            vi.fn(() => Promise.resolve(true)),
-        );
-        expect(document.body.textContent).toContain('Description (required)');
-    });
-
-    it('keeps the description error when the supplier is also missing', async () => {
+describe('restock save dialog description (#584)', () => {
+    it('labels Description optional, names the supplier and sends the default', async () => {
         const save = vi.fn(() => Promise.resolve(true));
         await open(RestockSaveDialog, save);
+        expect(document.body.textContent).toContain('Description (optional)');
+        expect(
+            document.querySelector('[data-testid="save-supplier"]')
+                ?.textContent,
+        ).toContain('Farm');
+        expect(field('Description').placeholder).toBe('Delivery from Farm');
+        expect(document.querySelector('select')).toBeNull();
         await type('Description', '');
-        const select = document.querySelector<HTMLSelectElement>('select')!;
-        select.value = '';
-        select.dispatchEvent(new Event('change', { bubbles: true }));
-        await flush();
 
         await click('Save');
 
-        expect(save).not.toHaveBeenCalled();
-        expect(fieldError('Description')).toBe('This field is required');
-        expect(fieldError('Supplier')).toBe('Choose an active supplier.');
-        expect(
-            document.querySelector('select')?.getAttribute('aria-invalid'),
-        ).toBe('true');
+        expect(save).toHaveBeenCalledWith({
+            description: 'Delivery from Farm',
+            invoiceNumber: '',
+        });
+        expect(fieldError('Description')).toBeFalsy();
     });
 });

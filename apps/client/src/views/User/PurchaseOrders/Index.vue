@@ -59,12 +59,24 @@
         </template>
         <PageCard>
             <div v-if="!editing" class="space-y-4 p-5">
-                <SegmentedFilter
-                    v-model="statusFilter"
-                    label="Status"
-                    :options="statusOptions"
-                    @update:model-value="apply"
-                />
+                <!-- Capture: "All" drops a supplier deep link before the
+                     chip applies (a re-picked All emits nothing). -->
+                <div @click.capture="onChipClick">
+                    <SegmentedFilter
+                        v-model="statusFilter"
+                        label="Status"
+                        :options="statusOptions"
+                        @update:model-value="apply"
+                    />
+                </div>
+                <p
+                    v-if="applied.supplier"
+                    class="text-sm text-muted"
+                    data-testid="deep-link-note"
+                >
+                    Showing orders from
+                    {{ linkedSupplierName || 'this supplier' }}
+                </p>
                 <BaseTable
                     v-model:page="page"
                     v-model:items-per-page="limit"
@@ -623,6 +635,7 @@ import {
     PURCHASE_ORDER_HELP,
 } from '@/components/User/PurchaseOrder/purchase-order';
 import { useConfirm } from '@/composables/useConfirm';
+import { lookupSupplierName } from '@/composables/supplier-name';
 import { useUnsavedDraftsGuard } from '@/composables/useDrafts';
 import {
     lookupActiveBarcode,
@@ -680,10 +693,34 @@ const statusOptions = [
     })),
 ];
 const { page, limit, search } = useListPaging(() => load(), 10);
+/** `?supplier=<id>`, a supplier's "View orders" (#584). */
+function supplierQuery(
+    candidate: unknown = useRouter().currentRoute?.value.query.supplier,
+): string {
+    return typeof candidate === 'string' && /^[a-f0-9]{24}$/i.test(candidate)
+        ? candidate
+        : '';
+}
+const supplierFilter = ref(supplierQuery());
+/** The linked supplier's name: from its loaded orders, else looked up. */
+const linkedSupplierName = ref('');
 const { applied, apply } = useAppliedFilters(
-    () => ({ status: statusFilter.value }),
+    () => ({ status: statusFilter.value, supplier: supplierFilter.value }),
     search,
 );
+/** "All" clears the supplier deep link too (#584), in the same load. */
+function onChipClick(event: MouseEvent) {
+    const chip = (event.target as Element | null)?.closest('button');
+    if (!supplierFilter.value || chip?.getAttribute('data-value') !== '')
+        return;
+    supplierFilter.value = '';
+    linkedSupplierName.value = '';
+    const query = { ...(router.currentRoute?.value.query ?? {}) };
+    delete query.supplier;
+    void router.replace({ query });
+    // A re-picked All emits nothing, so apply here; otherwise the chip does.
+    if (statusFilter.value === '') apply();
+}
 const {
     loading: listLoading,
     error: listError,
@@ -695,9 +732,16 @@ const {
                 page: page.value,
                 limit: limit.value,
                 ...(applied.value.status && { status: applied.value.status }),
+                ...(applied.value.supplier && {
+                    supplier: applied.value.supplier,
+                }),
             },
         }),
     (result) => {
+        const linked = result.data.data.find(
+            (po) => po.supplier?._id === applied.value.supplier,
+        )?.supplier?.name;
+        if (linked) linkedSupplierName.value = linked;
         rows.value = result.data.data;
         totalItems.value = result.data.totalItems;
     },
@@ -1195,6 +1239,12 @@ async function newFromQuery(flag: unknown) {
 }
 watch(() => router.currentRoute?.value.query.new, newFromQuery);
 const deepLink = router.currentRoute?.value.query.id;
+const receiveLink = router.currentRoute?.value.query.receive;
+if (receiveLink !== undefined) {
+    const query = { ...(router.currentRoute?.value.query ?? {}) };
+    delete query.receive;
+    void router.replace({ query });
+}
 // The open order is in the address as `?id=` (#143), so it can be
 // bookmarked or shared; replace, so opening orders adds no history.
 watch(
@@ -1217,10 +1267,36 @@ if (
     void api
         .get<PurchaseOrderView>(`/purchase-orders/${deepLink}`)
         .then((result) => {
-            if (!unmounted && !editing.value) open(result.data);
+            if (unmounted || editing.value) return;
+            open(result.data);
+            // "Receive this order" from Receive stock (#584) arrives as
+            // `?receive=1`: the receive dialog opens over the order.
+            if (receiveLink === '1' && isOpen.value) openReceive();
         })
         .catch((cause) => {
             if (!unmounted) ui.queueMessage(Color.ERROR, apiErrorText(cause));
         });
+// The section's tabs reuse this page (#584): a new `?supplier=` (or none,
+// e.g. the Purchase orders tab after View orders) replaces the filter.
+watch(
+    () => supplierQuery(router.currentRoute?.value.query.supplier),
+    (id) => {
+        if (id === supplierFilter.value) return;
+        supplierFilter.value = id;
+        apply();
+    },
+);
+watch(
+    () => applied.value.supplier,
+    (id) => {
+        linkedSupplierName.value = '';
+        if (!id) return;
+        void lookupSupplierName(id).then((name) => {
+            if (!unmounted && applied.value.supplier === id && name)
+                linkedSupplierName.value = name;
+        });
+    },
+    { immediate: true },
+);
 void load();
 </script>

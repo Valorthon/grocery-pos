@@ -1,7 +1,7 @@
 <template>
     <BaseModal
         v-model="model"
-        :title="isEditMode ? 'Edit Restock Entry' : 'Add Restock Entry'"
+        :title="isEditMode ? 'Edit item' : 'Add item'"
         subtitle="Search an existing product or add a new one"
         max-width="32rem"
         scrollable
@@ -144,7 +144,7 @@
             <BaseButton @click="handleSubmit">
                 <Save v-if="isEditMode" class="w-4 h-4" />
                 <Plus v-else class="w-4 h-4" />
-                {{ isEditMode ? 'Update Restock' : 'Restock' }}
+                {{ isEditMode ? 'Update item' : 'Add item' }}
             </BaseButton>
         </template>
     </BaseModal>

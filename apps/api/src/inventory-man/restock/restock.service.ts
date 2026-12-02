@@ -165,6 +165,7 @@ export class RestockService {
         if (dto.source) query._id = new Types.ObjectId(dto.source);
         if (dto.purchaseOrder)
             query.purchaseOrder = new Types.ObjectId(dto.purchaseOrder);
+        if (dto.supplier) query.supplier = new Types.ObjectId(dto.supplier);
         if (restockedBy) {
             query.restockedBy = new Types.ObjectId(restockedBy);
         }
