@@ -113,6 +113,15 @@ function segment(label: string): HTMLButtonElement {
 }
 const pressed = (label: string) =>
     segment(label).getAttribute('aria-pressed') === 'true';
+/** "<title>:<selected tab>" of the open product panel (#582), or null. */
+function openPanel(): string | null {
+    const dialog = document.querySelector('[role=dialog]');
+    if (!dialog) return null;
+    const tab = dialog
+        .querySelector('[role=tab][aria-selected=true]')
+        ?.getAttribute('data-testid');
+    return `${dialog.querySelector('h2')?.textContent?.trim()}:${tab}`;
+}
 async function closeDialog() {
     document.querySelector<HTMLElement>('button[aria-label="Close"]')!.click();
     await flush();
@@ -313,7 +322,7 @@ describe('reorder list and restock draft', () => {
         expect(rows[2].querySelector('.text-warning-fg')).not.toBeNull();
         expect(rows[3].querySelector('.text-success-fg')).not.toBeNull();
     });
-    it('opens Stock history on a row click and on Enter or Space for an Adjuster (#232, #311)', async () => {
+    it('opens the panel on Stock history on a row click and on Enter or Space for an Adjuster (#232, #311, #582)', async () => {
         asAdjuster();
         await mount();
         const rows = document.querySelectorAll<HTMLTableRowElement>('tbody tr');
@@ -321,15 +330,15 @@ describe('reorder list and restock draft', () => {
         expect(rows[1].getAttribute('aria-describedby')).toBeTruthy();
         rows[1].querySelector('td')!.click();
         await flush();
-        expect(document.body.textContent).toContain('Stock history — bread');
+        expect(openPanel()).toBe('bread:tab-history');
         await closeDialog();
-        expect(document.body.textContent).not.toContain('Stock history —');
+        expect(openPanel()).toBeNull();
         for (const key of ['Enter', ' ']) {
             rows[0].dispatchEvent(
                 new KeyboardEvent('keydown', { key, bubbles: true }),
             );
             await flush();
-            expect(document.body.textContent).toContain('Stock history — rice');
+            expect(openPanel()).toBe('rice:tab-history');
             await closeDialog();
         }
     });
@@ -678,7 +687,7 @@ describe('inventory list scans (#214)', () => {
         await type('Search name or barcode', '12345670');
         field('Search name or barcode').form!.requestSubmit();
         await flush();
-        expect(document.body.textContent).toContain('Stock history — bread');
+        expect(openPanel()).toBe('bread:tab-history');
         // The list is searched for the code too, once (#444).
         const lists = api.get.mock.calls.filter(
             ([url]) => url === '/inventories',

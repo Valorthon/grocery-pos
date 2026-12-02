@@ -1,12 +1,21 @@
 <template>
-    <BaseModal
-        v-model="open"
-        title="Edit Product"
-        scrollable
-        max-width="32rem"
-        :closable="!saving"
+    <component
+        :is="embedded ? 'div' : BaseModal"
+        v-bind="
+            embedded
+                ? { class: 'p-5' }
+                : {
+                      title: 'Edit Product',
+                      scrollable: true,
+                      maxWidth: '32rem',
+                      closable: !saving,
+                      modelValue: open,
+                      'onUpdate:modelValue': (value: boolean) => (open = value),
+                  }
+        "
     >
         <div
+            v-if="!embedded"
             class="-mt-1 mb-4 flex flex-wrap items-center gap-2"
             data-testid="product-header"
         >
@@ -33,6 +42,7 @@
                 <BaseInput
                     v-model="name"
                     label="Product name"
+                    :disabled="readonly"
                     :maxlength="STRING_LIMITS.PRODUCT_NAME"
                     :error="errors.name"
                     @update:model-value="errors.name = ''"
@@ -42,6 +52,7 @@
                     v-model="category"
                     :current="product.category"
                     :refresh-key="open"
+                    :disabled="readonly"
                 />
             </section>
             <section
@@ -57,6 +68,7 @@
                     <BaseInput
                         v-model="price"
                         label="Selling price (₱)"
+                        :disabled="readonly"
                         inputmode="decimal"
                         :error="errors.price"
                         @update:model-value="errors.price = ''"
@@ -77,6 +89,7 @@
                         :label="`Low stock at (${unitLabel(product.unit)})`"
                         :help="INVENTORY_HELP.reorderLevel"
                         help-label="About low stock at"
+                        :disabled="readonly"
                         inputmode="decimal"
                         :error="errors.reorderLevel"
                         @update:model-value="errors.reorderLevel = ''"
@@ -86,6 +99,7 @@
                         :label="`Restock amount (${unitLabel(product.unit)})`"
                         :help="INVENTORY_HELP.reorderQuantity"
                         help-label="About restock amount"
+                        :disabled="readonly"
                         inputmode="decimal"
                         :error="errors.reorderQuantity"
                         @update:model-value="errors.reorderQuantity = ''"
@@ -96,7 +110,7 @@
                         ><input
                             v-model="tracksExpiry"
                             type="checkbox"
-                            :disabled="expiryLocked"
+                            :disabled="readonly || expiryLocked"
                             :aria-describedby="expiryHintId"
                         />Track expiry and batches</label
                     >
@@ -112,6 +126,21 @@
                 </div>
             </section>
         </div>
+        <div
+            v-if="embedded && !readonly"
+            class="mt-6 flex justify-end gap-3"
+            data-testid="details-footer"
+        >
+            <BaseButton
+                variant="outline"
+                :disabled="saving"
+                @click="open = false"
+                >Cancel</BaseButton
+            >
+            <BaseButton :disabled="saving" @click="save">{{
+                saving ? 'Saving…' : 'Save'
+            }}</BaseButton>
+        </div>
         <template #footer>
             <BaseButton
                 variant="outline"
@@ -123,7 +152,7 @@
                 saving ? 'Saving…' : 'Save'
             }}</BaseButton>
         </template>
-    </BaseModal>
+    </component>
 </template>
 <script setup lang="ts">
 import ProductCostSummary from './ProductCostSummary.vue';
@@ -164,7 +193,13 @@ const SECTION = 'text-xs font-bold uppercase tracking-wider text-muted';
 const EXPIRY_HELP =
     'Expiry tracking can be turned on or off only while this product has zero stock and no batch history, so existing stock never gains or loses expiry dates. Sell, adjust or count it down to zero first.';
 const open = defineModel<boolean>({ required: true });
-const props = defineProps<{ product: ProductView }>();
+const props = defineProps<{
+    product: ProductView;
+    /** Inside the product panel (#582): no modal of its own, no header. */
+    embedded?: boolean;
+    /** Shown but not editable (ADJUSTER in the panel, #582). */
+    readonly?: boolean;
+}>();
 const emit = defineEmits<{ saved: [] }>();
 const admin = useAuthStore().user?.roles.includes(Role.Admin) ?? false;
 const ui = useUIStore();
@@ -250,7 +285,23 @@ function onNameBlur() {
         errors.name = PRODUCT_NAME_CHARACTERS_MESSAGE;
 }
 
+/** Whether any field differs from the product (#582: closing asks). */
+const dirty = computed(() => {
+    if (props.readonly) return false;
+    const p = props.product;
+    return (
+        normalizeProductName(name.value) !== p.name ||
+        category.value !== p.category ||
+        tracksExpiry.value !== (p.tracksExpiry ?? false) ||
+        (admin && price.value !== (p.price / 100).toFixed(2)) ||
+        reorderLevel.value !== quantityInput(reorderLevelOf(p), p.unit) ||
+        reorderQuantity.value !== quantityInput(reorderQuantityOf(p), p.unit)
+    );
+});
+defineExpose({ dirty, saving });
+
 async function save() {
+    if (props.readonly) return;
     if (saving.value) return;
     const normalized = normalizeProductName(name.value);
     const amount = typedPrice.value;

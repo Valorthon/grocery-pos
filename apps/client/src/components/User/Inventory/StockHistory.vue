@@ -1,14 +1,19 @@
 <template>
-    <BaseModal
-        :model-value="true"
-        :title="`Stock history — ${product.name}`"
-        max-width="72rem"
-        scrollable
-        initial-focus="dialog"
-        @update:model-value="
-            (value) => {
-                if (!value) emit('close');
-            }
+    <component
+        :is="embedded ? 'div' : BaseModal"
+        v-bind="
+            embedded
+                ? {}
+                : {
+                      modelValue: true,
+                      title: `Stock history — ${product.name}`,
+                      maxWidth: '72rem',
+                      scrollable: true,
+                      initialFocus: 'dialog',
+                      'onUpdate:modelValue': (value: boolean) => {
+                          if (!value) emit('close');
+                      },
+                  }
         "
     >
         <div class="p-5 space-y-4">
@@ -188,7 +193,7 @@
                 >
             </div>
         </div>
-    </BaseModal>
+    </component>
 </template>
 <script setup lang="ts">
 import { INVENTORY_HELP, STOCK_HISTORY_HELP } from './inventory-help';
@@ -227,6 +232,8 @@ const props = defineProps<{
     ean?: string;
     /** Formatted reorder level, shown like `ean`. */
     reorderLevel?: string;
+    /** Inside the product panel (#582): no modal of its own. */
+    embedded?: boolean;
 }>();
 const emit = defineEmits<{ (event: 'close'): void }>();
 const auth = useAuthStore();
