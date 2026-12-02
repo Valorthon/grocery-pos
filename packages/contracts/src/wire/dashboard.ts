@@ -47,6 +47,16 @@ export interface DashboardView {
     todayRevenue?: number;
     /** Newest first, at most 5. ADMIN only. */
     recentSales?: SaleRow[];
+    /** To do (#583): SUBMITTED stock counts. ADMIN only. */
+    countsAwaitingApproval?: number;
+    /** To do (#583): OPEN stock counts. ADJUSTER, ADMIN. */
+    countsInProgress?: number;
+    /** To do (#583): SENT + PARTIALLY_RECEIVED purchase orders. RESTOCKER, ADMIN. */
+    purchaseOrdersAwaitingDelivery?: number;
+    /** To do (#583): DRAFT purchase orders. RESTOCKER, ADMIN. */
+    purchaseOrderDrafts?: number;
+    /** To do (#583): OPEN shifts, every cashier. ADMIN only. */
+    openShifts?: number;
 }
 
 export const DASHBOARD_VIEW_SHAPE: WireShape<DashboardView> = {
@@ -60,6 +70,11 @@ export const DASHBOARD_VIEW_SHAPE: WireShape<DashboardView> = {
     recentAdjustments: 'required',
     todayRevenue: 'optional',
     recentSales: 'optional',
+    countsAwaitingApproval: 'optional',
+    countsInProgress: 'optional',
+    purchaseOrdersAwaitingDelivery: 'optional',
+    purchaseOrderDrafts: 'optional',
+    openShifts: 'optional',
 };
 
 /** The dashboard keys only an ADMIN receives. */

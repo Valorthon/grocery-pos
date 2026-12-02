@@ -123,3 +123,90 @@ function note(): string | undefined {
         undefined
     );
 }
+
+describe.each([
+    {
+        path: '/restocks',
+        component: Restocks,
+        row: {
+            _id: first,
+            description: 'weekly delivery',
+            totalCost: 900,
+            restockedBy: { name: 'rex' },
+            createdAt: '2026-11-01T01:00:00.000Z',
+            details: [],
+        },
+        title: 'Receipt details',
+        noted: `Showing receipt ${first}`,
+    },
+    {
+        path: '/adjustments',
+        component: Adjustments,
+        row: {
+            _id: first,
+            description: 'broken jars',
+            adjustedBy: { name: 'ada' },
+            createdAt: '2026-11-01T01:00:00.000Z',
+            details: [],
+        },
+        title: 'Adjustment Details',
+        noted: `Showing adjustment ${first}`,
+    },
+])(
+    '?details= deep link (#583): $path',
+    ({ path, component, row, title, noted }) => {
+        async function mount(query: Record<string, string>) {
+            api.get.mockImplementation((url) =>
+                Promise.resolve({
+                    data: url.endsWith('/users')
+                        ? []
+                        : { data: [row], totalItems: 1 },
+                }),
+            );
+            const router = createRouter({
+                history: createMemoryHistory(),
+                routes: [{ path, component }],
+            });
+            await router.push({ path, query });
+            const host = document.createElement('div');
+            document.body.appendChild(host);
+            app = createApp(RouterView);
+            app.use(createPinia()).use(router).mount(host);
+            await flush();
+            await flush();
+            return router;
+        }
+        const requests = () =>
+            api.get.mock.calls
+                .filter(([url]) => url === path)
+                .map(([, c]) => c?.params);
+        const dialogTitle = () =>
+            document.querySelector('[role="dialog"]')?.textContent ?? '';
+
+        it('loads that one record and opens its details', async () => {
+            await mount({ details: first });
+            expect(requests()[0]?.source).toBe(first);
+            expect(note()).toContain(noted);
+            expect(dialogTitle()).toContain(title);
+        });
+
+        it('is cleared by Clear Filters with one request', async () => {
+            const router = await mount({ details: first });
+            api.get.mockClear();
+            expect(clearButton().disabled).toBe(false);
+            clearButton().click();
+            await flush();
+            await flush();
+            expect(router.currentRoute.value.query.details).toBeUndefined();
+            expect(requests()).toHaveLength(1);
+            expect(requests()[0]?.source).toBeUndefined();
+            expect(note()).toBeUndefined();
+        });
+
+        it('ignores a malformed id', async () => {
+            await mount({ details: 'not-an-id' });
+            expect(requests()[0]?.source).toBeUndefined();
+            expect(dialogTitle()).toBe('');
+        });
+    },
+);

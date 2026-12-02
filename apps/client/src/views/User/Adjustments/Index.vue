@@ -31,6 +31,13 @@
             >
                 Showing the adjustment from source {{ sourceId }}
             </p>
+            <p
+                v-else-if="detailsId"
+                class="px-5 py-2 text-sm text-muted"
+                data-testid="deep-link-note"
+            >
+                Showing adjustment {{ detailsId }}
+            </p>
 
             <BaseTable
                 v-model:page="page"
@@ -91,6 +98,18 @@ const sourceId = computed(() => {
         ? candidate
         : undefined;
 });
+/**
+ * `?details=<id>` (Home's Recent activity, #583): that one adjustment,
+ * with its details open once it loads. Cleared by Clear Filters.
+ */
+const detailsId = computed(() => {
+    const candidate = router.currentRoute?.value.query.details;
+    return typeof candidate === 'string' && /^[a-f0-9]{24}$/i.test(candidate)
+        ? candidate
+        : undefined;
+});
+/** The `?details=` id whose dialog already opened, so a reload won't reopen it. */
+let detailsShown: string | undefined;
 const uiStore = useUIStore();
 const { page, limit, search } = useListPaging(() => fetchAdjust());
 const totalItems = ref(0);
@@ -191,7 +210,8 @@ const filtersActive = computed(
             searchDateEnd.value ||
             datePreset.value ||
             Object.values(applied.value).some(Boolean) ||
-            sourceId.value
+            sourceId.value ||
+            detailsId.value
         ),
 );
 
@@ -205,11 +225,15 @@ const resetFilters = () => {
         dateFrom: undefined,
         dateTo: undefined,
     };
-    if (sourceId.value) {
+    if (sourceId.value || detailsId.value) {
         // The route watcher performs the single reload after clearing the
         // deep link; other query parameters belong to the router.
         void router.replace({
-            query: { ...router.currentRoute.value.query, source: undefined },
+            query: {
+                ...router.currentRoute.value.query,
+                source: undefined,
+                details: undefined,
+            },
         });
     } else search();
 };
@@ -222,7 +246,7 @@ const {
     () =>
         api.get<Paginated<AdjustmentRow>>(`/adjustments`, {
             params: {
-                source: sourceId.value,
+                source: sourceId.value ?? detailsId.value,
                 page: page.value,
                 limit: limit.value,
                 ...applied.value,
@@ -237,13 +261,19 @@ const {
         }));
 
         totalItems.value = result.data.totalItems;
+        const id = detailsId.value;
+        const row = id && serverItems.value.find((item) => item.id === id);
+        if (row && detailsShown !== id) {
+            detailsShown = id;
+            showDetails(row);
+        }
     },
     'Could not load the adjustments.',
 );
 
 // Vue Router reuses this component for source links and ordinary sidebar
 // navigation. Follow the current route without applying unsearched inputs.
-watch(sourceId, () => search());
+watch([sourceId, detailsId], () => search());
 
 void fetchAdjust();
 

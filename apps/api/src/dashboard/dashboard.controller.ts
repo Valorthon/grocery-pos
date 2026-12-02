@@ -33,6 +33,7 @@ export class DashboardController {
         return asJson(
             await this.service.getDashboard({
                 includeMoney: user.roles.includes(Role.Admin),
+                roles: user.roles,
             }),
         );
     }
