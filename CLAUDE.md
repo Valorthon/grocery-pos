@@ -329,6 +329,14 @@ Rules:
 - An ADMIN can force-close an open shift with a count; the Z-read records
   the admin. Cashiers reopen their last Z-read from the seller dashboard;
   admins see every shift on Sales › Shifts (`/admin/sales/shifts`). CSV and reports are #44.
+- Shifts tab (#586): `GET /shifts` takes `status`, `cashier` and
+  `dateFrom`/`dateTo` (store days of `openedAt`, `@IsNotBefore`; index
+  `{cashier, openedAt}`). A compact `FilterBar`: dates (`useDatePreset`),
+  the status `SegmentedFilter`, Cashier in Filters, Clear Filters. Deep
+  links `?status=` (Home's To do) and `?id=` (opens that shift). The
+  shift dialog's "View sales" opens Sales history `?shift=<id>` with the
+  note "Showing sales of <cashier>'s shift opened <date>" until Clear
+  Filters; ADMIN Sale details links its shift (cashier · opened).
 - A non-admin reads only their own sales in their current open shift
   (none without one; others 404), except that, with an open shift, a
   `saleNumber` search on `GET /sales` and `GET /sales/details/:id` also
@@ -491,7 +499,9 @@ requestId}`. A 5xx never carries details or internals.
 - `GET /sales` takes `cashier` and `dateFrom`/`dateTo`. For ADMIN they filter
   everything. For anyone else they only narrow the own-open-shift scope, and
   naming another cashier returns nothing, except in a `saleNumber`
-  lookup within the 30-day reversal window (#526). Sales are indexed on `{createdAt}`,
+  lookup within the 30-day reversal window (#526). `shift` (#586) is
+  ADMIN only: from anyone else it returns nothing (owner decision
+  2026-12-02). Sales are indexed on `{createdAt}`,
   `{cashier, createdAt}` and `{shift, createdAt}`.
 - `startOfDayInZone` returns the first of two repeated midnights on a
   fall-back day (Amman 2021-10-29), searching back up to 3h.

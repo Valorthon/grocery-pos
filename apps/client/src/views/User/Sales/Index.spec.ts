@@ -32,14 +32,28 @@ const routerQuery = vi.hoisted(() => ({
     value: {} as Record<string, string>,
     replace: vi.fn(),
 }));
-vi.mock('vue-router', () => ({
-    useRouter: () => ({
-        push: vi.fn(),
-        replace: routerQuery.replace,
-        currentRoute: { value: { query: routerQuery.value } },
-    }),
-    useRoute: () => routeState,
-}));
+vi.mock('vue-router', async () => {
+    const { defineComponent, h } = await import('vue');
+    return {
+        RouterLink: defineComponent({
+            props: { to: { type: Object, required: true } },
+            setup(props, { slots }) {
+                return () =>
+                    h(
+                        'a',
+                        { 'data-to': JSON.stringify(props.to) },
+                        slots.default?.(),
+                    );
+            },
+        }),
+        useRouter: () => ({
+            push: vi.fn(),
+            replace: routerQuery.replace,
+            currentRoute: { value: { query: routerQuery.value } },
+        }),
+        useRoute: () => routeState,
+    };
+});
 
 const OWN_SHIFT = 'shift-own';
 const OTHER_SHIFT = 'shift-other';
@@ -1604,5 +1618,108 @@ describe('a cashier without an open shift (#531)', () => {
         expect(notice(host)).toBeNull();
         expect(host.textContent).not.toContain('No open shift');
         expect(api.get).not.toHaveBeenCalledWith('/shifts/current');
+    });
+});
+
+describe('shift filter and shift link (#586)', () => {
+    const SHIFT_ID = 'cd'.repeat(12);
+    const SHIFT = {
+        _id: SHIFT_ID,
+        status: ShiftStatus.CLOSED,
+        cashierName: 'ana',
+        terminal: 'Lane 1',
+        openedAt: '2026-09-25T00:00:00.000Z',
+        closedAt: '2026-09-25T09:00:00.000Z',
+        openingFloat: 100_000,
+        report: null,
+    };
+
+    function serveShift(sale: object) {
+        api.get.mockImplementation((url: string) => {
+            if (url === '/sales')
+                return Promise.resolve({
+                    data: { data: [sale], totalItems: 1 },
+                });
+            if (url === `/shifts/${SHIFT_ID}`)
+                return Promise.resolve({ data: SHIFT });
+            if (url.startsWith('/sales/details/'))
+                return Promise.resolve({ data: [] });
+            return Promise.resolve({ data: { data: [], totalItems: 0 } });
+        });
+    }
+
+    async function mount() {
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        app = createApp(Index);
+        app.use(pinia);
+        app.mount(host);
+        await flush();
+        return host;
+    }
+
+    const salesParams = () =>
+        api.get.mock.calls
+            .filter(([url]) => url === '/sales')
+            .map((call) => (call as [string, { params: object }])[1].params);
+
+    it('lists one shift from ?shift= with a note, until Clear Filters', async () => {
+        routerQuery.value = { shift: SHIFT_ID };
+        serveShift(CASH_SALE);
+        const host = await mount();
+        expect(salesParams()[0]).toMatchObject({ shift: SHIFT_ID });
+        const note = host.querySelector('[data-testid="deep-link-note"]');
+        expect(note?.textContent).toContain(
+            "Showing sales of ana's shift opened",
+        );
+        [...host.querySelectorAll('button')]
+            .find((b) => b.textContent?.trim() === 'Clear Filters')!
+            .click();
+        await flush();
+        expect(host.querySelector('[data-testid="deep-link-note"]')).toBeNull();
+        expect(salesParams()[salesParams().length - 1]).not.toHaveProperty(
+            'shift',
+        );
+        expect(routerQuery.replace).toHaveBeenCalledWith({ query: {} });
+    });
+
+    it('ignores ?shift= for a non-admin', async () => {
+        useAuthStore().user = { username: 'ana', roles: [Role.Seller] };
+        routerQuery.value = { shift: SHIFT_ID };
+        serveShift(CASH_SALE);
+        const host = await mount();
+        expect(
+            api.get.mock.calls.some(([url]) => url === `/shifts/${SHIFT_ID}`),
+        ).toBe(false);
+        expect(host.querySelector('[data-testid="deep-link-note"]')).toBeNull();
+        for (const params of salesParams())
+            expect(params).not.toHaveProperty('shift');
+    });
+
+    it('links an admin’s Sale details to its shift', async () => {
+        serveShift({ ...CASH_SALE, shift: SHIFT_ID });
+        await mount();
+        document.querySelector<HTMLElement>('tbody tr.cursor-pointer')!.click();
+        await flush();
+        const link = document.querySelector('[data-testid="sale-shift-link"]');
+        expect(link?.textContent).toContain('ana ·');
+        expect(JSON.parse(link!.getAttribute('data-to')!)).toEqual({
+            name: 'Shifts',
+            query: { id: SHIFT_ID },
+        });
+    });
+
+    it('shows no shift link to a seller', async () => {
+        useAuthStore().user = { username: 'ana', roles: [Role.Seller] };
+        serveShift({ ...CASH_SALE, shift: SHIFT_ID });
+        await mount();
+        document.querySelector<HTMLElement>('tbody tr.cursor-pointer')?.click();
+        await flush();
+        expect(
+            document.querySelector('[data-testid="sale-shift-link"]'),
+        ).toBeNull();
+        expect(
+            api.get.mock.calls.some(([url]) => url === `/shifts/${SHIFT_ID}`),
+        ).toBe(false);
     });
 });
