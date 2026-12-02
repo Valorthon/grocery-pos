@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createApp, type App } from 'vue';
+import { createApp, ref, type App } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import {
     purchaseOrderReference,
@@ -78,6 +78,10 @@ function order(status = PurchaseOrderStatus.SENT): PurchaseOrderView {
 }
 let app: App | undefined;
 let costs: (value: unknown) => void;
+// Reactive, as the router's own: the section's "New purchase order"
+// arrives as `?new=1` (#580).
+nav.route = ref({ query: {} as Record<string, string> });
+
 async function mount() {
     const host = document.createElement('div');
     document.body.append(host);
@@ -86,6 +90,16 @@ async function mount() {
     await flush();
 }
 async function press(text: string) {
+    // The Purchasing section's header link (#580), not a button here.
+    if (text === 'New purchase order') {
+        const { new: _drop, ...rest } = nav.route.value.query;
+        void _drop;
+        nav.route.value = { query: rest };
+        await flush();
+        nav.route.value = { query: { ...rest, new: '1' } };
+        await flush();
+        return;
+    }
     // Rows open by row-click alone (#311): the last clickable row.
     if (text === 'Open') {
         const rows = document.querySelectorAll<HTMLElement>(
@@ -113,7 +127,8 @@ beforeEach(() => {
     vi.clearAllMocks();
     document.cookie = 'dummy=1; path=/';
     setActivePinia(createPinia());
-    nav.route.value = { query: {} };
+    // Reactive, so the page can follow a query change (#584).
+    nav.route = ref({ query: {} as Record<string, string> });
     useAuthStore().user = {
         userId: 'u',
         username: 'restocker',
@@ -634,7 +649,9 @@ describe('Purchase order drafting (#123)', () => {
         await press('Back to list');
         expect(document.body.textContent).toContain('Discard changes?');
         await press('Discard');
-        expect(document.body.textContent).toContain('New purchase order');
+        // Back on the list ("New purchase order" is the section's, #580).
+        expect(document.body.textContent).not.toContain('Save draft');
+        expect(document.body.textContent).toContain('PO-PO1');
     });
 });
 
@@ -708,6 +725,43 @@ describe('Purchase order list and receipts (#123)', () => {
         expect(
             api.get.mock.calls.filter(([url]) => url === '/purchase-orders'),
         ).toEqual([['/purchase-orders', { params: { page: 1, limit: 10 } }]]);
+    });
+
+    it('opens on a ?status= deep link and keeps it in step with the chips (#583)', async () => {
+        nav.route.value = { query: { status: PurchaseOrderStatus.DRAFT } };
+        api.get.mockImplementation((url: string) =>
+            url === '/purchase-orders'
+                ? Promise.resolve({ data: { data: [], totalItems: 0 } })
+                : Promise.resolve({ data: [] }),
+        );
+        await mount();
+        const listCalls = () =>
+            api.get.mock.calls.filter(([url]) => url === '/purchase-orders');
+        expect(listCalls()).toEqual([
+            [
+                '/purchase-orders',
+                {
+                    params: {
+                        page: 1,
+                        limit: 10,
+                        status: PurchaseOrderStatus.DRAFT,
+                    },
+                },
+            ],
+        ]);
+        expect(
+            document
+                .querySelector(
+                    '[role=group][aria-label=Status] [aria-pressed=true]',
+                )
+                ?.textContent?.trim(),
+        ).toBe('Draft');
+        await chip('Sent');
+        expect(nav.replace).toHaveBeenLastCalledWith({
+            query: { status: PurchaseOrderStatus.SENT },
+        });
+        await chip('All');
+        expect(nav.replace).toHaveBeenLastCalledWith({ query: {} });
     });
 
     it('validates receipt lines before posting', async () => {
@@ -836,6 +890,218 @@ describe('Purchase order references and draft warnings (#123)', () => {
             name: 'Restocks',
             query: { purchaseOrder: ID },
         });
+    });
+
+    it('opens the receive dialog over a ?receive=1 deep link and drops the flag (#584)', async () => {
+        nav.route.value = { query: { id: ID, receive: '1' } };
+        api.get.mockImplementation((url: string) =>
+            Promise.resolve(
+                url === '/purchase-orders'
+                    ? { data: { data: [], totalItems: 0 } }
+                    : { data: { ...order(), _id: ID } },
+            ),
+        );
+        await mount();
+        expect(nav.replace).toHaveBeenCalledWith({ query: { id: ID } });
+        expect(
+            [...document.querySelectorAll('h2')].map((h) =>
+                h.textContent?.trim(),
+            ),
+        ).toContain('Receive purchase order');
+    });
+
+    it('does not open the receive dialog for a received order (#584)', async () => {
+        nav.route.value = { query: { id: ID, receive: '1' } };
+        api.get.mockImplementation((url: string) =>
+            Promise.resolve(
+                url === '/purchase-orders'
+                    ? { data: { data: [], totalItems: 0 } }
+                    : {
+                          data: {
+                              ...order(PurchaseOrderStatus.RECEIVED),
+                              _id: ID,
+                          },
+                      },
+            ),
+        );
+        await mount();
+        expect(document.body.textContent).not.toContain(
+            'Receive purchase order',
+        );
+    });
+
+    it('filters a ?supplier= deep link, names it, and All clears it in one load (#584)', async () => {
+        const SUPPLIER = '507f1f77bcf86cd799439022';
+        nav.route.value = { query: { supplier: SUPPLIER } };
+        api.get.mockImplementation((url: string) =>
+            Promise.resolve(
+                url === '/purchase-orders'
+                    ? {
+                          data: {
+                              data: [
+                                  {
+                                      ...order(),
+                                      supplier: {
+                                          _id: SUPPLIER,
+                                          name: 'Farm',
+                                          isActive: true,
+                                      },
+                                  },
+                              ],
+                              totalItems: 1,
+                          },
+                      }
+                    : { data: [] },
+            ),
+        );
+        await mount();
+        const listCalls = () =>
+            api.get.mock.calls.filter(([url]) => url === '/purchase-orders');
+        expect(listCalls()).toEqual([
+            [
+                '/purchase-orders',
+                { params: { page: 1, limit: 10, supplier: SUPPLIER } },
+            ],
+        ]);
+        const note = () =>
+            document.querySelector('[data-testid="deep-link-note"]');
+        expect(note()?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+            'Showing orders from Farm',
+        );
+
+        // A status keeps the supplier.
+        await chip('Sent');
+        expect(listCalls()[listCalls().length - 1]).toEqual([
+            '/purchase-orders',
+            {
+                params: {
+                    page: 1,
+                    limit: 10,
+                    status: PurchaseOrderStatus.SENT,
+                    supplier: SUPPLIER,
+                },
+            },
+        ]);
+        api.get.mockClear();
+        await chip('All');
+        expect(listCalls()).toEqual([
+            ['/purchase-orders', { params: { page: 1, limit: 10 } }],
+        ]);
+        expect(nav.replace).toHaveBeenCalledWith({ query: {} });
+        expect(note()).toBeNull();
+    });
+
+    it('follows the address: another supplier or none replaces the filter in one load (#584)', async () => {
+        const FIRST = '507f1f77bcf86cd799439022';
+        const SECOND = '507f1f77bcf86cd799439033';
+        nav.route.value = { query: { supplier: FIRST } };
+        await mount();
+        const listCalls = () =>
+            api.get.mock.calls.filter(([url]) => url === '/purchase-orders');
+        api.get.mockClear();
+        nav.route.value = { query: { supplier: SECOND } };
+        await flush();
+        expect(listCalls()).toEqual([
+            [
+                '/purchase-orders',
+                { params: { page: 1, limit: 10, supplier: SECOND } },
+            ],
+        ]);
+        api.get.mockClear();
+        // The Purchase orders tab: no supplier in the address.
+        nav.route.value = { query: {} };
+        await flush();
+        expect(listCalls()).toEqual([
+            ['/purchase-orders', { params: { page: 1, limit: 10 } }],
+        ]);
+        expect(
+            document.querySelector('[data-testid="deep-link-note"]'),
+        ).toBeNull();
+    });
+
+    it('follows a ?status= change while mounted with one load, none for its own chip (#583)', async () => {
+        nav.route.value = { query: {} };
+        await mount();
+        const listCalls = () =>
+            api.get.mock.calls.filter(([url]) => url === '/purchase-orders');
+        const pressed = () =>
+            document
+                .querySelector(
+                    '[role=group][aria-label=Status] [aria-pressed=true]',
+                )
+                ?.textContent?.trim();
+        api.get.mockClear();
+        nav.route.value = { query: { status: PurchaseOrderStatus.DRAFT } };
+        await flush();
+        expect(listCalls()).toEqual([
+            [
+                '/purchase-orders',
+                {
+                    params: {
+                        page: 1,
+                        limit: 10,
+                        status: PurchaseOrderStatus.DRAFT,
+                    },
+                },
+            ],
+        ]);
+        expect(pressed()).toBe('Draft');
+        api.get.mockClear();
+        nav.replace.mockImplementation(
+            ({ query }: { query: Record<string, string> }) => {
+                nav.route.value = { query };
+            },
+        );
+        await chip('Sent');
+        await flush();
+        expect(listCalls()).toHaveLength(1);
+        expect(nav.route.value.query).toEqual({
+            status: PurchaseOrderStatus.SENT,
+        });
+        nav.replace.mockReset();
+    });
+
+    it('looks the supplier up by id when no loaded order names it (#584)', async () => {
+        const SUPPLIER = '507f1f77bcf86cd799439022';
+        nav.route.value = { query: { supplier: SUPPLIER } };
+        api.get.mockImplementation((url: string) =>
+            Promise.resolve(
+                url === '/suppliers'
+                    ? {
+                          data: {
+                              data: [
+                                  {
+                                      _id: SUPPLIER,
+                                      name: 'Metro Dairy',
+                                      isActive: false,
+                                  },
+                              ],
+                              totalItems: 1,
+                          },
+                      }
+                    : { data: { data: [], totalItems: 0 } },
+            ),
+        );
+        await mount();
+        expect(
+            document
+                .querySelector('[data-testid="deep-link-note"]')
+                ?.textContent?.replace(/\s+/g, ' ')
+                .trim(),
+        ).toBe('Showing orders from Metro Dairy');
+    });
+
+    it('lets a re-picked All clear the supplier deep link (#584)', async () => {
+        nav.route.value = { query: { supplier: '507f1f77bcf86cd799439022' } };
+        await mount();
+        api.get.mockClear();
+        await chip('All');
+        expect(
+            api.get.mock.calls.filter(([url]) => url === '/purchase-orders'),
+        ).toEqual([['/purchase-orders', { params: { page: 1, limit: 10 } }]]);
+        expect(
+            document.querySelector('[data-testid="deep-link-note"]'),
+        ).toBeNull();
     });
 });
 
@@ -1197,5 +1463,52 @@ describe('Purchase order editor layout and order view (#275)', () => {
         const label = foot.querySelector('th')!;
         expect(label.getAttribute('colspan')).toBe('3');
         expect(foot.querySelectorAll('td')[0]!.textContent).toContain('₱81.00');
+    });
+});
+
+describe('New purchase order from the Purchasing section (#580)', () => {
+    it('opens an empty draft from ?new=1 on arrival and drops the flag', async () => {
+        nav.route.value = { query: { new: '1', status: 'SENT' } };
+        await mount();
+        expect(document.body.textContent).toContain('Save draft');
+        expect(nav.replace).toHaveBeenCalledWith({
+            query: { status: 'SENT' },
+        });
+    });
+
+    it('opens nothing without the flag', async () => {
+        await mount();
+        expect(document.body.textContent).not.toContain('Save draft');
+    });
+});
+
+describe('New purchase order over an open order (#580 review)', () => {
+    it('keeps ?id= when the discard question is declined', async () => {
+        const draft = order(PurchaseOrderStatus.DRAFT);
+        const base = api.get.getMockImplementation()!;
+        api.get.mockImplementation((url: string): Promise<unknown> =>
+            url === '/purchase-orders'
+                ? Promise.resolve({ data: { data: [draft], totalItems: 1 } })
+                : (base(url) as Promise<unknown>),
+        );
+        await mount();
+        await press('Open');
+        const label = [...document.querySelectorAll('label')].find((l) =>
+            l.textContent?.includes('Note (optional)'),
+        )!;
+        const note = document.getElementById(label.htmlFor) as HTMLInputElement;
+        note.value = 'changed';
+        note.dispatchEvent(new Event('input'));
+        await flush();
+        nav.replace.mockClear();
+
+        await press('New purchase order');
+        expect(document.body.textContent).toContain('Discard changes?');
+        await press('Cancel');
+
+        expect(document.body.textContent).toContain('Save draft');
+        expect(nav.replace).toHaveBeenLastCalledWith({
+            query: { id: 'po1' },
+        });
     });
 });

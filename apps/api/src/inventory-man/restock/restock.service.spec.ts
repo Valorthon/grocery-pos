@@ -111,6 +111,16 @@ describe('RestockService.getAll date filter', () => {
         expect(query()).toEqual({ purchaseOrder: po });
     });
 
+    it('filters receipts by supplier (#584)', async () => {
+        const supplier = new mongoose.Types.ObjectId();
+        await service.getAll({
+            page: 1,
+            limit: 5,
+            supplier: String(supplier),
+        } as GetAllDto);
+        expect(query()).toEqual({ supplier });
+    });
+
     it('applies a start-only range', async () => {
         await service.getAll({
             page: 1,

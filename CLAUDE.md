@@ -195,10 +195,33 @@ Rules:
   quantities; known latest costs fill untouched lines asynchronously.
 - References are `purchaseOrderReference` (`PO-` + last 8 of the id, upper
   case), shown on the PO page and in the default receipt description.
-  Restock History shows the linked PO (a link to it when the viewer may open
+  Receipts (Restock history before #580) shows the linked PO (a link to it when the viewer may open
   Purchase Orders) and filters by `purchaseOrder` (GetAll DTO /
   `RestockListQuery`, deep link `?purchaseOrder=` from "View receipts",
-  cleared by Clear Filters). `/purchase-orders?id=` opens one order.
+  cleared by Clear Filters). `/purchase-orders?id=` opens one order;
+  `&receive=1` also opens its Receive dialog when the order is open (the
+  flag is then dropped from the address). `GET /purchase-orders` takes
+  `open=true` (SENT or PARTIALLY_RECEIVED, #584) beside `status`/`supplier`.
+- Receive stock (`Restocks/Add`, #584, owner decision 2026-12-02): the
+  supplier comes first (`SupplierSelect` at the top, required); "Add item"
+  and scans are refused until it is chosen (low-stock handoff lines wait
+  for it, and Save asks for it). Once chosen, that supplier's open orders
+  are listed (one `?open=true&supplier=` read: reference, created, lines
+  outstanding) with "Receive this order" (`?id=&receive=1`); none, no list.
+  Otherwise lines are added ad hoc as before, "This is a new product"
+  included. Changing the supplier keeps the lines and asks first only when
+  lines exist and offered orders would disappear. The Save receipt dialog
+  names the supplier, keeps invoice/DR optional and makes Description
+  optional: empty sends `Delivery from <supplier>` (`restockDescription`;
+  the API still requires one).
+- Suppliers rows' ⋯ menu has View orders (`/purchase-orders?supplier=`)
+  and View receipts (`/restocks?supplier=`, `RestockListQuery.supplier`,
+  index `{supplier, createdAt}`), each with a deep-link note ("Showing
+  orders/receipts from <supplier>", the name from the loaded rows, else
+  looked up via `GET /suppliers`); Receipts' Clear Filters clears it, and
+  on Purchase orders the "All" chip does (re-picked too), in one load. Both
+  follow the address (another or no `?supplier=` replaces the filter). A
+  Save refused for a missing supplier focuses the supplier select.
 - A draft whose supplier is archived or that has archived products
   (`productActive: false` on the line) shows a warning in the list and the
   editor (`draftSendBlockers`); sending still refuses it. ₱0 expected cost
@@ -240,11 +263,20 @@ Rules:
 - A count contains at most 200 posting lines (including batches), so split larger
   scopes. Initial scope is active products: all, category or picked barcodes.
   Cancelled/approved counts retain their immutable snapshots and identities.
+- Counts screen (#585): a `PageCard` + `BaseTable` list (`useListPaging`/
+  `useListFetch`, inline error + Retry) with status chips like the PO list
+  and a `?status=` deep link (kept in step by the chips; "All" drops it).
+  The Stock corrections "New count" (`?new=1`) opens a `BaseModal` "New
+  count" with the scope form and the opening-reference text; no inline
+  form. The editor is headed "Stock count <REF>" (last 8, as adjustments
+  name it) with a `StatusBadge`, a muted meta line (created, by, scope) and
+  "Back to counts" in the page header.
 
 **Suppliers and latest-receipt costs** (#41)
 
 - ADMIN and RESTOCKER manage suppliers and receipt-cost defaults. Every new
-  restock requires an active supplier; invoice/DR number is optional. Existing
+  restock requires an active supplier (chosen first on Receive stock,
+  #584); invoice/DR number and description are optional in the UI. Existing
   receipts without supplier keep that unknown history. Archive referenced
   suppliers rather than deleting their receipt links.
 - Product `lastCost` is the last received line's integer-centavo unit cost per
@@ -296,7 +328,15 @@ Rules:
   its close conflicts. `reversal.payoutShift` records which shift paid.
 - An ADMIN can force-close an open shift with a count; the Z-read records
   the admin. Cashiers reopen their last Z-read from the seller dashboard;
-  admins see every shift on `/admin/shifts`. CSV and reports are #44.
+  admins see every shift on Sales › Shifts (`/admin/sales/shifts`). CSV and reports are #44.
+- Shifts tab (#586): `GET /shifts` takes `status`, `cashier` and
+  `dateFrom`/`dateTo` (store days of `openedAt`, `@IsNotBefore`; index
+  `{cashier, openedAt}`). A compact `FilterBar`: dates (`useDatePreset`),
+  Cashier in Filters, Clear Filters; status stays in the header. Deep
+  links `?status=` (Home's To do) and `?id=` (opens that shift). The
+  shift dialog's "View sales" opens Sales history `?shift=<id>` with the
+  note "Showing sales of <cashier>'s shift opened <date>" until Clear
+  Filters; ADMIN Sale details links its shift (cashier · opened).
 - A non-admin reads only their own sales in their current open shift
   (none without one; others 404), except that, with an open shift, a
   `saleNumber` search on `GET /sales` and `GET /sales/details/:id` also
@@ -399,12 +439,12 @@ requestId}`. A 5xx never carries details or internals.
   generated 200… range are refused.
 - A restock line needs exactly one of `newProduct` or `product`.
 - Scanners outside the register (#214, owner decisions 2026-11-10) are
-  keyboard wedges only, no camera. Products/Inventory searches: a
+  keyboard wedges only, no camera. The Catalogue search (#581): a
   barcode-shaped term (`isBarcode`, check digit not enforced) + Enter
   opens its exact product, archived too, via
   `GET /products/:EAN?includeArchived=true` (same roles; without the flag
-  an archived product is still refused) (Products: Edit for RESTOCKER/ADMIN, else
-  Stock history; Inventory: Stock history), else the normal search.
+  an archived product is still refused) (the product panel, #582), else
+  the normal search.
   Restock, adjustments, stock counts and the DRAFT PO editor capture scans
   page-wide with `useBarcodeCapture` (digits at most 200 ms apart + Enter,
   generous for slow Bluetooth wedges; not in
@@ -456,10 +496,21 @@ requestId}`. A 5xx never carries details or internals.
   tile and reorder list share this predicate; out-of-stock (`stock ≤ 0`) may overlap.
   Both ignore archived products and orphan inventory rows. Every dashboard role
   sees stock counts; only inventory roles can follow the list link.
+- Home's To do (#583) comes first: `GET /dashboard` adds
+  `countsAwaitingApproval` (SUBMITTED counts, ADMIN), `countsInProgress`
+  (OPEN, ADJUSTER/ADMIN), `purchaseOrdersAwaitingDelivery` (SENT +
+  PARTIALLY_RECEIVED) and `purchaseOrderDrafts` (RESTOCKER/ADMIN) and
+  `openShifts` (ADMIN), each `countDocuments` on a status index, absent
+  for other roles (`todoAccess`). One row per count above zero, linked
+  (`canOpenRoute`) to Counts/Purchase orders/Shifts `?status=` (PO
+  awaiting delivery links Sent); none: "Nothing waiting for you". Purchase
+  orders take `?status=` and keep it in step with the chips.
 - `GET /sales` takes `cashier` and `dateFrom`/`dateTo`. For ADMIN they filter
   everything. For anyone else they only narrow the own-open-shift scope, and
   naming another cashier returns nothing, except in a `saleNumber`
-  lookup within the 30-day reversal window (#526). Sales are indexed on `{createdAt}`,
+  lookup within the 30-day reversal window (#526). `shift` (#586) is
+  ADMIN only: from anyone else it returns nothing (owner decision
+  2026-12-02). Sales are indexed on `{createdAt}`,
   `{cashier, createdAt}` and `{shift, createdAt}`.
 - `startOfDayInZone` returns the first of two repeated midnights on a
   fall-back day (Amman 2021-10-29), searching back up to 3h.
@@ -698,7 +749,9 @@ requestId}`. A 5xx never carries details or internals.
 - Money is typed as text and parsed by `parsePesos`.
 - A restock unit cost may be ₱0 (`NUMERIC_LIMITS.UNIT_COST_MIN`, DTO and
   schemas alike), never negative; saving asks "Record at ₱0 cost?" naming
-  the ₱0 lines, and "Go back" keeps the drafts (#85).
+  the ₱0 lines, and "Go back" keeps the drafts (#85). On Receive stock it
+  is asked after the supplier check and before the Save receipt dialog
+  (#584).
 - `BaseInput` has `inheritAttrs: false`: attrs go on the `<input>`, class and
   style on the wrapper.
 - Dialog footers (#282): `BaseModal`'s footer is right-aligned
@@ -710,10 +763,22 @@ requestId}`. A 5xx never carries details or internals.
   footer above the buttons, height-capped so the body still scrolls
   (#321): Shift In/Out, Checkout, force-close, PO Receive and Pending
   offline cash sales use it. Field errors stay inline; toasts stay toasts.
-- Edit Product (#282) groups Details, Pricing (ADMIN only, the
-  latest-receipt summary beside the price) and Stock planning under a
-  header of barcode, unit badge (unit can't change) and status (display
-  only; Archive/Restore stays in the row menu). Client checks are inline
+- Product panel (#582): a Catalogue row click or a barcode + Enter opens
+  one large `ProductPanel` modal (name as title; barcode, unit badge,
+  status) with tabs Details, Stock history and, only for expiry-tracked
+  products, Batches (`ProductBatches`: `GET /inventories/batches?product=`,
+  the Expiring list's roles, no costs, 25 per page, Write off for
+  adjusters). It opens on Details for RESTOCKER/ADMIN, on Stock history
+  for anyone else (Details then read-only, no Save); the ⋯ menu has Stock
+  history (that tab) and Archive/Restore. Details stays mounted, so tab
+  switches keep its edits; closing with unsaved edits asks "Discard
+  changes?" (Keep editing returns to Details); a successful save closes
+  it. `EditProductDialog`/`StockHistory` take `embedded` for the panel.
+- Edit Product (#282, the panel's Details tab) groups Details, Pricing
+  (ADMIN only, the latest-receipt summary beside the price) and Stock
+  planning; the panel header shows barcode, unit badge (unit can't
+  change) and status (display only; Archive/Restore stays in the row
+  menu). Client checks are inline
   per field, and a taken name (`isDuplicateName` in `utils/api-error.ts`,
   shared with the Users editor) shows "A product with this name already
   exists" under the name; other failures are toasts. The expiry box is
@@ -741,6 +806,39 @@ requestId}`. A 5xx never carries details or internals.
 - In `BaseModal`, only the topmost modal answers Escape, and the scroll
   lock is ref-counted.
 
+**Admin sections** (#580, tracking #587, owner decisions 2026-12-02)
+
+- The admin sidebar has six entries and no group headings: Home
+  (Dashboard), Sales, Products, Purchasing, Stock corrections, Admin
+  (`router/sections.ts`, `ADMIN_SECTIONS`). An entry shows when the viewer
+  can open one of its tabs (`canOpenRoute`). The low-stock count badge
+  and its Retry line sit on Products; there is no Low Stock entry.
+- Each section is a parent route (`/admin/sales`, `/admin/products`,
+  `/admin/purchasing`, `/admin/stock-corrections`, `/admin/manage`)
+  rendering `views/User/SectionPage.vue`: the section h1, its header
+  actions, a `<nav aria-label="<Section> pages">` of real 44px tab links
+  (`aria-current="page"`, scrolling below `sm`, never a tablist; hidden
+  with one visible tab) and the tab. The bare path goes to the first tab
+  the viewer can open, query kept. Tabs keep their route names, titles
+  (browser tab) and summaries; a PageFrame inside a section (`IN_SECTION`)
+  shows no h1, only the summary, a title it passes (as an h2) and actions.
+- Tabs: Sales (Sales, Shifts, Reports); Products (Catalogue, Expiring,
+  Categories, #581); Purchasing (Purchase orders, Receipts, Suppliers); Stock
+  corrections (Counts, Adjustments); Admin (Users, Store settings, Audit
+  log). Add pages (`Products/Add`, `Restocks/Add`, `Adjustments/Add`) have
+  `meta.tab`: the parent tab shows as current, with a "Back to <tab>" link.
+- Header actions, per role: Add products; Receive stock, New purchase
+  order (`PurchaseOrders?new=1`); New count (`StockCounts?new=1`, focuses
+  the start form), Adjust stock. Tab pages don't repeat them. Labels:
+  "Receipts", "Receive stock", "Adjustments", "Products", "Add products".
+- Old addresses (`/admin/inventories`, `/admin/restocks`, `/admin/users`,
+  …, the old sales list `/admin/sales` → `/admin/sales/history`) redirect
+  with their query strings (`router.spec.ts`).
+- PR screenshots come from `scripts/screenshots.mjs` (root dev dependency
+  `playwright`, headless Chromium from `~/.cache/ms-playwright`, never
+  downloaded in CI; not a gate): `GPOS_USER`/`GPOS_PASSWORD` in the
+  environment, paths as arguments, 1440/768/375px by default.
+
 **List views** (#20)
 
 - Paged lists use `useListPaging`: a page change loads once, a page-size
@@ -752,9 +850,11 @@ requestId}`. A 5xx never carries details or internals.
 - Filter bars (#215): `FilterBar` is one inline, wrapping row: the search
   box with its Search button, the filters, then Clear Filters at the end
   (no Filters toggle, panel or chips). Clear is enabled only while a filter
-  is entered, applied, a date preset or a deep link (Restock `?source=` and
-  `?purchaseOrder=`, Adjustments `?source=`, Inventory `?lowStock=`,
-  `?outOfStock=` and `?expiring=`), and clears those too. A deep link shows
+  is entered, applied, a date preset or a deep link (Restock `?source=`,
+  `?purchaseOrder=`, `?supplier=` and `?details=`, Adjustments `?source=`
+  and `?details=` (#583: that one record, its details opened once it
+  loads), Catalogue `?lowStock=` and
+  `?outOfStock=`), and clears those too. A deep link shows
   a muted line above the table (`data-testid="deep-link-note"`), e.g.
   "Showing receipts for PO-…" (owner-default assumption, reversible).
   Purchase orders and Users have no Clear button. In the labelled row each
@@ -763,7 +863,10 @@ requestId}`. A 5xx never carries details or internals.
   (#261). Purchase orders filter status with `SegmentedFilter` chips (All ·
   Draft · Sent · Partially received · Received · Cancelled, labels from
   `STATUS_LABELS`, "All" is `''` and sends no status) inside the card,
-  with no FilterBar; a tap applies on page 1 with one load.
+  with no FilterBar; a tap applies on page 1 with one load. Stock counts
+  do the same (All · Open · Submitted · Approved · Cancelled, labels from
+  `STOCK_COUNT_STATUS`), plus `?status=` (#585). Draft pages' add-line
+  buttons: Add products "Add product", Adjust stock "Add line" (#585).
 - Compact filter rows (#254, owner decision 2026-11-11; supersedes #215's
   "no Filters toggle, panel or chips" on these screens): Sales, Adjustments,
   Restocks, Audit and Reports use `FilterBar compact`: one aligned row of
@@ -810,10 +913,13 @@ requestId}`. A 5xx never carries details or internals.
   nothing. Create validates name (trimmed), password and roles like
   `CreateFields`; a field's error clears when it is edited.
 - Dashboard recent activity is sorted on raw timestamps, then cut to 7.
+  A row links where the viewer may open the target (#583): a sale to
+  `SalesHistory?saleNumber=&details=1`, a restock to `Restocks?details=`,
+  an adjustment to `Adjustments?details=`.
 - Row actions (#311, owner decision 2026-11-12): a row with a destination
-  opens by BaseTable `row-click` / `@click:row` (Inventory → Stock history,
-  PO/Stock counts → the order/count, Suppliers/Categories/Users → Edit,
-  Products → Edit for editors else Stock history, Audit → the event); no
+  opens by BaseTable `row-click` / `@click:row` (PO/Stock counts → the
+  order/count, Suppliers/Categories/Users → Edit, Catalogue → the product
+  panel (#582), Audit → the event); no
   open-only column or button (`RowOpenButton` is gone). A row the viewer
   can't open isn't clickable (`rowClickable`), and its ⋯ menu shows the
   item disabled with a `reason`. Everything else is one ⋯ `RowActions`
@@ -836,8 +942,8 @@ requestId}`. A 5xx never carries details or internals.
   `inventory-help.ts`, `stock-count-help.ts`, `Reports/column-help.ts`,
   `views/User/list-help.ts`), built with `statusHelp`/`enumHelp` so a new
   value without a meaning fails to compile; `column-help.spec.ts` checks
-  the lists. Help hides with its column; Inventory's Stock also explains
-  the statuses shown under it below `sm`. Specs read header titles with
+  the lists. Help hides with its column; the Catalogue's Stock also
+  explains the status badge shown under it. Specs read header titles with
   `headerText` (`testing/form-dom.ts`).
 - Field help (#273): `BaseInput` takes `help` (and an optional
   `helpLabel`, default "About {label}"); the ⓘ sits after the label,
@@ -1015,8 +1121,10 @@ requestId}`. A 5xx never carries details or internals.
   and restock/PO receipts are unchanged.
   Sale Details has "View sale summary" (#417): `ReceiptModal review` from
   the server sale and lines (`saleSummaryReceipt`), offline number, Close.
-- The Roles page is built from contracts `PERMISSIONS`; `role-permissions`
-  (API) and `role-pages` (client) specs keep it in step.
+- The role guide is built from contracts `PERMISSIONS`; `role-permissions`
+  (API) and `role-pages` (client) specs keep it in step. Since #580 it is
+  the "What each role can do" dialog on Users (`Roles/RoleGuide.vue`); the
+  `Roles` route name redirects to Users with `?roles=1`, which opens it.
 - Denominations are unchanged. Shift In refuses a ₱0/empty float with an
   inline reason. `BillCountInput` counts on input, flags bad entries inline
   and reports them via `v-model:invalid`. Only its count fields are Tab
@@ -1072,7 +1180,9 @@ requestId}`. A 5xx never carries details or internals.
 - Every register button and field is at least 44px (`min-h-11 min-w-11` or
   `w-11 h-11`), including the scan box's Clear, Enter / Scan
   and `BaseModal`'s header close (×) in every dialog (#89); so
-  are the admin app bar's Add Product/Restock/Adjust, the `UserProfileMenu`
+  are the admin app bar's Add Product/Restock/Adjust Stock (kept in #580,
+  pointing at `Products/Add`, `Restocks/Add`, `Adjustments/Add`), the
+  section tabs and header actions, the `UserProfileMenu`
   bar and rail (`icon`) triggers, the seller sidebar links, and the Cash
   In/Drop quick amounts (two columns below `sm`, four from `sm`) (#107).
   Below `sm` the admin bar tightens its padding and gaps to fit at 320px. The
@@ -1374,7 +1484,7 @@ on upstream fixes).
 **Reorder planning** (#40)
 
 - UI wording (#274, owner decision 2026-11-11): `reorderLevel` is shown as
-  "Low stock at" (Inventory column, Stock history tile, Edit Product, ⓘ
+  "Low stock at" (Catalogue column, Stock history tile, Edit Product, ⓘ
   "About low stock at"), `reorderQuantity` as "Restock amount"; prose says
   "low stock level" (Settings: "Default low stock level for new products").
   API, wire and code names are unchanged. `low-stock-wording.spec.ts`
@@ -1388,12 +1498,20 @@ on upstream fixes).
 - Low-stock list includes zero/negative levels and sorts by displayed-unit
   shortfall descending, then product name and row id. Paging preserves that order.
   Dashboard counts, sidebar badge and list use the same per-product thresholds.
-- Inventory list (#445): `GET /inventories` `status` (active default,
-  archived, all), a "Product status" SegmentedFilter like Products (#38),
-  in Clear Filters; archived rows show an "Archived" badge in the Product
-  cell. Under Archived the Low/Out of stock options are disabled with a
-  visible reason (active only); picking Archived resets them to All in one
-  load. An archived scan switches to All (#444).
+- Catalogue (#581, replacing Product list + Inventory): the Products
+  section's first tab (route `Products`, `/admin/products/list`), one
+  `GET /inventories` request per load (every product gets an inventory row
+  at creation). Columns Product (+ EAN, Archived badge), Category, Stock
+  (status badge under it), Low stock at, Price, Latest cost / margin
+  estimate (ADMIN only, `ProductCostSummary`), Actions. One FilterBar:
+  search (name or barcode), Stock status (All · Low · Out), Product status
+  (#445: `status` active default/archived/all; Archived disables Low/Out
+  with a visible reason and resets them to All in one load; an archived
+  scan switches to All, #444) and Category (`GET /inventories` `category`,
+  matched on the joined product). The old `Inventories` route name
+  redirects to `Products` with its query (`?expiring=true` to the Expiring
+  tab, `ProductsExpiring`, `/admin/products/expiring`, which holds
+  `InventoryBatches` unchanged); the dashboard tiles link there.
 - Restock listed items transfers the current page into an unsaved draft with the
   configured quantities. It never reserves/writes stock and cannot replace an
   existing draft silently. Handoff is in memory, consumed once and cleared on
@@ -1445,9 +1563,10 @@ on upstream fixes).
 - Inventory roles see quantities and permitted source links, never procurement costs
   or unrestricted sales finances. Integrity compares ledger sum to inventory in one
   snapshot and reports discrepancies without changing either side.
-- Stock history header (#258): tiles for Current stock (the integrity
-  check's server `stock`, never the row's), Low stock at and EAN (Inventory
-  and Products pass the same `ean`/`reorderLevel` props), then a Ledger badge:
+- Stock history header (#258, the product panel's Stock history tab,
+  #582): tiles for Current stock (the integrity
+  check's server `stock`, never the row's), Low stock at and EAN (the Catalogue
+  passes the same `ean`/`reorderLevel` props), then a Ledger badge:
   "Reconciled", "Mismatch" (both figures and "Investigate before posting
   more stock", `role=alert`) or "Unavailable" with "Retry check" (stock
   tile "—"). Integrity loads once on open, apart from the movements page, so

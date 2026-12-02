@@ -521,6 +521,50 @@ describe('Shift routes (e2e)', () => {
             }
         });
 
+        it('filters the list by cashier for an ADMIN (#586)', async () => {
+            const ana = caller(Role.Seller);
+            const ben = caller(Role.Seller);
+            const shift = await open(ana);
+            await open(ben);
+
+            const res = await harness.call(
+                caller(Role.Admin),
+                'GET',
+                `/shifts?page=1&limit=10&cashier=${ana.userId}`,
+            );
+
+            expect(res.status).toBe(200);
+            expect(await res.json()).toMatchObject({
+                totalItems: 1,
+                data: [{ _id: shift._id }],
+            });
+        });
+
+        it('validates the list filters: a reversed range, a bad day or cashier is 400 (#586)', async () => {
+            for (const query of [
+                'dateFrom=2026-11-10&dateTo=2026-11-09',
+                'dateFrom=2026-13-01',
+                'cashier=not-an-id',
+            ]) {
+                const res = await harness.call(
+                    caller(Role.Admin),
+                    'GET',
+                    `/shifts?page=1&limit=10&${query}`,
+                );
+                expect(res.status).toBe(400);
+            }
+        });
+
+        it('keeps the filtered list ADMIN only (#586)', async () => {
+            const seller = caller(Role.Seller);
+            const res = await harness.call(
+                seller,
+                'GET',
+                `/shifts?page=1&limit=10&cashier=${seller.userId}`,
+            );
+            expect(res.status).toBe(403);
+        });
+
         it('rejects a malformed shift id with 400', async () => {
             const res = await harness.call(
                 caller(Role.Admin),

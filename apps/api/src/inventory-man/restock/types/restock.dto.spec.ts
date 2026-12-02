@@ -140,3 +140,17 @@ describe('GetAllDto purchase-order filter (#123)', () => {
         expect(await errors('nope')).toHaveLength(1);
     });
 });
+
+describe('GetAllDto supplier filter (#584)', () => {
+    it('accepts an id and refuses anything else', async () => {
+        const errors = async (supplier: unknown) =>
+            (
+                await validate(
+                    plainToInstance(GetAllDto, { page: 1, limit: 5, supplier }),
+                )
+            ).filter((e) => e.property === 'supplier');
+        expect(await errors(undefined)).toHaveLength(0);
+        expect(await errors('507f1f77bcf86cd799439011')).toHaveLength(0);
+        expect(await errors('nope')).toHaveLength(1);
+    });
+});

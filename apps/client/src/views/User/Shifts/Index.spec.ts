@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { inFooter } from '@/testing/form-dom';
+import { inFooter, openDates, openMoreFilters } from '@/testing/form-dom';
 import { type App, createApp, nextTick } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import {
@@ -12,6 +12,15 @@ import ShiftsIndex from './Index.vue';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock('@/axios', () => ({ default: api }));
+const router = vi.hoisted(() => ({
+    query: {} as Record<string, string>,
+    push: vi.fn(),
+    replace: vi.fn(),
+}));
+vi.mock('vue-router', () => ({
+    useRouter: () => ({ push: router.push, replace: router.replace }),
+    useRoute: () => ({ query: router.query }),
+}));
 
 const OPEN_SHIFT: ShiftListItem = {
     _id: 'shift1',
@@ -34,6 +43,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+    router.query = {};
+    router.push.mockReset();
+    router.replace.mockReset();
     app?.unmount();
     app = null;
     document.body.innerHTML = '';
@@ -252,5 +264,112 @@ describe('Shifts table design (#243)', () => {
         expect(document.body.textContent).toContain(
             'Press Enter to open the shift report',
         );
+    });
+});
+
+describe('Shifts filters and links (#586)', () => {
+    const ID = 'ab'.repeat(12);
+    const CLOSED_SHIFT: ShiftListItem = {
+        ...OPEN_SHIFT,
+        _id: ID,
+        status: ShiftStatus.CLOSED,
+    };
+
+    function serve() {
+        api.get.mockImplementation((url: string) => {
+            if (url === '/users')
+                return Promise.resolve({
+                    data: { data: [{ _id: 'u1', name: 'ana' }], totalItems: 1 },
+                });
+            if (url === '/settings/today')
+                return Promise.resolve({
+                    data: { today: '2026-11-10', timezone: 'Asia/Manila' },
+                });
+            if (url === `/shifts/${ID}`)
+                return Promise.resolve({ data: CLOSED_SHIFT });
+            if (url === '/shifts')
+                return Promise.resolve({
+                    data: { data: [OPEN_SHIFT], totalItems: 1 },
+                });
+            return Promise.resolve({ data: { data: [], totalItems: 0 } });
+        });
+    }
+
+    async function mount() {
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        app = createApp(ShiftsIndex);
+        app.use(createPinia());
+        app.mount(host);
+        await flush();
+        return host;
+    }
+
+    const params = () =>
+        (
+            api.get.mock.calls
+                .filter(([url]) => url === '/shifts')
+                .slice(-1)[0] as [string, { params: object }]
+        )[1].params;
+    const button = (text: string) =>
+        [...document.querySelectorAll('button')].find(
+            (b) => b.textContent?.trim() === text,
+        );
+
+    it('filters by date preset and cashier; Clear Filters resets both', async () => {
+        serve();
+        await mount();
+        expect(button('Clear Filters')?.disabled).toBe(true);
+        await openDates();
+        const preset =
+            document.querySelector<HTMLSelectElement>('#shifts-preset')!;
+        preset.value = 'Today';
+        preset.dispatchEvent(new Event('change'));
+        await flush();
+        expect(params()).toEqual({
+            page: 1,
+            limit: 10,
+            dateFrom: '2026-11-10',
+            dateTo: '2026-11-10',
+        });
+        await openMoreFilters();
+        const cashier =
+            document.querySelector<HTMLSelectElement>('#shifts-cashier')!;
+        cashier.value = 'u1';
+        cashier.dispatchEvent(new Event('change'));
+        await flush();
+        expect(params()).toMatchObject({ cashier: 'u1', page: 1 });
+        button('Clear Filters')!.click();
+        await flush();
+        expect(params()).toEqual({ page: 1, limit: 10 });
+    });
+
+    it('applies ?status= from a link, cleared by Clear Filters', async () => {
+        router.query = { status: ShiftStatus.OPEN };
+        serve();
+        await mount();
+        expect(params()).toMatchObject({ status: ShiftStatus.OPEN });
+        expect(button('Clear Filters')?.disabled).toBe(false);
+        button('Clear Filters')!.click();
+        await flush();
+        expect(params()).not.toHaveProperty('status');
+        expect(router.replace).toHaveBeenCalledWith({ query: {} });
+    });
+
+    it('opens ?id= in its dialog, whose View sales opens Sales history', async () => {
+        router.query = { id: ID };
+        serve();
+        await mount();
+        expect(api.get).toHaveBeenCalledWith(`/shifts/${ID}`);
+        const view = document.querySelector<HTMLButtonElement>(
+            '[data-testid="shift-view-sales"]',
+        )!;
+        expect(view.textContent?.trim()).toBe('View sales');
+        view.click();
+        await flush();
+        expect(router.push).toHaveBeenCalledWith({
+            name: 'SalesHistory',
+            query: { shift: ID },
+        });
     });
 });

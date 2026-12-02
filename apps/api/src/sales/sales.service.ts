@@ -122,7 +122,12 @@ export function salesListFilter(
     scope: SaleScope,
     dto: Pick<
         GetAllDto,
-        'cashier' | 'dateFrom' | 'dateTo' | 'paymentType' | 'saleNumber'
+        | 'cashier'
+        | 'shift'
+        | 'dateFrom'
+        | 'dateTo'
+        | 'paymentType'
+        | 'saleNumber'
     >,
     timeZone: string,
 ): Record<string, unknown> | null {
@@ -132,6 +137,12 @@ export function salesListFilter(
         const cashier = new Types.ObjectId(dto.cashier);
         if (scope.cashier && !scope.cashier.equals(cashier)) return null;
         filter.cashier = cashier;
+    }
+
+    if (dto.shift) {
+        const shift = new Types.ObjectId(dto.shift);
+        if (scope.shift && !scope.shift.equals(shift)) return null;
+        filter.shift = shift;
     }
 
     if (dto.paymentType) filter.paymentType = dto.paymentType;
@@ -209,6 +220,9 @@ export class SalesService {
 
         const skip = (page - 1) * limit;
         const isAdmin = user.roles.includes(Role.Admin);
+        // The `shift` filter is ADMIN only (#586, owner decision
+        // 2026-12-02): from anyone else it returns nothing.
+        if (!isAdmin && dto.shift) return { data: [], totalItems: 0 };
         const scope = await this.scopeFor(user);
         if (!scope) return { data: [], totalItems: 0 };
 

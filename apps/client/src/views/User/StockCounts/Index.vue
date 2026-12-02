@@ -1,117 +1,105 @@
 <template>
-    <PageFrame>
+    <PageFrame :breadcrumbs="breadcrumbs" :title="pageTitle">
+        <template v-if="selected" #badge>
+            <StatusBadge
+                :status="selected.status"
+                :map="STOCK_COUNT_STATUS"
+                data-testid="count-title-status"
+            />
+        </template>
+        <template v-if="selected" #actions>
+            <BaseButton
+                size="sm"
+                variant="outline"
+                :disabled="busy"
+                @click="back"
+                >Back to counts</BaseButton
+            >
+        </template>
         <div class="space-y-4">
             <p v-if="error" role="alert" class="text-danger-fg">
                 {{ error }}
                 <BaseButton :disabled="busy" @click="retry">Reload</BaseButton>
             </p>
-            <p v-if="validation" role="alert" class="text-danger-fg">
+            <p
+                v-if="validation && !newOpen"
+                role="alert"
+                class="text-danger-fg"
+            >
                 {{ validation }}
             </p>
-            <template v-if="!selected">
-                <form
-                    class="flex flex-wrap items-end gap-3"
-                    @submit.prevent="create"
-                >
-                    <BaseSelect
-                        class="w-56"
-                        label="Count scope"
-                        :model-value="scope"
-                        :options="scopeOptions"
-                        :disabled="busy"
-                        @update:model-value="setScope"
+            <PageCard v-if="!selected">
+                <div class="space-y-4 p-5">
+                    <SegmentedFilter
+                        v-model="statusFilter"
+                        label="Status"
+                        :options="statusOptions"
+                        @update:model-value="applyStatus"
                     />
-                    <BaseSelect
-                        v-if="scope === 'category'"
-                        v-model="category"
-                        class="w-56"
-                        label="Category"
-                        :options="categoryOptions"
-                        :disabled="busy"
-                    />
-                    <BaseInput
-                        v-if="scope === 'products'"
-                        v-model="pickedCodes"
-                        label="Barcodes (comma or space separated)"
-                        :disabled="busy"
-                    />
-                    <BaseButton type="submit" :disabled="busy"
-                        >Start count</BaseButton
+                    <BaseTable
+                        v-model:page="page"
+                        v-model:items-per-page="limit"
+                        :headers="listHeaders"
+                        :items="listRows"
+                        :loading="listLoading"
+                        :error="listError"
+                        :items-length="total"
+                        :row-click="!busy"
+                        row-hint="Press Enter to open the count"
+                        @click:row="(item) => load(item._id)"
+                        @retry="loadList"
                     >
-                </form>
-                <p v-if="categoryError" role="alert">
-                    {{ categoryError }}
-                    <BaseButton @click="refreshCategories"
-                        >Retry categories</BaseButton
-                    >
-                </p>
-                <p class="text-sm text-muted">
-                    Count at the opening reference time. Sales, deliveries,
-                    returns and adjustments after that reference are preserved
-                    when approved. If your shelf count already includes those
-                    movements, start a fresh count at a quiet reference point.
-                </p>
-                <p v-if="busy && !(listLoading && !rows.length)">Loading…</p>
-                <BaseTable
-                    :headers="listHeaders"
-                    :items="listRows"
-                    :loading="listLoading && !rows.length"
-                    :row-click="!busy"
-                    row-hint="Press Enter to open the count"
-                    @click:row="(item) => load(item._id)"
-                >
-                    <template #cell-createdAt="{ item }">
-                        {{ formatStoreDateTime(item.createdAt) }}
-                    </template>
-                    <template #cell-status="{ item }">
-                        <StatusBadge
-                            :status="item.status"
-                            :map="STOCK_COUNT_STATUS"
-                            data-testid="count-status"
-                        />
-                    </template>
-                    <template #cell-lines="{ item }">
-                        {{ item.lines.length }}
-                    </template>
-                    <template #empty>
-                        <!-- A failed load shows the Reload banner, never "none" (#18). -->
-                        <p v-if="error" class="py-6 text-center text-muted">
-                            Stock counts could not be loaded.
-                        </p>
-                        <EmptyState
-                            v-else
-                            title="No stock counts yet"
-                            hint="Start a count to compare shelves with recorded stock."
-                        >
-                            <template #icon
-                                ><ClipboardList :size="24"
-                            /></template>
-                        </EmptyState>
-                    </template>
-                </BaseTable>
-                <div class="flex items-center gap-3">
-                    <BaseButton
-                        :disabled="busy || page === 1"
-                        @click="changePage(-1)"
-                        >Previous</BaseButton
-                    ><span>Page {{ page }}</span
-                    ><BaseButton
-                        :disabled="busy || page * 20 >= total"
-                        @click="changePage(1)"
-                        >Next</BaseButton
-                    >
+                        <template #cell-reference="{ item }">
+                            {{ countReference(item._id) }}
+                        </template>
+                        <template #cell-createdAt="{ item }">
+                            {{ formatStoreDateTime(item.createdAt) }}
+                        </template>
+                        <template #cell-status="{ item }">
+                            <StatusBadge
+                                :status="item.status"
+                                :map="STOCK_COUNT_STATUS"
+                                data-testid="count-status"
+                            />
+                        </template>
+                        <template #cell-lines="{ item }">
+                            {{ item.lines.length }}
+                        </template>
+                        <template #empty>
+                            <EmptyState
+                                :title="
+                                    applied.status
+                                        ? 'No stock counts with this status'
+                                        : 'No stock counts yet'
+                                "
+                                :hint="
+                                    applied.status
+                                        ? undefined
+                                        : 'Use New count to compare shelves with recorded stock.'
+                                "
+                            >
+                                <template #icon
+                                    ><ClipboardList :size="24"
+                                /></template>
+                            </EmptyState>
+                        </template>
+                    </BaseTable>
                 </div>
-            </template>
+            </PageCard>
             <template v-else>
-                <div class="flex flex-wrap items-center gap-3">
-                    <BaseButton :disabled="busy" variant="outline" @click="back"
-                        >Back to counts</BaseButton
-                    ><strong>{{ selected.status }}</strong
-                    ><span class="text-sm"
-                        >Reference:
-                        {{ formatStoreDateTime(selected.createdAt) }}</span
-                    >
-                </div>
+                <ul
+                    class="flex flex-wrap items-center text-sm text-muted"
+                    data-testid="details-meta"
+                >
+                    <li :class="META_ITEM">
+                        Created
+                        {{ formatStoreDateTime(selected.createdAt) }}
+                    </li>
+                    <li v-if="selected.createdBy" :class="META_ITEM">
+                        by {{ selected.createdBy.name }}
+                    </li>
+                    <li :class="META_ITEM">{{ scopeText(selected) }}</li>
+                </ul>
                 <p class="text-sm text-muted">
                     The adjustment is counted quantity minus opening expected
                     quantity. Later stock movements remain. Blank means not
@@ -208,13 +196,69 @@
                     >
                     <a
                         v-if="selected.adjustment"
-                        href="/admin/adjustments"
+                        href="/admin/stock-corrections/adjustments"
                         class="min-h-11 p-2 text-leaf-700 underline"
-                        >View adjustment history</a
+                        >View adjustments</a
                     >
                 </div>
             </template>
         </div>
+        <BaseModal
+            v-model="newOpen"
+            title="New count"
+            :error="newOpen ? validation : ''"
+            error-testid="new-count-error"
+        >
+            <form
+                id="new-count-form"
+                class="space-y-3"
+                @submit.prevent="create"
+            >
+                <BaseSelect
+                    label="Count scope"
+                    :model-value="scope"
+                    :options="scopeOptions"
+                    :disabled="busy"
+                    @update:model-value="setScope"
+                />
+                <BaseSelect
+                    v-if="scope === 'category'"
+                    v-model="category"
+                    label="Category"
+                    :options="categoryOptions"
+                    :disabled="busy"
+                />
+                <BaseInput
+                    v-if="scope === 'products'"
+                    v-model="pickedCodes"
+                    label="Barcodes (comma or space separated)"
+                    :disabled="busy"
+                />
+                <p v-if="categoryError" role="alert">
+                    {{ categoryError }}
+                    <BaseButton @click="refreshCategories"
+                        >Retry categories</BaseButton
+                    >
+                </p>
+                <p class="text-sm text-muted">
+                    Count at the opening reference time. Sales, deliveries,
+                    returns and adjustments after that reference are preserved
+                    when approved. If your shelf count already includes those
+                    movements, start a fresh count at a quiet reference point.
+                </p>
+            </form>
+            <template #footer>
+                <BaseButton
+                    variant="outline"
+                    :disabled="busy"
+                    @click="newOpen = false"
+                    >Cancel</BaseButton
+                >
+                <BaseButton type="submit" form="new-count-form" :disabled="busy"
+                    >Start count</BaseButton
+                >
+            </template>
+        </BaseModal>
         <ConfirmDialog :request="request" @answer="answer" />
         <ManagerOverrideDialog
             :model-value="isApprovalOpen"
@@ -255,6 +299,17 @@ import EmptyState from '@/components/ui/EmptyState.vue';
 import type { TableHeader } from '@/components/ui/types';
 import { ClipboardList } from '@lucide/vue';
 import PageFrame from '@/components/ui/PageFrame.vue';
+import PageCard from '@/components/ui/PageCard.vue';
+import BaseModal from '@/components/ui/BaseModal.vue';
+import SegmentedFilter from '@/components/ui/SegmentedFilter.vue';
+import type { Breadcrumb } from '@/components/ui/page-primitives';
+import { META_ITEM } from '@/components/User/details-meta';
+import { stockCountLabel } from '@/components/User/Adjustments/stock-count-ref';
+import {
+    useAppliedFilters,
+    useListFetch,
+    useListPaging,
+} from '@/composables/useListFetch';
 import BaseButton from '@/components/ui/BaseButton.vue';
 import BaseInput from '@/components/ui/BaseInput.vue';
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue';
@@ -287,10 +342,9 @@ const {
 const rows = ref<StockCountView[]>([]),
     selected = ref<StockCountView | null>(null),
     entries = ref<Record<string, string>>({});
-const page = ref(1),
-    total = ref(0),
+const total = ref(0),
+    newOpen = ref(false),
     busy = ref(false),
-    listLoading = ref(false),
     dirty = ref(false),
     error = ref(''),
     validation = ref('');
@@ -316,6 +370,7 @@ const categoryOptions = computed(() => [
     ...categories.value.map((row) => ({ label: row.name, value: row._id })),
 ]);
 const listHeaders: TableHeader[] = [
+    { key: 'reference', title: 'Count' },
     { key: 'createdAt', title: 'Opened' },
     { key: 'status', title: 'Status', help: STOCK_COUNT_HELP.status },
     {
@@ -424,6 +479,11 @@ async function run(
     } catch (cause) {
         if (!live(turn, owner)) return;
         const text = apiErrorText(cause, 'Stock count could not be updated.');
+        // A refused Start count stays in the dialog's error row (#282, #321).
+        if (kind === 'action' && newOpen.value) {
+            validation.value = text;
+            return;
+        }
         if (kind === 'action') uiStore.queueMessage(Color.ERROR, text);
         if (kind === 'load' || apiErrorCode(cause) === ErrorCode.CONFLICT)
             error.value = text;
@@ -431,27 +491,109 @@ async function run(
         if (live(turn, owner)) busy.value = false;
     }
 }
-async function refresh() {
-    if (busy.value) return;
-    listLoading.value = true;
-    try {
-        await refreshList();
-    } finally {
-        listLoading.value = false;
-    }
+// The list (#585): BaseTable's pager, a status filter and inline Retry.
+// '' is "All" (SegmentedFilter has no null) and sends no status.
+const statusFilter = ref<StockCountStatus | ''>(statusFromQuery());
+const statusOptions = [
+    { label: 'All', value: '' as const },
+    ...Object.values(StockCountStatus).map((value) => ({
+        label: STOCK_COUNT_STATUS[value].label,
+        value,
+    })),
+];
+function statusFromQuery(): StockCountStatus | '' {
+    const value = router.currentRoute?.value.query.status;
+    return Object.values(StockCountStatus).find((s) => s === value) ?? '';
 }
-async function refreshList() {
-    await run(async (turn, owner) => {
-        const { data } = await api.get<Paginated<StockCountView>>(
-            '/stock-counts',
-            { params: { page: page.value, limit: 20 } },
-        );
-        if (live(turn, owner)) {
-            rows.value = data.data;
-            total.value = data.totalItems;
+const { page, limit, search } = useListPaging(() => loadList(), 10);
+const { applied, apply } = useAppliedFilters(
+    () => ({ status: statusFilter.value }),
+    search,
+);
+const {
+    loading: listLoading,
+    error: listError,
+    load: loadList,
+} = useListFetch(
+    () =>
+        api.get<Paginated<StockCountView>>('/stock-counts', {
+            params: {
+                page: page.value,
+                limit: limit.value,
+                ...(applied.value.status && { status: applied.value.status }),
+            },
+        }),
+    (result) => {
+        rows.value = result.data.data;
+        total.value = result.data.totalItems;
+    },
+    'Stock counts could not be loaded.',
+);
+/** A chip applies on page 1 with one load and keeps `?status=` in step. */
+function applyStatus() {
+    const query = { ...(router.currentRoute?.value.query ?? {}) };
+    if (statusFilter.value) query.status = statusFilter.value;
+    else delete query.status;
+    void router.replace({ query });
+    apply();
+}
+// A `?status=` link arriving while the page is open (Home's To do, #583).
+watch(
+    () => router.currentRoute?.value.query.status,
+    async () => {
+        const next = statusFromQuery();
+        if (selected.value) {
+            // Leave the open count first, asking about unsaved entries.
+            if (busy.value || !(await discardLocal())) {
+                // Declined: the address names the count still shown.
+                const query = { ...(router.currentRoute?.value.query ?? {}) };
+                delete query.status;
+                if (selected.value)
+                    void router.replace({
+                        query: { ...query, source: selected.value._id },
+                    });
+                return;
+            }
+            selected.value = null;
+            dirty.value = false;
+            statusFilter.value = next;
+            apply();
+            return;
         }
-    }, 'load');
+        if (next === applied.value.status) return;
+        statusFilter.value = next;
+        apply();
+    },
+);
+async function refresh() {
+    await loadList();
 }
+/** "Stock count 1A2B3C4D" (last 8 of the id), as adjustments name it. */
+function countReference(countId: string): string {
+    return stockCountLabel(`stock count ${countId}`);
+}
+function scopeText(count: StockCountView): string {
+    if (count.scope === 'all') return 'All active products';
+    if (count.scope === 'category') {
+        const name = categories.value.find(
+            (row) => row._id === count.category,
+        )?.name;
+        // Categories failed or are still loading: say so, no guessed name.
+        return name ? `Category: ${name}` : 'Category (name unavailable)';
+    }
+    return 'Picked barcodes';
+}
+const breadcrumbs = computed<Breadcrumb[] | undefined>(() =>
+    selected.value
+        ? [
+              { label: 'Stock counts' },
+              { label: countReference(selected.value._id) },
+          ]
+        : undefined,
+);
+const pageTitle = computed(() =>
+    selected.value ? countReference(selected.value._id) : undefined,
+);
 async function load(id: string) {
     await run(async (turn, owner) => {
         const { data } = await api.get<StockCountView>(`/stock-counts/${id}`);
@@ -464,10 +606,6 @@ async function retry() {
         if (!(await discardLocal())) return;
         await load(selected.value._id);
     } else await refresh();
-}
-async function changePage(change: number) {
-    page.value += change;
-    await refresh();
 }
 async function create() {
     await run(async (turn, owner) => {
@@ -498,7 +636,9 @@ async function create() {
             body.products = products;
         }
         const { data } = await api.post<StockCountView>('/stock-counts', body);
-        if (live(turn, owner)) accept(data);
+        if (!live(turn, owner)) return;
+        newOpen.value = false;
+        accept(data);
     });
 }
 function patches(): SaveStockCountRequest | null {
@@ -714,12 +854,37 @@ const unload = (event: BeforeUnloadEvent) => {
         event.returnValue = '';
     }
 };
+// The Stock corrections section's "New count" (#580) arrives as `?new=1`:
+// back to the list (asking about unsaved entries), then the New count
+// dialog (#585), and the address without it.
+async function newFromQuery(flag: unknown) {
+    if (flag !== '1') return;
+    const query = { ...(router.currentRoute?.value.query ?? {}) };
+    delete query.new;
+    void router.replace({ query });
+    if (selected.value) {
+        await back();
+        if (selected.value) {
+            // Declined: the open count stays, addressed as its deep link
+            // (`?source=`), so a reload opens it again.
+            void router.replace({
+                query: { ...query, source: selected.value._id },
+            });
+            return;
+        }
+    }
+    if (selected.value) return;
+    validation.value = '';
+    newOpen.value = true;
+}
+watch(() => router.currentRoute?.value.query.new, newFromQuery);
 onMounted(() => {
     window.addEventListener('beforeunload', unload);
     const source = router.currentRoute?.value.query.source;
     if (typeof source === 'string' && /^[a-f0-9]{24}$/i.test(source))
         void load(source);
     else void refresh();
+    void newFromQuery(router.currentRoute?.value.query.new);
 });
 onBeforeUnmount(() => {
     generation++;

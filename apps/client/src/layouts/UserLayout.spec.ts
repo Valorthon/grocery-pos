@@ -12,6 +12,7 @@ import { stubMatchMedia } from '@/testing/match-media';
 import { anyModalOpen } from '@/components/ui/modal-stack';
 import { clickLink, NEW_TAB_CLICKS } from '@/testing/link-click';
 import UserLayout from './UserLayout.vue';
+import { ADMIN_SECTIONS } from '@/router/sections';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock('@/axios', () => ({ default: api }));
@@ -20,28 +21,32 @@ const Stub = defineComponent({
     render: () => h('input', { 'data-testid': 'page-field' }),
 });
 
-/** Every page the admin sidebar and app bar link to. */
-const PAGES = [
-    ['', 'Dashboard'],
-    ['settings', 'Settings'],
-    ['audit', 'AuditLog'],
-    ['reports', 'Reports'],
-    ['sales', 'SalesHistory'],
-    ['shifts', 'Shifts'],
-    ['suppliers', 'Suppliers'],
-    ['purchase-orders', 'PurchaseOrders'],
-    ['categories', 'Categories'],
-    ['stock-counts', 'StockCounts'],
-    ['products', 'Products'],
-    ['products/add', 'Products/Add'],
-    ['inventories', 'Inventories'],
-    ['restocks', 'Restocks'],
-    ['restocks/add', 'Restocks/Add'],
-    ['adjustments', 'Adjustments'],
-    ['adjustments/add', 'Adjustments/Add'],
-    ['users', 'Users'],
-    ['roles', 'Roles'],
-] as const;
+const { default: realRouter } = await import('@/router');
+
+/**
+ * Every admin page, at its real path with its real meta (section, tab,
+ * roles: the sidebar decides by them, #580), plus each bare section path
+ * going to its first tab.
+ */
+const PAGES = realRouter
+    .getRoutes()
+    .filter(
+        (r) =>
+            r.name &&
+            !r.redirect &&
+            r.children.length === 0 &&
+            r.path.startsWith('/admin'),
+    )
+    .map((r) => ({
+        path: r.path,
+        name: r.name!,
+        meta: { ...realRouter.resolve({ name: r.name! }).meta },
+        component: Stub,
+    }));
+const SECTION_HOMES = ADMIN_SECTIONS.map((section) => ({
+    path: section.path,
+    redirect: { name: section.tabs[0].name },
+}));
 
 let app: App | null = null;
 let pinia: Pinia;
@@ -61,11 +66,7 @@ async function mountAt(path: string) {
             {
                 path: '/admin',
                 component: UserLayout,
-                children: PAGES.map(([p, name]) => ({
-                    path: p,
-                    name,
-                    component: Stub,
-                })),
+                children: [...PAGES, ...SECTION_HOMES],
             },
             // Another layout (e.g. the seller's), reached by Back.
             {
@@ -152,67 +153,7 @@ afterEach(() => {
     localStorage.clear();
 });
 
-describe('UserLayout sidebar section headings (#143)', () => {
-    beforeEach(() => {
-        media = stubMatchMedia(true);
-    });
-    const headings = () =>
-        [...sidebar().querySelectorAll('nav > div.uppercase')].map((d) =>
-            d.textContent?.trim(),
-        );
-
-    it('shows no heading over a section with no item for the user', async () => {
-        localStorage.setItem(
-            'user',
-            JSON.stringify({
-                userId: 'r1',
-                username: 'stock',
-                roles: [Role.Restocker],
-            }),
-        );
-        await mountAt('/admin/products');
-        expect(headings()).toEqual(['Overview', 'Stock', 'Purchasing']);
-    });
-
-    it('keeps the Admin heading for an admin', async () => {
-        await mountAt('/admin/products');
-        expect(headings()).toContain('Admin');
-    });
-
-    it('groups the entries by task, in order (#160)', async () => {
-        await mountAt('/admin/products');
-        expect(headings()).toEqual([
-            'Overview',
-            'Sales',
-            'Stock',
-            'Purchasing',
-            'Admin',
-        ]);
-        const groups: string[][] = [];
-        for (const el of sidebar().querySelector('nav')!.children) {
-            if (el.tagName === 'DIV') groups.push([]);
-            else if ((el as HTMLElement).style.display !== 'none')
-                groups[groups.length - 1].push(
-                    el.textContent!.replace(/\d+|\?/g, '').trim(),
-                );
-        }
-        expect(groups).toEqual([
-            ['Dashboard'],
-            ['Sales History', 'Shifts', 'Sales Reports'],
-            [
-                'Product List',
-                'Inventory',
-                'Low Stock',
-                'Stock Counts',
-                'Adjustment History',
-            ],
-            ['Purchase Orders', 'Restock History', 'Suppliers', 'Categories'],
-            ['Users', 'Roles', 'Audit Log', 'Store Settings'],
-        ]);
-    });
-});
-
-describe('UserLayout sidebar entries per role (#160)', () => {
+describe('UserLayout sidebar entries per role (#580)', () => {
     beforeEach(() => {
         media = stubMatchMedia(true);
     });
@@ -221,51 +162,25 @@ describe('UserLayout sidebar entries per role (#160)', () => {
             .filter((a) => a.style.display !== 'none')
             .map((a) => a.textContent!.replace(/\d+|\?/g, '').trim());
 
+    it('has six entries and no group headings', async () => {
+        await mountAt('/admin/products');
+        expect(sidebar().querySelectorAll('nav > div')).toHaveLength(0);
+        expect(sidebar().querySelectorAll('nav a')).toHaveLength(6);
+    });
+
     it.each([
-        [
-            Role.Restocker,
-            [
-                'Dashboard',
-                'Product List',
-                'Inventory',
-                'Low Stock',
-                'Purchase Orders',
-                'Restock History',
-                'Suppliers',
-            ],
-        ],
-        [
-            Role.Adjuster,
-            [
-                'Dashboard',
-                'Product List',
-                'Inventory',
-                'Low Stock',
-                'Stock Counts',
-                'Adjustment History',
-            ],
-        ],
-        [Role.UserManager, ['Dashboard', 'Users', 'Roles']],
+        [Role.Restocker, ['Home', 'Products', 'Purchasing']],
+        [Role.Adjuster, ['Home', 'Products', 'Stock corrections']],
+        [Role.UserManager, ['Home', 'Admin']],
         [
             Role.Admin,
             [
-                'Dashboard',
-                'Sales History',
-                'Shifts',
-                'Sales Reports',
-                'Product List',
-                'Inventory',
-                'Low Stock',
-                'Stock Counts',
-                'Adjustment History',
-                'Purchase Orders',
-                'Restock History',
-                'Suppliers',
-                'Categories',
-                'Users',
-                'Roles',
-                'Audit Log',
-                'Store Settings',
+                'Home',
+                'Sales',
+                'Products',
+                'Purchasing',
+                'Stock corrections',
+                'Admin',
             ],
         ],
     ])('shows %s exactly its entries', async (role, entries) => {
@@ -277,8 +192,21 @@ describe('UserLayout sidebar entries per role (#160)', () => {
                 roles: [role],
             }),
         );
-        await mountAt('/admin/products');
+        await mountAt('/admin');
         expect(visible()).toEqual(entries);
+    });
+
+    it('puts the low-stock count on Products, with its Retry line', async () => {
+        api.get.mockRejectedValue(new Error('down'));
+        await mountAt('/admin');
+        const badge = navButton('Products').querySelector(
+            '[aria-label="Low stock count"]',
+        );
+        expect(badge?.textContent).toBe('?');
+        expect(sidebar().textContent).toContain(
+            'Stock alert count unavailable.',
+        );
+        expect(sidebar().textContent).not.toContain('Low Stock');
     });
 });
 
@@ -293,7 +221,7 @@ describe('UserLayout sidebar at lg and up', () => {
         expect(appRoot().contains(sidebar())).toBe(true);
         expect(sidebar().hasAttribute('inert')).toBe(false);
         expect(sidebar().className).toContain('lg:w-64');
-        expect(sidebar().textContent).toContain('Product List');
+        expect(sidebar().textContent).toContain('Stock corrections');
         // A rail in the page, not a dialog.
         expect(sidebar().hasAttribute('role')).toBe(false);
         expect(sidebar().hasAttribute('aria-modal')).toBe(false);
@@ -309,8 +237,8 @@ describe('UserLayout sidebar at lg and up', () => {
             .click();
         await flush();
         expect(sidebar().className).toContain('lg:w-20');
-        expect(sidebar().textContent).not.toContain('Product List');
-        expect(navButton('').getAttribute('aria-label')).toBe('Dashboard');
+        expect(sidebar().textContent).not.toContain('Stock corrections');
+        expect(navButton('').getAttribute('aria-label')).toBe('Home');
 
         document
             .querySelector<HTMLButtonElement>(
@@ -470,10 +398,10 @@ describe('UserLayout sidebar below lg: a drawer (#89)', () => {
         expect(appRoot().hasAttribute('inert')).toBe(true);
         expect(sidebar().closest('[inert]')).toBeNull();
         // Its labels show, and the focus moves to its first link.
-        expect(sidebar().textContent).toContain('Product List');
-        expect(document.activeElement).toBe(navButton('Dashboard'));
+        expect(sidebar().textContent).toContain('Stock corrections');
+        expect(document.activeElement).toBe(navButton('Home'));
         // Every item is a 44px target.
-        expect(navButton('Roles').className).toMatch(/\bmin-h-11\b/);
+        expect(navButton('Admin').className).toMatch(/\bmin-h-11\b/);
     });
 
     it('shows its labels and an X, not the rail toggle', async () => {
@@ -561,10 +489,10 @@ describe('UserLayout sidebar below lg: a drawer (#89)', () => {
         menuButton().click();
         await flush();
 
-        navButton('Restock History').click();
+        navButton('Purchasing').click();
         await flush();
 
-        expect(router.currentRoute.value.name).toBe('Restocks');
+        expect(router.currentRoute.value.name).toBe('PurchaseOrders');
         expect(isClosed()).toBe(true);
     });
 
@@ -656,14 +584,13 @@ describe('UserLayout sidebar items are links (#143)', () => {
                 a.getAttribute('href'),
             ]),
         );
-        expect(hrefs).toMatchObject({
-            Dashboard: '/admin',
-            'Audit Log': '/admin/audit',
-            'Product List': '/admin/products',
-            Inventory: '/admin/inventories',
-            'Low Stock': '/admin/inventories?lowStock=true',
-            'Restock History': '/admin/restocks',
-            Users: '/admin/users',
+        expect(hrefs).toEqual({
+            Home: '/admin',
+            Sales: '/admin/sales',
+            Products: '/admin/products',
+            Purchasing: '/admin/purchasing',
+            'Stock corrections': '/admin/stock-corrections',
+            Admin: '/admin/manage',
         });
         // Every item is still a 44px target.
         for (const a of links()) {
@@ -671,22 +598,29 @@ describe('UserLayout sidebar items are links (#143)', () => {
         }
     });
 
-    it('marks only the current page, telling Low Stock from Inventory', async () => {
-        media = stubMatchMedia(true);
-        await mountAt('/admin/inventories?lowStock=true');
+    it.each([
+        ['/admin/products/list?lowStock=true', 'Products'],
+        ['/admin/products/add', 'Products'],
+        ['/admin/purchasing/receive', 'Purchasing'],
+        ['/admin/sales/reports', 'Sales'],
+        ['/admin/manage/audit', 'Admin'],
+        ['/admin', 'Home'],
+    ])(
+        'marks only the section of %s as current (#580)',
+        async (path, entry) => {
+            media = stubMatchMedia(true);
+            await mountAt(path);
 
-        const current = links().filter(
-            (a) => a.getAttribute('aria-current') === 'page',
-        );
-        expect(current).toHaveLength(1);
-        expect(current[0].textContent).toContain('Low Stock');
-        expect(current[0].className.split(/\s+/)).toEqual(
-            expect.arrayContaining(['bg-leaf-700', 'text-white']),
-        );
-        const inventory = navButton('Inventory').className.split(/\s+/);
-        expect(inventory).not.toContain('bg-leaf-700');
-        expect(inventory).not.toContain('text-white');
-    });
+            const current = links().filter(
+                (a) => a.getAttribute('aria-current') === 'page',
+            );
+            expect(current).toHaveLength(1);
+            expect(current[0].textContent).toContain(entry);
+            expect(current[0].className.split(/\s+/)).toEqual(
+                expect.arrayContaining(['bg-leaf-700', 'text-white']),
+            );
+        },
+    );
 
     it('keeps a link per item in the collapsed rail, labelled', async () => {
         media = stubMatchMedia(true);
@@ -699,9 +633,9 @@ describe('UserLayout sidebar items are links (#143)', () => {
         await flush();
 
         const restocks = links().find(
-            (a) => a.getAttribute('aria-label') === 'Restock History',
+            (a) => a.getAttribute('aria-label') === 'Purchasing',
         )!;
-        expect(restocks.getAttribute('href')).toBe('/admin/restocks');
+        expect(restocks.getAttribute('href')).toBe('/admin/purchasing');
 
         // Its label shows on keyboard focus, not only as a title (#560).
         const label = restocks.querySelector('[data-testid="rail-label"]')!;
@@ -709,7 +643,7 @@ describe('UserLayout sidebar items are links (#143)', () => {
         restocks.focus();
         await flush();
         expect(label.getAttribute('data-shown')).toBe('true');
-        expect(label.textContent).toBe('Restock History');
+        expect(label.textContent).toBe('Purchasing');
         restocks.blur();
         await flush();
         expect(label.hasAttribute('data-shown')).toBe(false);
@@ -727,16 +661,16 @@ describe('UserLayout sidebar items are links (#143)', () => {
         });
 
         it('navigates in this tab and closes the drawer on a plain click', async () => {
-            await mountAt('/admin/products');
+            await mountAt('/admin/manage/users');
             menuButton().click();
             await flush();
 
-            const { appTookIt } = clickLink(navButton('Low Stock'));
+            const { appTookIt } = clickLink(navButton('Products'));
             await flush();
 
             expect(appTookIt).toBe(true);
             expect(router.currentRoute.value.fullPath).toBe(
-                '/admin/inventories?lowStock=true',
+                '/admin/products/list',
             );
             expect(isClosed()).toBe(true);
         });
@@ -748,10 +682,7 @@ describe('UserLayout sidebar items are links (#143)', () => {
                 menuButton().click();
                 await flush();
 
-                const { appTookIt } = clickLink(
-                    navButton('Restock History'),
-                    init,
-                );
+                const { appTookIt } = clickLink(navButton('Purchasing'), init);
                 await flush();
 
                 expect(appTookIt).toBe(false);
@@ -769,7 +700,7 @@ describe('UserLayout sidebar items are links (#143)', () => {
             menuButton().click();
             await flush();
 
-            const { appTookIt } = clickLink(navButton('Restock History'));
+            const { appTookIt } = clickLink(navButton('Purchasing'));
             await flush();
 
             expect(appTookIt).toBe(true);

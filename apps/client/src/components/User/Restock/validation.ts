@@ -34,11 +34,33 @@ export function restockLineErrors(form: AddFormInput): Errors {
     });
 }
 
-/** Why a restock's description would be refused (`RestockDto`). */
+/**
+ * Why a restock's description would be refused (`RestockDto`). It is
+ * optional in the form (#584): an empty one becomes `restockDescription`'s
+ * default, so only the length can fail.
+ */
 export function restockSaveErrors(form: SaveForm): Errors {
     return fieldErrors({
-        description: textError(form.description, STRING_LIMITS.DESCRIPTION),
+        description: form.description.trim()
+            ? textError(form.description, STRING_LIMITS.DESCRIPTION)
+            : '',
     });
+}
+
+/**
+ * The description sent with a receipt (#584): the typed one, else
+ * "Delivery from <supplier>" (the API still requires one).
+ */
+export function restockDescription(
+    description: string,
+    supplierName: string,
+): string {
+    const typed = description.trim();
+    if (typed) return typed;
+    return `Delivery from ${supplierName.trim()}`.slice(
+        0,
+        STRING_LIMITS.DESCRIPTION,
+    );
 }
 
 /** How many ₱0 lines the question names before "and N more". */

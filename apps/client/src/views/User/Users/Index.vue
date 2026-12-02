@@ -1,6 +1,15 @@
 <template>
     <PageFrame>
         <template #actions>
+            <BaseButton
+                size="sm"
+                variant="outline"
+                data-testid="open-role-guide"
+                @click="rolesOpen = true"
+            >
+                <Shield class="w-4 h-4" aria-hidden="true" />
+                What each role can do
+            </BaseButton>
             <BaseButton size="sm" @click="openCreate">
                 <Plus class="w-4 h-4" />
                 Add User
@@ -55,6 +64,17 @@
             </BaseTable>
         </PageCard>
     </PageFrame>
+
+    <!-- The Roles page as a dialog (#580); /admin/roles opens it too. -->
+    <BaseModal
+        v-model="rolesOpen"
+        title="What each role can do"
+        subtitle="Give a user several roles to combine them."
+        scrollable
+        max-width="72rem"
+    >
+        <RoleGuide />
+    </BaseModal>
 
     <BaseModal
         v-model="createModel"
@@ -215,8 +235,10 @@
 
 <script setup lang="ts">
 import { USER_HELP } from '../list-help';
-import { computed, ref } from 'vue';
-import { Plus } from '@lucide/vue';
+import { computed, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import { Plus, Shield } from '@lucide/vue';
+import RoleGuide from '../Roles/RoleGuide.vue';
 import FilterBar from '@/components/ui/FilterBar.vue';
 import api from '@/axios';
 import PageCard from '@/components/ui/PageCard.vue';
@@ -279,6 +301,22 @@ const saving = ref(false);
 const { isReauthOpen, withReauth, completeReauth, cancelReauth } = useReauth();
 
 const authStore = useAuthStore();
+
+// "What each role can do" (#580): `?roles=1` (the old Roles page's
+// address redirects here with it) opens the dialog; closing drops it.
+const route = useRoute() as ReturnType<typeof useRoute> | undefined;
+const router = useRouter() as ReturnType<typeof useRouter> | undefined;
+const rolesOpen = ref(route?.query.roles === '1');
+watch(
+    () => route?.query.roles,
+    (roles) => {
+        if (roles === '1') rolesOpen.value = true;
+    },
+);
+watch(rolesOpen, (open) => {
+    if (!open && route?.query.roles !== undefined && router)
+        void router.replace({ query: { ...route.query, roles: undefined } });
+});
 const myRoles = computed(() => authStore.user?.roles ?? []);
 
 // The server enforces all of this (issue #3); the form only hides what it

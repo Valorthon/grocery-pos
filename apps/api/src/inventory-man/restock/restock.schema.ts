@@ -49,6 +49,7 @@ export const RestockSchema = SchemaFactory.createForClass(Restock);
 RestockSchema.index({ createdAt: -1 });
 RestockSchema.index({ restockedBy: 1, createdAt: -1 });
 RestockSchema.index({ purchaseOrder: 1, createdAt: -1 });
+RestockSchema.index({ supplier: 1, createdAt: -1 });
 
 /** A restock read with `restockedBy` populated by name (null once deleted). */
 export type RestockRowDoc = Omit<Restock, 'restockedBy' | 'supplier'> & {

@@ -76,6 +76,16 @@ export function inventoryListPipeline(dto: GetAllDto): PipelineStage[] {
                       },
                   },
               ]),
+        // The Catalogue's category filter (#581), on the joined product.
+        ...(dto.category
+            ? [
+                  {
+                      $match: {
+                          'product.category': new Types.ObjectId(dto.category),
+                      },
+                  },
+              ]
+            : []),
         ...(dto.outOfStock
             ? [
                   {

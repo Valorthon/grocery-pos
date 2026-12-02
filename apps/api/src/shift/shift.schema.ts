@@ -192,5 +192,7 @@ ShiftSchema.index(
 // The ADMIN list, newest first, optionally by status.
 ShiftSchema.index({ status: 1, openedAt: -1 });
 ShiftSchema.index({ openedAt: -1 });
+// The ADMIN list by cashier (#586), optionally by opened day.
+ShiftSchema.index({ cashier: 1, openedAt: -1 });
 // A cashier's last closed shift.
 ShiftSchema.index({ cashier: 1, status: 1, closedAt: -1 });

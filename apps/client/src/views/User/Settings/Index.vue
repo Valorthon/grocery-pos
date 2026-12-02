@@ -72,11 +72,10 @@
                         :disabled="saving || loadingForm"
                     />
                     <p class="text-xs text-slate-600">
-                        The dashboard and the Inventories expiring list flag
-                        batches expiring within this many days, or already
-                        expired ({{ SETTINGS_LIMITS.EXPIRY_ALERT_DAYS_MIN }}–{{
-                            SETTINGS_LIMITS.EXPIRY_ALERT_DAYS_MAX
-                        }}).
+                        The dashboard and the Expiring list flag batches
+                        expiring within this many days, or already expired ({{
+                            SETTINGS_LIMITS.EXPIRY_ALERT_DAYS_MIN
+                        }}–{{ SETTINGS_LIMITS.EXPIRY_ALERT_DAYS_MAX }}).
                     </p>
                     <p
                         v-if="saveError"

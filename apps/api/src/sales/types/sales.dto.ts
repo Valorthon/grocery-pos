@@ -297,6 +297,14 @@ export class GetAllDto {
     @IsMongoId()
     cashier?: string;
 
+    /**
+     * Only sales of this shift (#586). ADMIN only: from anyone else it
+     * returns nothing, like naming another cashier.
+     */
+    @IsOptional()
+    @IsMongoId()
+    shift?: string;
+
     /** Inclusive start day, `YYYY-MM-DD`, read in the store timezone. */
     @IsOptional()
     @IsCalendarDate()

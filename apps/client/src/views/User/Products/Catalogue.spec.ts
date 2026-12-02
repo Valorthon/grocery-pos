@@ -15,9 +15,9 @@ import { useAuthStore } from '@/stores/auth';
 import { usePurchaseOrderPrefillStore } from '@/stores/purchaseOrderPrefill';
 import { useRestockPrefillStore } from '@/stores/restockPrefill';
 import type { ApiGet } from '@/testing/api-mock';
-import Inventories from './Inventories.vue';
+import Inventories from './Index.vue';
 import { AxiosError, AxiosHeaders } from 'axios';
-import RestockAdd from './Restock/Add.vue';
+import RestockAdd from '../Restock/Add.vue';
 const api = vi.hoisted(() => ({ get: vi.fn<ApiGet>(), post: vi.fn() }));
 const nav = vi.hoisted(() => ({
     push: vi.fn(),
@@ -71,7 +71,7 @@ beforeEach(() => {
     localStorage.clear();
     pinia = createPinia();
     setActivePinia(pinia);
-    route = reactive({ name: 'Inventories', query: { lowStock: 'true' } });
+    route = reactive({ name: 'Products', query: { lowStock: 'true' } });
     useAuthStore().user = {
         userId: 'r',
         username: 'r',
@@ -96,6 +96,13 @@ afterEach(() => {
     disposePinia(pinia);
     document.body.innerHTML = '';
 });
+function asAdjuster() {
+    useAuthStore().user = {
+        userId: 'a',
+        username: 'a',
+        roles: [Role.Adjuster],
+    };
+}
 /** A segment of the stock-status control (#232). */
 function segment(label: string): HTMLButtonElement {
     return [
@@ -106,6 +113,15 @@ function segment(label: string): HTMLButtonElement {
 }
 const pressed = (label: string) =>
     segment(label).getAttribute('aria-pressed') === 'true';
+/** "<title>:<selected tab>" of the open product panel (#582), or null. */
+function openPanel(): string | null {
+    const dialog = document.querySelector('[role=dialog]');
+    if (!dialog) return null;
+    const tab = dialog
+        .querySelector('[role=tab][aria-selected=true]')
+        ?.getAttribute('data-testid');
+    return `${dialog.querySelector('h2')?.textContent?.trim()}:${tab}`;
+}
 async function closeDialog() {
     document.querySelector<HTMLElement>('button[aria-label="Close"]')!.click();
     await flush();
@@ -163,55 +179,78 @@ describe('reorder list and restock draft', () => {
         expect(document.body.textContent).not.toContain(
             'Create purchase order',
         );
-        expect(document.body.textContent).toContain('Adjust');
     });
-    it('offers Adjust only to roles that may open the adjustment page (#206)', async () => {
-        await mount();
-        const labels = () =>
-            [...document.querySelectorAll('button')].map((b) =>
-                b.textContent!.trim(),
-            );
-        expect(labels()).not.toContain('Adjust');
-        app!.unmount();
+    it('has no Adjust button: Stock corrections offers Adjust stock (#580)', async () => {
         useAuthStore().user = {
             userId: 'x',
             username: 'x',
             roles: [Role.Admin],
         };
         await mount();
-        expect(labels()).toContain('Adjust');
+        const labels = [...document.querySelectorAll('button')].map((b) =>
+            b.textContent!.trim(),
+        );
+        expect(labels).not.toContain('Adjust');
     });
-    it('describes the empty New restock as adding restock lines (#206)', async () => {
+    it('describes the empty New restock as adding items, supplier first (#206, #584)', async () => {
         await mount(RestockAdd);
-        expect(document.body.textContent).toContain('No restock lines yet');
+        expect(document.body.textContent).toContain('No items yet');
         expect(document.body.textContent).toContain(
-            'Click "Add Product" to add a line for each product received.',
+            'Choose the supplier, then click "Add item" to add a line for each product received.',
         );
         expect(document.body.textContent).not.toContain('No new products');
     });
-    it('fits Product, Stock and Status at phone width, with no open-only column (#210, #232, #311)', async () => {
+    it('shows the Catalogue columns, cost for ADMIN only (#581)', async () => {
+        await mount();
+        const titles = () => [
+            ...document
+                .querySelectorAll('table')[0]
+                .querySelectorAll('thead th'),
+        ];
+        expect(titles().map((t) => headerText(t))).toEqual([
+            'Product',
+            'Category',
+            'Stock',
+            'Low stock at',
+            'Price',
+            'Actions',
+        ]);
+        app?.unmount();
+        document.body.innerHTML = '';
+        useAuthStore().user = {
+            userId: 'x',
+            username: 'x',
+            roles: [Role.Admin],
+        };
+        await mount();
+        expect(titles().map((t) => headerText(t))).toEqual([
+            'Product',
+            'Category',
+            'Stock',
+            'Low stock at',
+            'Price',
+            'Latest cost / margin estimate',
+            'Actions',
+        ]);
+    });
+    it('fits Product, Stock and Actions at phone width, with no open-only column (#210, #232, #311)', async () => {
+        asAdjuster();
         await mount();
         const ths = [
             ...document
                 .querySelectorAll('table')[0]
                 .querySelectorAll('thead th'),
         ];
-        expect(ths.map((t) => headerText(t))).toEqual([
-            'Product',
-            'Stock',
-            'Low stock at',
-            'Status',
-        ]);
         const th = (text: string) =>
             ths.find((cell) => headerText(cell) === text)!;
         const classes = (el: Element) => el.className.split(/\s+/);
         expect(classes(th('Low stock at'))).toEqual(
             expect.arrayContaining(['hidden', 'md:table-cell']),
         );
-        expect(classes(th('Status'))).toEqual(
+        expect(classes(th('Price'))).toEqual(
             expect.arrayContaining(['hidden', 'sm:table-cell']),
         );
-        for (const shown of ['Product', 'Stock'])
+        for (const shown of ['Product', 'Stock', 'Actions'])
             expect(classes(th(shown))).not.toContain('hidden');
         expect(classes(th('Stock'))).toContain('text-right');
         expect(classes(th('Low stock at'))).toContain('text-right');
@@ -238,7 +277,7 @@ describe('reorder list and restock draft', () => {
         expect(ean.className).not.toMatch(/hidden/);
     });
     it('badges each stock state with the reorder predicate (#232)', async () => {
-        route = reactive({ name: 'Inventories', query: {} });
+        route = reactive({ name: 'Products', query: {} });
         const row = (id: string, stock: number, reorderLevel: number) => ({
             product: {
                 _id: id,
@@ -283,22 +322,23 @@ describe('reorder list and restock draft', () => {
         expect(rows[2].querySelector('.text-warning-fg')).not.toBeNull();
         expect(rows[3].querySelector('.text-success-fg')).not.toBeNull();
     });
-    it('opens Stock history on a row click and on Enter or Space (#232)', async () => {
+    it('opens the panel on Stock history on a row click and on Enter or Space for an Adjuster (#232, #311, #582)', async () => {
+        asAdjuster();
         await mount();
         const rows = document.querySelectorAll<HTMLTableRowElement>('tbody tr');
         expect(rows[1].tabIndex).toBe(0);
         expect(rows[1].getAttribute('aria-describedby')).toBeTruthy();
         rows[1].querySelector('td')!.click();
         await flush();
-        expect(document.body.textContent).toContain('Stock history — bread');
+        expect(openPanel()).toBe('bread:tab-history');
         await closeDialog();
-        expect(document.body.textContent).not.toContain('Stock history —');
+        expect(openPanel()).toBeNull();
         for (const key of ['Enter', ' ']) {
             rows[0].dispatchEvent(
                 new KeyboardEvent('keydown', { key, bubbles: true }),
             );
             await flush();
-            expect(document.body.textContent).toContain('Stock history — rice');
+            expect(openPanel()).toBe('rice:tab-history');
             await closeDialog();
         }
     });
@@ -396,40 +436,6 @@ describe('receipt-cost restock defaults', () => {
     });
 });
 
-describe('batches panel (#233)', () => {
-    it('renders without a toggle', async () => {
-        route = reactive({ name: 'Inventories', query: {} });
-        await mount();
-        expect(document.getElementById('batch-heading')).not.toBeNull();
-        const labels = [...document.querySelectorAll('button')].map(
-            (b) => b.textContent ?? '',
-        );
-        expect(
-            labels.some((t) => /Expiry and batches|Hide batches/.test(t)),
-        ).toBe(false);
-    });
-    it('?expiring=true scrolls to and focuses the panel heading', async () => {
-        const scroll = vi.fn();
-        Element.prototype.scrollIntoView = scroll;
-        route = reactive({ name: 'Inventories', query: { expiring: 'true' } });
-        await mount();
-        await flush();
-        const heading = document.getElementById('batch-heading');
-        expect(heading?.getAttribute('tabindex')).toBe('-1');
-        expect(scroll).toHaveBeenCalled();
-        expect(scroll.mock.contexts[0]).toBe(heading);
-        expect(document.activeElement).toBe(heading);
-    });
-    it('does not move the focus without the deep link', async () => {
-        const scroll = vi.fn();
-        Element.prototype.scrollIntoView = scroll;
-        route = reactive({ name: 'Inventories', query: {} });
-        await mount();
-        await flush();
-        expect(scroll).not.toHaveBeenCalled();
-    });
-});
-
 describe('inventory FilterBar (#171, #215)', () => {
     const clearButton = () =>
         [...document.querySelectorAll('button')].find((b) =>
@@ -438,10 +444,10 @@ describe('inventory FilterBar (#171, #215)', () => {
     const listCalls = () =>
         api.get.mock.calls.filter(([url]) => url === '/inventories');
 
-    it('Clear Filters drops the low-stock and expiring deep links with one load and one route change', async () => {
+    it('Clear Filters drops the low-stock deep link with one load and one route change', async () => {
         route = reactive({
-            name: 'Inventories',
-            query: { lowStock: 'true', expiring: 'true', keep: 'x' },
+            name: 'Products',
+            query: { lowStock: 'true', keep: 'x' },
         });
         // The batches panel the expiring link opens lists nothing here.
         api.get.mockImplementation((url: string) =>
@@ -459,7 +465,7 @@ describe('inventory FilterBar (#171, #215)', () => {
             document
                 .querySelector('[data-testid="deep-link-note"]')
                 ?.textContent?.replace(/\s+/g, ' '),
-        ).toContain('Showing batches expiring within 7 days');
+        ).toContain('Showing products at or below their low stock level');
         api.get.mockClear();
         nav.replace.mockClear();
 
@@ -471,8 +477,6 @@ describe('inventory FilterBar (#171, #215)', () => {
         expect(
             document.querySelector('[data-testid="deep-link-note"]'),
         ).toBeNull();
-        // The batches panel stays (#233).
-        expect(document.getElementById('batch-heading')).not.toBeNull();
 
         expect(listCalls()).toHaveLength(1);
         expect(listCalls()[0]?.[1]?.params).toMatchObject({
@@ -485,7 +489,6 @@ describe('inventory FilterBar (#171, #215)', () => {
                 keep: 'x',
                 lowStock: undefined,
                 outOfStock: undefined,
-                expiring: undefined,
             },
         });
         expect(pressed('Low stock')).toBe(false);
@@ -493,7 +496,7 @@ describe('inventory FilterBar (#171, #215)', () => {
     });
 
     it('a typed name alone enables Clear Filters', async () => {
-        route = reactive({ name: 'Inventories', query: {} });
+        route = reactive({ name: 'Products', query: {} });
         await mount();
         expect(clearButton().disabled).toBe(true);
         await type('Search name or barcode', 'rice');
@@ -503,13 +506,13 @@ describe('inventory FilterBar (#171, #215)', () => {
 
 describe('low-stock frame (#159)', () => {
     const meta: RouteMeta = {
-        title: 'Inventory',
+        title: 'Catalogue',
         queryTitle: { key: 'lowStock', value: 'true', title: 'Low stock' },
     };
 
     it('titles the low-stock list, ticks its filter and enables Clear (#215)', async () => {
         route = reactive({
-            name: 'Inventories',
+            name: 'Products',
             query: { lowStock: 'true' },
             meta,
         });
@@ -528,11 +531,11 @@ describe('low-stock frame (#159)', () => {
         ).toBe(false);
     });
 
-    it('shows plain Inventory with Clear disabled', async () => {
-        route = reactive({ name: 'Inventories', query: {}, meta });
+    it('shows the plain Catalogue with Clear disabled', async () => {
+        route = reactive({ name: 'Products', query: {}, meta });
         await mount();
         expect(document.querySelector('h1')?.textContent?.trim()).toBe(
-            'Inventory',
+            'Catalogue',
         );
         expect(pressed('Low stock')).toBe(false);
         expect(
@@ -545,11 +548,11 @@ describe('low-stock frame (#159)', () => {
 
 describe('out-of-stock view (#212)', () => {
     const meta = (): RouteMeta =>
-        appRouter.getRoutes().find((r) => r.name === 'Inventories')!.meta;
+        appRouter.getRoutes().find((r) => r.name === 'Products')!.meta;
 
     it('titles the list from the route and sends outOfStock', async () => {
         route = reactive({
-            name: 'Inventories',
+            name: 'Products',
             query: { outOfStock: 'true' },
             meta: meta(),
         });
@@ -567,7 +570,7 @@ describe('out-of-stock view (#212)', () => {
 
     it('offers Restock listed items and Create purchase order with reorder quantities', async () => {
         route = reactive({
-            name: 'Inventories',
+            name: 'Products',
             query: { outOfStock: 'true' },
         });
         await mount();
@@ -583,7 +586,7 @@ describe('out-of-stock view (#212)', () => {
     });
 
     it('offers no draft actions on the plain list', async () => {
-        route = reactive({ name: 'Inventories', query: {} });
+        route = reactive({ name: 'Products', query: {} });
         await mount();
         expect(document.body.textContent).not.toContain('Restock listed items');
         expect(document.body.textContent).not.toContain(
@@ -641,7 +644,7 @@ describe('out-of-stock view (#212)', () => {
 
     it('Clear Filters drops the out-of-stock filter', async () => {
         route = reactive({
-            name: 'Inventories',
+            name: 'Products',
             query: { outOfStock: 'true' },
         });
         await mount();
@@ -656,7 +659,8 @@ describe('out-of-stock view (#212)', () => {
 
 describe('inventory list scans (#214)', () => {
     it('opens Stock history for one exact match, else searches', async () => {
-        route = reactive({ name: 'Inventories', query: {} });
+        asAdjuster();
+        route = reactive({ name: 'Products', query: {} });
         api.get.mockImplementation((url) =>
             url === '/products/12345670'
                 ? Promise.resolve({
@@ -683,7 +687,7 @@ describe('inventory list scans (#214)', () => {
         await type('Search name or barcode', '12345670');
         field('Search name or barcode').form!.requestSubmit();
         await flush();
-        expect(document.body.textContent).toContain('Stock history — bread');
+        expect(openPanel()).toBe('bread:tab-history');
         // The list is searched for the code too, once (#444).
         const lists = api.get.mock.calls.filter(
             ([url]) => url === '/inventories',
@@ -715,7 +719,7 @@ describe('inventory list scans (#214)', () => {
         expect(last?.[1]?.params?.name).toBeFalsy();
     });
     it('searches a non-barcode term by name in the one box (#232)', async () => {
-        route = reactive({ name: 'Inventories', query: {} });
+        route = reactive({ name: 'Products', query: {} });
         await mount();
         expect(document.querySelectorAll('[role=search] input').length).toBe(1);
         api.get.mockClear();
@@ -745,7 +749,7 @@ describe('product status filter (#445)', () => {
         )!;
 
     it('lists active products by default; Archived and All apply once on page 1, Clear goes back', async () => {
-        route = reactive({ name: 'Inventories', query: {} });
+        route = reactive({ name: 'Products', query: {} });
         await mount();
         expect(listCalls()[0]?.[1]?.params).toMatchObject({ status: 'active' });
         expect(statusSegment('Active').getAttribute('aria-pressed')).toBe(
@@ -788,7 +792,7 @@ describe('archived rows and stock filters (#445)', () => {
         api.get.mock.calls.filter(([url]) => url === '/inventories');
 
     it('badges archived rows as Archived', async () => {
-        route = reactive({ name: 'Inventories', query: {} });
+        route = reactive({ name: 'Products', query: {} });
         api.get.mockImplementation((url: string) => {
             const data = rows();
             data[1].product.isActive = false;
@@ -807,7 +811,7 @@ describe('archived rows and stock filters (#445)', () => {
     });
 
     it('Archived resets low stock to All in one load and disables Low/Out with a reason', async () => {
-        route = reactive({ name: 'Inventories', query: { lowStock: 'true' } });
+        route = reactive({ name: 'Products', query: { lowStock: 'true' } });
         await mount();
         expect(
             document.querySelector('[data-testid="stock-filter-reason"]'),

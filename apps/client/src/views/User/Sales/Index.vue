@@ -116,6 +116,14 @@
                     {{ NO_SHIFT_NOTICE }}
                 </p>
                 <p
+                    v-if="shiftNote"
+                    role="status"
+                    data-testid="deep-link-note"
+                    class="px-5 py-3 text-sm text-muted"
+                >
+                    {{ shiftNote }}
+                </p>
+                <p
                     v-if="linkNotice"
                     role="status"
                     data-testid="sale-link-notice"
@@ -275,6 +283,27 @@
                                     </dd>
                                 </div>
                             </template>
+                            <div
+                                v-if="saleShift"
+                                class="contents"
+                                data-testid="sale-detail-shift"
+                            >
+                                <dt class="text-muted">Shift</dt>
+                                <dd>
+                                    <RouterLink
+                                        :to="{
+                                            name: 'Shifts',
+                                            query: { id: saleShift._id },
+                                        }"
+                                        class="font-semibold text-leaf-700 underline"
+                                        data-testid="sale-shift-link"
+                                        >{{ saleShift.cashierName }} ·
+                                        {{
+                                            formatDate(saleShift.openedAt)
+                                        }}</RouterLink
+                                    >
+                                </dd>
+                            </div>
                             <dt class="text-muted">Sale</dt>
                             <dd class="min-w-0">
                                 <div class="flex items-center gap-1">
@@ -709,7 +738,7 @@ import {
     unitLabel,
 } from '@grocery-pos/contracts';
 import { computed, nextTick, reactive, ref, toRef } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
+import { RouterLink, useRoute, useRouter } from 'vue-router';
 import PageFrame from '@/components/ui/PageFrame.vue';
 import { Copy, Plus } from '@lucide/vue';
 import api from '@/axios';
@@ -870,9 +899,33 @@ let openOnLoad =
     /^[a-f\d]{24}$/i.test(filters.saleNumber)
         ? filters.saleNumber.toLowerCase()
         : null;
-const appliedFilters = ref<Record<string, string>>(
-    filters.saleNumber ? { saleNumber: filters.saleNumber } : {},
-);
+/**
+ * `?shift=<id>` (a shift's View sales, #586, ADMIN only): that shift's
+ * sales, named by a note above the table, until Clear Filters.
+ */
+const linkedShiftId =
+    authStore.isAdmin &&
+    typeof router.currentRoute?.value.query.shift === 'string' &&
+    /^[a-f\d]{24}$/i.test(router.currentRoute.value.query.shift)
+        ? router.currentRoute.value.query.shift
+        : '';
+const shiftFilter = ref(linkedShiftId);
+const shiftNote = ref('');
+if (linkedShiftId) void describeShift(linkedShiftId);
+async function describeShift(id: string) {
+    try {
+        const { data } = await api.get<ShiftListItem>(`/shifts/${id}`);
+        if (shiftFilter.value === id)
+            shiftNote.value = `Showing sales of ${data.cashierName}'s shift opened ${formatDate(data.openedAt)}`;
+    } catch {
+        if (shiftFilter.value === id)
+            shiftNote.value = 'Showing sales of one shift';
+    }
+}
+const appliedFilters = ref<Record<string, string>>({
+    ...(filters.saleNumber && { saleNumber: filters.saleNumber }),
+    ...(linkedShiftId && { shift: linkedShiftId }),
+});
 const searchError = ref('');
 /**
  * Says why a dashboard deep link opened no details (#248). Cleared by the
@@ -906,11 +959,14 @@ function applyFilters() {
         // Shown by the date-range control itself (#254).
         return;
     }
-    appliedFilters.value = Object.fromEntries(
-        Object.entries(filters)
-            .filter(([, value]) => value)
-            .map(([key, value]) => [key, String(value).trim()]),
-    );
+    appliedFilters.value = {
+        ...Object.fromEntries(
+            Object.entries(filters)
+                .filter(([, value]) => value)
+                .map(([key, value]) => [key, String(value).trim()]),
+        ),
+        ...(shiftFilter.value && { shift: shiftFilter.value }),
+    };
     search();
 }
 const {
@@ -944,10 +1000,18 @@ const filtersActive = computed(
     () =>
         !!datePreset.value ||
         Object.values(filters).some((value) => !!value) ||
-        Object.keys(appliedFilters.value).length > 0,
+        Object.keys(appliedFilters.value).length > 0 ||
+        !!shiftFilter.value,
 );
 function clearFilters() {
     resetPreset();
+    shiftFilter.value = '';
+    shiftNote.value = '';
+    if (router.currentRoute?.value.query.shift) {
+        const query = { ...router.currentRoute.value.query };
+        delete query.shift;
+        void router.replace({ query });
+    }
     Object.assign(filters, {
         saleNumber: '',
         dateFrom: '',
@@ -1388,6 +1452,21 @@ const summaryNotice = computed(() => {
         : null;
 });
 
+/** ADMIN Sale details: the shift it was rung in, linked to it (#586). */
+const saleShift = ref<ShiftListItem | null>(null);
+let shiftCall = 0;
+async function loadSaleShift(id: string | null) {
+    const call = ++shiftCall;
+    saleShift.value = null;
+    if (!authStore.isAdmin || !id) return;
+    try {
+        const { data } = await api.get<ShiftListItem>(`/shifts/${id}`);
+        if (call === shiftCall && data?._id) saleShift.value = data;
+    } catch {
+        // The link is a convenience; the details still show.
+    }
+}
+
 async function showDetails(row: SaleListRow) {
     isSummaryOpen.value = false;
     cancelReversal();
@@ -1395,7 +1474,9 @@ async function showDetails(row: SaleListRow) {
     selectedSale.value = row.totals;
     selectedRow.value = row;
     isDialogOpen.value = true;
-    await loadDetails();
+    const lines = loadDetails();
+    void loadSaleShift(row.totals.shift);
+    await lines;
 }
 
 /** Counts detail loads, so only the latest one may write (issue #20). */

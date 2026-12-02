@@ -115,6 +115,36 @@ it('assigns active ObjectId categories and filters product rows without deployin
         (await db.model<Product>('Product').findById(id).lean())?.category,
     ).toBeUndefined();
 });
+it('filters the inventory list by its product category (#581)', async () => {
+    const row = await create();
+    const fixture = productDocs(100, 3);
+    const other = productDocs(100, 4);
+    await db
+        .model<Product>('Product')
+        .create([{ ...fixture.product, category: row._id }, other.product]);
+    await db.model('Inventory').create([fixture.inventory, other.inventory]);
+    const result = await read<Paginated<{ product: { _id: string } }>>(
+        await db.call(
+            restocker,
+            'GET',
+            `/inventories?page=1&limit=100&category=${row._id}`,
+        ),
+    );
+    expect(result.status).toBe(200);
+    expect(result.body.totalItems).toBe(1);
+    expect(result.body.data.map((r) => r.product._id)).toEqual([
+        fixture.product._id.toString(),
+    ]);
+    expect(
+        (
+            await db.call(
+                restocker,
+                'GET',
+                '/inventories?page=1&limit=10&category=FOOD',
+            )
+        ).status,
+    ).toBe(400);
+});
 it('keeps referenced categories, archives without changing products, permits unchanged assignments', async () => {
     const row = await create();
     const id = await product(row._id);

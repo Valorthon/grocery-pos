@@ -9,6 +9,7 @@ import {
     MaxLength,
     IsInt,
     IsEnum,
+    IsMongoId,
     Min,
     Max,
 } from 'class-validator';
@@ -45,6 +46,11 @@ export class GetAllDto {
     @IsEnum(['active', 'archived', 'all'])
     @Trim()
     status?: 'active' | 'archived' | 'all';
+
+    /** The product's category (#581), as on `GET /products`. */
+    @IsOptional()
+    @IsMongoId()
+    category?: string;
 
     /** Matched anywhere in the product name. */
     @IsString()

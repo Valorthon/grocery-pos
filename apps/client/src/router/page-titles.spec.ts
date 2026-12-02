@@ -8,10 +8,13 @@ vi.mock('@/axios', () => ({ default: { post: vi.fn(), get: vi.fn() } }));
 
 const source = readFileSync(resolve(__dirname, 'index.ts'), 'utf8');
 
-/** Every routed page (a record with a name and no children). */
+/**
+ * Every routed page (a record with a name and no children). The `Roles`
+ * name is a redirect to Users' dialog since #580, not a page.
+ */
 const pages = router
     .getRoutes()
-    .filter((r) => r.name && r.children.length === 0);
+    .filter((r) => r.name && r.children.length === 0 && !r.redirect);
 
 describe('route titles (#159)', () => {
     it('gives every routed page a title', () => {
@@ -22,16 +25,16 @@ describe('route titles (#159)', () => {
         expect(untitled).toEqual([]);
     });
 
-    it('titles the low-stock list on its own, and plain Inventory without it', () => {
-        const low = router.resolve('/admin/inventories?lowStock=true');
+    it('titles the low-stock list on its own, and plain Catalogue without it (#581)', () => {
+        const low = router.resolve('/admin/products/list?lowStock=true');
         expect(routeTitle(low)).toBe('Low stock');
         expect(pageTitle(routeTitle(low))).toBe('Low stock · Grocery POS');
-        expect(routeTitle(router.resolve('/admin/inventories'))).toBe(
-            'Inventory',
+        expect(routeTitle(router.resolve('/admin/products/list'))).toBe(
+            'Catalogue',
         );
         expect(
-            routeTitle(router.resolve('/admin/inventories?lowStock=false')),
-        ).toBe('Inventory');
+            routeTitle(router.resolve('/admin/products/list?lowStock=false')),
+        ).toBe('Catalogue');
     });
 
     it('tolerates a route with no meta or query', () => {
@@ -68,26 +71,28 @@ describe('route summaries (#262)', () => {
     });
 
     it('picks the query variant, else the page summary', () => {
-        const inv = routeDescription(router.resolve('/admin/inventories'));
-        expect(inv).toMatch(/^Stock on hand/);
+        const inv = routeDescription(router.resolve('/admin/products/list'));
+        expect(inv).toMatch(/^Every product with its stock/);
         expect(
             routeDescription(
-                router.resolve('/admin/inventories?lowStock=true'),
+                router.resolve('/admin/products/list?lowStock=true'),
             ),
         ).toMatch(/low stock level/);
         expect(
             routeDescription(
-                router.resolve('/admin/inventories?outOfStock=true'),
+                router.resolve('/admin/products/list?outOfStock=true'),
             ),
         ).toMatch(/no stock left/);
         expect(
-            routeDescription(router.resolve('/admin/inventories?lowStock=no')),
+            routeDescription(
+                router.resolve('/admin/products/list?lowStock=no'),
+            ),
         ).toBe(inv);
         expect(routeDescription({})).toBeUndefined();
     });
 
     it('gives the two sales histories their own text', () => {
-        const admin = routeDescription(router.resolve('/admin/sales'));
+        const admin = routeDescription(router.resolve('/admin/sales/history'));
         const seller = routeDescription(router.resolve('/seller/orders'));
         expect(admin).toMatch(/void or refund/);
         expect(seller).toMatch(
@@ -116,9 +121,20 @@ const ADMIN_VIEWS = [
     ...source.matchAll(/import\('@\/(views\/User\/[^']+\.vue)'\)/g),
 ]
     .map((m) => m[1])
-    .filter((f) => !/Sales\/(Sell|SellerDashboard)\.vue$/.test(f));
+    .filter((f) => !/Sales\/(Sell|SellerDashboard)\.vue$/.test(f))
+    // The section frame (#580) owns the h1; its tabs keep a PageFrame.
+    .filter((f) => !f.endsWith('SectionPage.vue'));
 
 describe('admin page frame (#159)', () => {
+    it('lets the section page (#580) own the one h1, without a PageFrame', () => {
+        const text = readFileSync(
+            resolve(__dirname, '../views/User/SectionPage.vue'),
+            'utf8',
+        ).replace(/<!--[\s\S]*?-->/g, '');
+        expect(text.match(/<h1\b/g)).toHaveLength(1);
+        expect(text).not.toMatch(/<PageFrame\b/);
+    });
+
     it('finds the admin views', () => {
         expect(ADMIN_VIEWS.length).toBeGreaterThan(18);
     });

@@ -93,6 +93,7 @@
 <script setup lang="ts">
 import { SUPPLIER_HELP } from '../list-help';
 import { computed, reactive, ref } from 'vue';
+import { useRouter } from 'vue-router';
 import {
     SUPPLIER_LIMITS,
     type SupplierView,
@@ -117,6 +118,7 @@ import { useUIStore, Color } from '@/stores/ui';
 import { apiErrorText } from '@/utils/api-error';
 const { suppliers, loading, error, refresh } = useSuppliers();
 const { request, confirm, answer } = useConfirm();
+const router = useRouter();
 const headers: TableHeader[] = [
     { key: 'name', title: 'Supplier', rowHeader: true },
     { key: 'contactPerson', title: 'Contact person' },
@@ -216,10 +218,29 @@ async function remove(row: SupplierView) {
         saving.value = false;
     }
 }
-/** Edit, Archive/Restore and Delete, with their confirmations, as before. */
+/**
+ * Edit, the supplier's orders and receipts (deep links, #584), then
+ * Archive/Restore and Delete with their confirmations, as before.
+ */
 function rowActions(row: SupplierView): RowAction[] {
     return [
         { label: 'Edit', disabled: saving.value, onSelect: () => begin(row) },
+        {
+            label: 'View orders',
+            onSelect: () =>
+                void router.push({
+                    name: 'PurchaseOrders',
+                    query: { supplier: row._id },
+                }),
+        },
+        {
+            label: 'View receipts',
+            onSelect: () =>
+                void router.push({
+                    name: 'Restocks',
+                    query: { supplier: row._id },
+                }),
+        },
         {
             label: row.isActive ? 'Archive' : 'Restore',
             disabled: saving.value,

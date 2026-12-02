@@ -16,6 +16,11 @@ import { createPinia, type Pinia, setActivePinia } from 'pinia';
 import { AxiosError, AxiosHeaders, type AxiosResponse } from 'axios';
 import { flush, type, field, headerText } from '@/testing/form-dom';
 import { RESTOCK_HELP } from '@/components/User/Restock/restock-help';
+import {
+    PurchaseOrderStatus,
+    UnitOfMeasure,
+    type PurchaseOrderView,
+} from '@grocery-pos/contracts';
 import { nextDraft } from '@/testing/stub-add-dialog';
 import { wedgeScan } from '@/testing/scanner';
 import { Color, useUIStore } from '@/stores/ui';
@@ -75,7 +80,7 @@ const cases: [string, PageCase][] = [
             list: 'Products',
             saveLabel: 'Save All',
             emptyMessage: 'No products to save',
-            emptyState: 'No new products added yet. Click "Add Product"',
+            emptyState: 'No new products added yet. Click "Add product"',
             // Auto-generated barcodes: both EANs are ''.
             draft: (name) => ({
                 EAN: '',
@@ -91,10 +96,10 @@ const cases: [string, PageCase][] = [
             page: RestockAdd,
             list: 'Restocks',
             saveLabel: 'Save',
-            dialogTitle: 'Save Restock Info',
-            emptyMessage: 'No restock lines to save',
+            dialogTitle: 'Save receipt',
+            emptyMessage: 'No items to save',
             emptyState:
-                'Click "Add Product" to add a line for each product received.',
+                'Click "Add item" to add a line for each product received.',
             draft: (name) => ({
                 isNewProduct: true,
                 autoGenerateEAN: true,
@@ -114,7 +119,7 @@ const cases: [string, PageCase][] = [
             saveLabel: 'Save',
             dialogTitle: 'Save Adjustment Info',
             emptyMessage: 'No adjustments to save',
-            emptyState: 'No adjustments added yet. Click "Adjust Stock"',
+            emptyState: 'No adjustments added yet. Click "Add line"',
             // Two lines for the same product.
             draft: (name) => ({
                 EAN: '4006381333931',
@@ -154,16 +159,10 @@ beforeEach(() => {
     pinia = createPinia();
     setActivePinia(pinia);
     api.post.mockReset();
-    api.get.mockImplementation(async (url: string) => ({
-        data:
-            url === '/suppliers'
-                ? {
-                      data: [{ _id: PRODUCT, name: 'Farm', isActive: true }],
-                      totalItems: 1,
-                  }
-                : [],
-    }));
+    api.get.mockImplementation(baseGet);
     nextDraft.value = {};
+    openOrders = [];
+    pickFirstSupplier = true;
     // Signed in: a user and the session marker cookie.
     Object.defineProperty(document, 'cookie', {
         configurable: true,
@@ -180,6 +179,23 @@ afterEach(() => {
 
 const Elsewhere = { render: () => h('p', 'elsewhere') };
 
+/** Open purchase orders the next `/purchase-orders` read answers (#584). */
+let openOrders: PurchaseOrderView[] = [];
+
+/** One supplier, its open orders, and an empty answer for the rest. */
+async function baseGet(url: string) {
+    if (url === '/suppliers')
+        return {
+            data: {
+                data: [{ _id: PRODUCT, name: 'Farm', isActive: true }],
+                totalItems: 1,
+            },
+        };
+    if (url === '/purchase-orders')
+        return { data: { data: openOrders, totalItems: openOrders.length } };
+    return { data: [] };
+}
+
 /**
  * `beside`: rendered next to the page, as a layout's own dialogs are
  * (e.g. the profile menu's change-password dialog, #88).
@@ -194,6 +210,11 @@ async function mountPage(page: Component, beside?: () => VNode) {
             { path: '/products', name: 'Products', component: Elsewhere },
             { path: '/restocks', name: 'Restocks', component: Elsewhere },
             { path: '/adjustments', name: 'Adjustments', component: Elsewhere },
+            {
+                path: '/purchase-orders',
+                name: 'PurchaseOrders',
+                component: Elsewhere,
+            },
         ],
     });
     routerRef.current = router;
@@ -207,7 +228,12 @@ async function mountPage(page: Component, beside?: () => VNode) {
     app.use(router);
     app.mount(host);
     await flush();
+    // Receive stock takes the supplier before any line (#584).
+    if (page === RestockAdd && pickFirstSupplier) await chooseSupplier();
 }
+
+/** Whether `mountPage` picks the supplier on Receive stock (#584). */
+let pickFirstSupplier = true;
 
 const buttons = () => [...document.body.querySelectorAll('button')];
 
@@ -225,7 +251,7 @@ async function press(text: string) {
 
 async function addDraft(c: PageCase, name: string) {
     nextDraft.value = c.draft(name);
-    // "Add Product" or "Adjust Stock": the page's first button.
+    // "Add product", "Add Product" (restock) or "Add line": the page's first button.
     buttons()[0].click();
     await flush();
     await press('Stub submit');
@@ -757,7 +783,7 @@ describe('page-wide scanning on restock and adjustments (#214)', () => {
             if (url === '/products/4800000000024')
                 throw failure(400, 'VALIDATION_001');
             if (url.startsWith('/products/')) throw failure(404, 'PRODUCT_001');
-            return { data: [] };
+            return baseGet(url);
         });
     });
     const scanned = () =>
@@ -842,7 +868,7 @@ describe('products Save All (issue #19)', () => {
         // Busy: the spinner replaces the label and the button is disabled.
         expect(saveAll.disabled).toBe(true);
         expect(button('Clear Drafts').disabled).toBe(true);
-        expect(button('Add Product').disabled).toBe(true);
+        expect(button('Add product').disabled).toBe(true);
         saveAll.click();
         await flush();
         expect(api.post).toHaveBeenCalledTimes(1);
@@ -1001,3 +1027,153 @@ async function chooseSupplier() {
         await flush();
     }
 }
+
+describe('Receive stock: supplier first, open orders offered (#584)', () => {
+    const restockCase = cases[1][1];
+    const ORDER = (id: string, outstanding: number[]): PurchaseOrderView =>
+        ({
+            _id: id,
+            supplier: { _id: PRODUCT, name: 'Farm', isActive: true },
+            status: PurchaseOrderStatus.SENT,
+            version: 1,
+            lines: outstanding.map((qty, i) => ({
+                _id: `${id.slice(0, 22)}0${i}`,
+                product: PRODUCT,
+                productName: 'MILK',
+                productActive: true,
+                unit: UnitOfMeasure.PIECE,
+                orderedQty: 5,
+                receivedQty: 5 - qty,
+                outstandingQty: qty,
+                expectedCost: 100,
+            })),
+            expectedTotal: 500,
+            receipts: [],
+            createdAt: '2026-11-30T02:00:00.000Z',
+            updatedAt: '2026-11-30T02:00:00.000Z',
+        }) as unknown as PurchaseOrderView;
+    const PO = 'aaaaaaaaaaaaaaaaaaaaaaaa';
+    const offered = () =>
+        [...document.querySelectorAll('[data-testid="open-order"]')].map((li) =>
+            li.textContent?.replace(/\s+/g, ' ').trim(),
+        );
+    const supplierSelect = () =>
+        document.querySelector<HTMLSelectElement>(
+            '[data-testid="receive-supplier"] select',
+        )!;
+    async function pick(value: string) {
+        supplierSelect().value = value;
+        supplierSelect().dispatchEvent(new Event('change', { bubbles: true }));
+        await flush();
+    }
+
+    it('refuses Add item and scans until a supplier is chosen', async () => {
+        pickFirstSupplier = false;
+        await mountPage(RestockAdd);
+        expect(button('Add item').disabled).toBe(true);
+        expect(document.body.textContent).toContain(
+            'Choose the supplier, then click "Add item"',
+        );
+        wedgeScan('4800000000017', document.body);
+        await flush();
+        expect(useUIStore().toasts.map((t) => t.lines)).toEqual([
+            ['Choose the supplier first.'],
+        ]);
+        await chooseSupplier();
+        expect(button('Add item').disabled).toBe(false);
+        expect(
+            document.querySelector('[data-testid="supplier-first"]'),
+        ).toBeNull();
+    });
+
+    it("lists the supplier's open orders with one request, none when it has none", async () => {
+        openOrders = [ORDER(PO, [2, 0, 1])];
+        await mountPage(RestockAdd);
+        const calls = api.get.mock.calls.filter(
+            ([url]) => url === '/purchase-orders',
+        );
+        expect(calls).toEqual([
+            [
+                '/purchase-orders',
+                {
+                    params: {
+                        page: 1,
+                        limit: 100,
+                        supplier: PRODUCT,
+                        open: true,
+                    },
+                },
+            ],
+        ]);
+        expect(document.body.textContent).toContain('Open orders from Farm');
+        expect(offered()).toHaveLength(1);
+        expect(offered()[0]).toContain('PO-AAAAAAAA');
+        expect(offered()[0]).toContain('2 lines outstanding');
+        const link = document.querySelector<HTMLAnchorElement>(
+            '[data-testid="open-order"] a',
+        )!;
+        expect(link.textContent?.trim()).toBe('Receive this order');
+        expect(link.getAttribute('href')).toBe(
+            `/purchase-orders?id=${PO}&receive=1`,
+        );
+
+        app?.unmount();
+        app = null;
+        openOrders = [];
+        await mountPage(RestockAdd);
+        expect(
+            document.querySelector('[data-testid="open-orders"]'),
+        ).toBeNull();
+    });
+
+    it('asks before a change that hides offered orders, keeping the lines', async () => {
+        openOrders = [ORDER(PO, [1])];
+        await mountPage(RestockAdd);
+        await addDraft(restockCase, 'First');
+        await pick('');
+        expect(document.body.textContent).toContain(
+            'The open orders from Farm will no longer be offered.',
+        );
+        await press('Keep supplier');
+        expect(supplierSelect().value).toBe(PRODUCT);
+        expect(offered()).toHaveLength(1);
+
+        await pick('');
+        await press('Change supplier');
+        expect(supplierSelect().value).toBe('');
+        expect(offered()).toHaveLength(0);
+        expect(rows()).toHaveLength(1);
+    });
+
+    it('asks for the supplier before saving lines handed over without one', async () => {
+        pickFirstSupplier = false;
+        await mountPage(RestockAdd);
+        // Lines without a supplier, as the low-stock handoff leaves them.
+        await chooseSupplier();
+        await addDraft(restockCase, 'First');
+        await pick('');
+        await press('Save');
+        expect(document.querySelector('h2')?.textContent).not.toBe(
+            restockCase.dialogTitle,
+        );
+        expect(supplierSelect().getAttribute('aria-invalid')).toBe('true');
+        expect(document.activeElement).toBe(supplierSelect());
+        expect(api.post).not.toHaveBeenCalled();
+    });
+
+    it('sends "Delivery from <supplier>" when the description is empty', async () => {
+        api.post.mockResolvedValueOnce({ data: {} });
+        await mountPage(RestockAdd);
+        await addDraft(restockCase, 'First');
+        await press('Save');
+        const saves = buttons().filter((b) => b.textContent?.trim() === 'Save');
+        saves[saves.length - 1].click();
+        await flush();
+        const [, body] = api.post.mock.calls[0] as [
+            string,
+            { description: string; supplier: string },
+        ];
+        expect(body.description).toBe('Delivery from Farm');
+        expect(body.supplier).toBe(PRODUCT);
+    });
+});
