@@ -168,33 +168,9 @@ const routes: RouteRecordRaw[] = [
                         component: () =>
                             import('@/views/User/Products/Index.vue'),
                         meta: {
-                            title: 'Products',
+                            title: 'Catalogue',
                             description:
-                                'Look up products and stock. Restockers edit, archive and set low stock levels; only an admin changes prices.',
-                            roles: [Role.Restocker, Role.Adjuster, Role.Admin],
-                        },
-                    },
-                    {
-                        path: 'add',
-                        name: 'Products/Add',
-                        component: () =>
-                            import('@/views/User/Products/Add.vue'),
-                        meta: {
-                            tab: 'Products',
-                            title: 'Add products',
-                            description:
-                                "Add products with barcode, unit and price. A product's unit can't be changed later.",
-                            roles: [Role.Restocker, Role.Admin],
-                        },
-                    },
-                    {
-                        path: 'inventory',
-                        name: 'Inventories',
-                        component: () => import('@/views/User/Inventories.vue'),
-                        meta: {
-                            title: 'Inventory',
-                            description:
-                                'Stock on hand for every product, with batches and expiry dates.',
+                                'Every product with its stock. Restockers edit, archive and set low stock levels; only an admin changes prices.',
                             queryTitle: [
                                 {
                                     key: 'lowStock',
@@ -213,6 +189,46 @@ const routes: RouteRecordRaw[] = [
                             ],
                             roles: [Role.Restocker, Role.Adjuster, Role.Admin],
                         },
+                    },
+                    {
+                        path: 'add',
+                        name: 'Products/Add',
+                        component: () =>
+                            import('@/views/User/Products/Add.vue'),
+                        meta: {
+                            tab: 'Products',
+                            title: 'Add products',
+                            description:
+                                "Add products with barcode, unit and price. A product's unit can't be changed later.",
+                            roles: [Role.Restocker, Role.Admin],
+                        },
+                    },
+                    {
+                        path: 'expiring',
+                        name: 'ProductsExpiring',
+                        component: () =>
+                            import('@/views/User/Products/Expiring.vue'),
+                        meta: {
+                            title: 'Expiring',
+                            description:
+                                'Batches with expiry dates, expiring soonest first. Expired stock is never sold.',
+                            roles: [Role.Restocker, Role.Adjuster, Role.Admin],
+                        },
+                    },
+                    {
+                        // Inventory joined the Catalogue in #581: its old
+                        // name redirects there with the same query, and its
+                        // expiring deep link to the Expiring tab.
+                        path: 'inventory',
+                        name: 'Inventories',
+                        redirect: (to) => ({
+                            name:
+                                to.query.expiring === 'true'
+                                    ? 'ProductsExpiring'
+                                    : 'Products',
+                            query: to.query,
+                            hash: to.hash,
+                        }),
                     },
                     {
                         path: 'categories',

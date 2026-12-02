@@ -249,7 +249,7 @@ async function renderWithRouter(roles: string[], payload: unknown) {
         history: createMemoryHistory(),
         routes: [
             { path: '/', name: 'Dashboard', component: Dashboard },
-            { path: '/inventory', name: 'Inventories', component: stub },
+            { path: '/expiring', name: 'ProductsExpiring', component: stub },
             { path: '/products', name: 'Products', component: stub },
             { path: '/sales', name: 'SalesHistory', component: stub },
         ],
@@ -337,13 +337,13 @@ describe('Dashboard sections (issue #212)', () => {
         const link = document.querySelector<HTMLAnchorElement>(
             '[data-stat="outOfStock"]',
         );
-        expect(link?.getAttribute('href')).toBe('/inventory?outOfStock=true');
+        expect(link?.getAttribute('href')).toBe('/products?outOfStock=true');
         link!.dispatchEvent(
             new MouseEvent('click', { bubbles: true, button: 0 }),
         );
         await new Promise((resolve) => setTimeout(resolve, 0));
         expect(router.currentRoute.value).toMatchObject({
-            name: 'Inventories',
+            name: 'Products',
             query: { outOfStock: 'true' },
         });
     });
@@ -351,10 +351,10 @@ describe('Dashboard sections (issue #212)', () => {
 
 describe('Dashboard tiles per role (issue #166)', () => {
     const INVENTORY_LINKS = {
-        expiring: '/inventory?expiring=true',
+        expiring: '/expiring?expiring=true',
         products: null,
-        lowStock: '/inventory?lowStock=true',
-        outOfStock: '/inventory?outOfStock=true',
+        lowStock: '/products?lowStock=true',
+        outOfStock: '/products?outOfStock=true',
     };
 
     it.each([['RESTOCKER'], ['ADJUSTER']])(
@@ -595,9 +595,9 @@ it('links the low-stock tile to the filtered inventory list for inventory roles'
                 component: { template: '<div>Products</div>' },
             },
             {
-                path: '/inventory',
-                name: 'Inventories',
-                component: { template: '<div>Inventory</div>' },
+                path: '/expiring',
+                name: 'ProductsExpiring',
+                component: { template: '<div>Expiring</div>' },
             },
         ],
     });
@@ -612,13 +612,13 @@ it('links the low-stock tile to the filtered inventory list for inventory roles'
     app.mount(host);
     for (let i = 0; i < 5; i++) await nextTick();
     const link = document.querySelector<HTMLAnchorElement>(
-        'a[href="/inventory?lowStock=true"]',
+        'a[href="/products?lowStock=true"]',
     );
     expect(link?.textContent).toContain('Low Stock Items');
     link!.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }));
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(router.currentRoute.value).toMatchObject({
-        name: 'Inventories',
+        name: 'Products',
         query: { lowStock: 'true' },
     });
 });

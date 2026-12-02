@@ -599,7 +599,7 @@ describe('UserLayout sidebar items are links (#143)', () => {
     });
 
     it.each([
-        ['/admin/products/inventory?lowStock=true', 'Products'],
+        ['/admin/products/list?lowStock=true', 'Products'],
         ['/admin/products/add', 'Products'],
         ['/admin/purchasing/receive', 'Purchasing'],
         ['/admin/sales/reports', 'Sales'],

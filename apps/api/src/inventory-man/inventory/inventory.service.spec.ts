@@ -1219,6 +1219,25 @@ describe('InventoryService.getAll (issue #14)', () => {
         expect(stage(pipeline, '$match')).toEqual([]);
     });
 
+    it("filters on the joined product's category after the lookup (#581)", () => {
+        const id = '507f1f77bcf86cd799439011';
+        const pipeline = inventoryListPipeline({
+            ...page,
+            status: 'all',
+            category: id,
+        });
+        const unwindAt = pipeline.findIndex((s) => '$unwind' in s);
+        const matches = stage(pipeline, '$match');
+        expect(matches).toHaveLength(1);
+        expect(JSON.stringify(matches[0])).toBe(
+            JSON.stringify({ $match: { 'product.category': id } }),
+        );
+        expect(pipeline.indexOf(matches[0])).toBeGreaterThan(unwindAt);
+        expect(
+            stage(inventoryListPipeline({ ...page, status: 'all' }), '$match'),
+        ).toEqual([]);
+    });
+
     it('lists active products by default, archived or all on request (#445)', () => {
         const statusMatch = (status?: 'active' | 'archived' | 'all') => {
             const pipeline = inventoryListPipeline({ ...page, status });

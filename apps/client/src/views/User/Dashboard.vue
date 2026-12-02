@@ -290,10 +290,13 @@ function attention(
 const tileLinks = computed<Partial<Record<StatKey, RouteLocationRaw>>>(() =>
     hasRouter && canOpenInventory.value
         ? {
-              expiring: { name: 'Inventories', query: { expiring: 'true' } },
-              lowStock: { name: 'Inventories', query: { lowStock: 'true' } },
+              expiring: {
+                  name: 'ProductsExpiring',
+                  query: { expiring: 'true' },
+              },
+              lowStock: { name: 'Products', query: { lowStock: 'true' } },
               outOfStock: {
-                  name: 'Inventories',
+                  name: 'Products',
                   query: { outOfStock: 'true' },
               },
           }

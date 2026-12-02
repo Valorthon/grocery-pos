@@ -25,18 +25,16 @@ describe('route titles (#159)', () => {
         expect(untitled).toEqual([]);
     });
 
-    it('titles the low-stock list on its own, and plain Inventory without it', () => {
-        const low = router.resolve('/admin/products/inventory?lowStock=true');
+    it('titles the low-stock list on its own, and plain Catalogue without it (#581)', () => {
+        const low = router.resolve('/admin/products/list?lowStock=true');
         expect(routeTitle(low)).toBe('Low stock');
         expect(pageTitle(routeTitle(low))).toBe('Low stock · Grocery POS');
-        expect(routeTitle(router.resolve('/admin/products/inventory'))).toBe(
-            'Inventory',
+        expect(routeTitle(router.resolve('/admin/products/list'))).toBe(
+            'Catalogue',
         );
         expect(
-            routeTitle(
-                router.resolve('/admin/products/inventory?lowStock=false'),
-            ),
-        ).toBe('Inventory');
+            routeTitle(router.resolve('/admin/products/list?lowStock=false')),
+        ).toBe('Catalogue');
     });
 
     it('tolerates a route with no meta or query', () => {
@@ -73,23 +71,21 @@ describe('route summaries (#262)', () => {
     });
 
     it('picks the query variant, else the page summary', () => {
-        const inv = routeDescription(
-            router.resolve('/admin/products/inventory'),
-        );
-        expect(inv).toMatch(/^Stock on hand/);
+        const inv = routeDescription(router.resolve('/admin/products/list'));
+        expect(inv).toMatch(/^Every product with its stock/);
         expect(
             routeDescription(
-                router.resolve('/admin/products/inventory?lowStock=true'),
+                router.resolve('/admin/products/list?lowStock=true'),
             ),
         ).toMatch(/low stock level/);
         expect(
             routeDescription(
-                router.resolve('/admin/products/inventory?outOfStock=true'),
+                router.resolve('/admin/products/list?outOfStock=true'),
             ),
         ).toMatch(/no stock left/);
         expect(
             routeDescription(
-                router.resolve('/admin/products/inventory?lowStock=no'),
+                router.resolve('/admin/products/list?lowStock=no'),
             ),
         ).toBe(inv);
         expect(routeDescription({})).toBeUndefined();

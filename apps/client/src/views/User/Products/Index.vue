@@ -1,26 +1,59 @@
 <template>
     <PageFrame>
+        <template #actions>
+            <BaseButton
+                v-if="canRestock && (applied.lowStock || applied.outOfStock)"
+                size="sm"
+                :disabled="loading || !!loadError || sourceRows.length === 0"
+                @click="createRestock"
+                >Restock listed items</BaseButton
+            >
+            <BaseButton
+                v-if="canRestock && (applied.lowStock || applied.outOfStock)"
+                size="sm"
+                variant="outline"
+                :disabled="loading || !!loadError || sourceRows.length === 0"
+                @click="createPurchaseOrder"
+                >Create purchase order</BaseButton
+            >
+        </template>
         <PageCard>
             <FilterBar
-                v-model:search="searchName"
-                search-label="Product Name"
+                v-model:search="searchTerm"
+                search-label="Search name or barcode"
                 :active="filtersActive"
                 class="px-5 py-4 border-b border-line"
                 @search="onSearch"
                 @clear="resetFilters"
             >
-                <BaseInput
-                    v-model="searchEAN"
-                    label="EAN / Barcode"
-                    clearable
-                    @clear="applySearch"
-                />
+                <div class="flex flex-col gap-1 self-end">
+                    <SegmentedFilter
+                        :model-value="stockFilter"
+                        :options="stockFilterOptions"
+                        label="Stock status"
+                        data-testid="stock-filter"
+                        :aria-describedby="
+                            productStatus === 'archived'
+                                ? 'stock-filter-reason'
+                                : undefined
+                        "
+                        @update:model-value="setStockFilter"
+                    />
+                    <p
+                        v-if="productStatus === 'archived'"
+                        id="stock-filter-reason"
+                        class="text-xs text-muted"
+                        data-testid="stock-filter-reason"
+                    >
+                        Low and out of stock count active products only.
+                    </p>
+                </div>
                 <SegmentedFilter
-                    :model-value="status"
-                    :options="STATUS_FILTERS"
-                    label="Status"
+                    :model-value="productStatus"
+                    :options="PRODUCT_STATUS_FILTERS"
+                    label="Product status"
                     data-testid="status-filter"
-                    @update:model-value="setStatus"
+                    @update:model-value="setProductStatus"
                 />
                 <BaseSelect
                     v-model="categoryFilter"
@@ -50,7 +83,13 @@
                     Retry
                 </button>
             </p>
-
+            <p
+                v-if="deepLinkNote"
+                class="px-5 py-2 text-sm text-muted"
+                data-testid="deep-link-note"
+            >
+                {{ deepLinkNote }}
+            </p>
             <BaseTable
                 v-model:page="page"
                 v-model:items-per-page="limit"
@@ -63,19 +102,34 @@
                 empty-text="No products found"
                 :items-length="totalItems"
                 @click:row="openRow"
-                @retry="fetchProducts"
+                @retry="fetchCatalogue"
             >
                 <template #cell-name="{ item }"
-                    ><ProductCell :name="item.name" :ean="item.EAN"
-                /></template>
-                <template #cell-status="{ item }"
-                    ><StatusBadge
-                        :status="
-                            item.isActive === false ? 'archived' : 'active'
-                        "
-                        :map="PRODUCT_STATUS"
-                        data-testid="product-status"
-                /></template>
+                    ><ProductCell :name="item.name" :ean="item.EAN" /><span
+                        v-if="item.isActive === false"
+                        class="mt-1 block"
+                        ><StatusBadge
+                            status="archived"
+                            :map="PRODUCT_STATUS"
+                            data-testid="product-status" /></span
+                ></template>
+                <template #cell-category="{ item }">{{
+                    categories.find((row) => row._id === item.category)?.name ??
+                    (item.category ? 'Unavailable category' : 'Uncategorized')
+                }}</template>
+                <template #cell-stock="{ item }"
+                    ><span class="block">{{ item.stockText }}</span
+                    ><span class="mt-1 block"
+                        ><StatusBadge
+                            :status="item.stockStatus"
+                            :map="STATUS"
+                            data-testid="stock-status" /></span
+                ></template>
+                <template #cell-reorderLevel="{ item }"
+                    ><span class="text-muted">{{
+                        item.reorderLevelText
+                    }}</span></template
+                >
                 <template #cell-price="{ item }">
                     <span class="font-medium">{{
                         formatCurrency(item.price) + '/' + unitLabel(item.unit)
@@ -84,10 +138,6 @@
                 <template #cell-cost="{ item }"
                     ><ProductCostSummary :product="item._id" :unit="item.unit"
                 /></template>
-                <template #cell-category="{ item }">{{
-                    categories.find((row) => row._id === item.category)?.name ??
-                    (item.category ? 'Unavailable category' : 'Uncategorized')
-                }}</template>
                 <template #cell-actions="{ item }">
                     <RowActions
                         :label="item.name"
@@ -114,7 +164,7 @@
                         if (!value) editing = null;
                     }
                 "
-                @saved="fetchProducts"
+                @saved="fetchCatalogue"
             />
             <ConfirmDialog :request="request" @answer="answer" />
         </PageCard>
@@ -122,7 +172,18 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * The Catalogue (#581): Product list and Inventory in one list, built on
+ * `GET /inventories` (stock plus the populated product), one request per
+ * load. Every product gets an inventory row when it is created (Add
+ * products and a restock's new product both write one).
+ */
 import { PRODUCT_HELP, PRODUCT_STATUS } from '../list-help';
+import {
+    INVENTORY_HELP,
+    STOCK_STATUS as STATUS,
+    type StockStatus,
+} from '@/components/User/Inventory/inventory-help';
 import { useCategories } from '@/composables/useCategories';
 import { findExactProduct, scannedTerm } from '@/composables/useBarcodeCapture';
 import ProductCostSummary from '@/components/User/Product/ProductCostSummary.vue';
@@ -132,8 +193,13 @@ import {
     formatQuantity,
     reorderLevelOf,
 } from '@grocery-pos/contracts';
-import { computed, ref } from 'vue';
-import { useRouter } from 'vue-router';
+import type {
+    InventoryRow,
+    Paginated,
+    ProductView,
+} from '@grocery-pos/contracts';
+import { computed, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import FilterBar from '@/components/ui/FilterBar.vue';
 import api from '@/axios';
 import PageCard from '@/components/ui/PageCard.vue';
@@ -141,6 +207,7 @@ import PageFrame from '@/components/ui/PageFrame.vue';
 import StockHistory from '@/components/User/Inventory/StockHistory.vue';
 import EditProductDialog from '@/components/User/Product/EditProductDialog.vue';
 import BaseSelect from '@/components/ui/BaseSelect.vue';
+import BaseButton from '@/components/ui/BaseButton.vue';
 import SegmentedFilter from '@/components/ui/SegmentedFilter.vue';
 import ProductCell from '@/components/ui/ProductCell.vue';
 import StatusBadge from '@/components/ui/StatusBadge.vue';
@@ -149,12 +216,12 @@ import { useConfirm } from '@/composables/useConfirm';
 import { useUIStore, Color } from '@/stores/ui';
 import { apiErrorText } from '@/utils/api-error';
 import BaseTable from '@/components/ui/BaseTable.vue';
-import BaseInput from '@/components/ui/BaseInput.vue';
 import RowActions from '@/components/ui/RowActions.vue';
 import type { RowAction } from '@/components/ui/row-actions';
 import { formatCurrency } from '@/utils/currency';
-import type { Paginated, ProductView } from '@grocery-pos/contracts';
 import { useAuthStore } from '@/stores/auth';
+import { useRestockPrefillStore } from '@/stores/restockPrefill';
+import { usePurchaseOrderPrefillStore } from '@/stores/purchaseOrderPrefill';
 import { canOpenRoute, type RouteAccessMeta } from '@/router/access';
 import {
     useAppliedFilters,
@@ -169,35 +236,123 @@ const {
 } = useCategories();
 const categoryFilter = ref<string | number | null>(null);
 const router = useRouter();
+const route = useRoute();
 const authStore = useAuthStore();
 const history = ref<ProductView | null>(null);
 // Offered only to whoever the router lets onto Products/Add (#83): an
-// Adjuster can list products but not add them.
+// Adjuster can list products but not edit them.
 const canAddProducts = computed(() =>
     canOpenRoute(
         router.resolve({ name: 'Products/Add' }).meta as RouteAccessMeta,
         authStore.user?.roles ?? [],
     ),
 );
-const { page, limit, search } = useListPaging(() => fetchProducts());
-const totalItems = ref(0);
-const searchName = ref('');
-const searchEAN = ref('');
-type StatusFilter = 'active' | 'archived' | 'all';
-const STATUS_FILTERS: { value: StatusFilter; label: string }[] = [
-    { value: 'active', label: 'Active' },
-    { value: 'archived', label: 'Archived' },
+const canRestock = computed(
+    () => authStore.isAdmin || authStore.hasRole(Role.Restocker),
+);
+const prefill = useRestockPrefillStore();
+const poPrefill = usePurchaseOrderPrefillStore();
+
+const lowStock = ref(route?.query.lowStock === 'true');
+// Low stock and out of stock are exclusive (#212); low stock wins a URL with both.
+const outOfStock = ref(!lowStock.value && route?.query.outOfStock === 'true');
+type StockFilter = 'all' | 'low' | 'out';
+const STOCK_FILTERS: { value: StockFilter; label: string }[] = [
     { value: 'all', label: 'All' },
+    { value: 'low', label: 'Low stock' },
+    { value: 'out', label: 'Out of stock' },
 ];
-const status = ref<StatusFilter>('active');
-function setStatus(value: StatusFilter) {
-    status.value = value;
+const stockFilter = computed<StockFilter>(() =>
+    lowStock.value ? 'low' : outOfStock.value ? 'out' : 'all',
+);
+function setStockFilter(value: StockFilter) {
+    lowStock.value = value === 'low';
+    outOfStock.value = value === 'out';
+    syncStockQuery();
+}
+type ProductStatusFilter = 'active' | 'archived' | 'all';
+const PRODUCT_STATUS_FILTERS: { value: ProductStatusFilter; label: string }[] =
+    [
+        { value: 'active', label: 'Active' },
+        { value: 'archived', label: 'Archived' },
+        { value: 'all', label: 'All' },
+    ];
+const productStatus = ref<ProductStatusFilter>('active');
+function setProductStatus(value: ProductStatusFilter) {
+    productStatus.value = value;
+    // Low and out of stock are active-only (#40): Archived resets them to
+    // All in the same load (owner decision, #445).
+    if (value === 'archived' && (lowStock.value || outOfStock.value)) {
+        lowStock.value = false;
+        outOfStock.value = false;
+        syncStockQuery();
+        return;
+    }
     applySearch();
 }
-const editing = ref<ProductListRow | null>(null);
+const stockFilterOptions = computed(() =>
+    STOCK_FILTERS.map((option) => ({
+        ...option,
+        disabled: productStatus.value === 'archived' && option.value !== 'all',
+    })),
+);
+/** Applies the stock filters and mirrors them in the URL. */
+function syncStockQuery() {
+    applySearch();
+    void router.replace({
+        query: {
+            ...route?.query,
+            lowStock: lowStock.value ? 'true' : undefined,
+            outOfStock: outOfStock.value ? 'true' : undefined,
+        },
+    });
+}
+watch(
+    () => [route?.query.lowStock, route?.query.outOfStock],
+    ([low, out]) => {
+        const nextLow = low === 'true';
+        const nextOut = !nextLow && out === 'true';
+        if (lowStock.value !== nextLow || outOfStock.value !== nextOut) {
+            lowStock.value = nextLow;
+            outOfStock.value = nextOut;
+            applySearch();
+        }
+    },
+);
+
+const sourceRows = ref<InventoryRow[]>([]);
+async function createRestock() {
+    if (
+        !canRestock.value ||
+        !sourceRows.value.length ||
+        loadError.value ||
+        loading.value
+    )
+        return;
+    if (prefill.prepare(sourceRows.value))
+        await router.push({ name: 'Restocks/Add' });
+}
+async function createPurchaseOrder() {
+    if (
+        !canRestock.value ||
+        !sourceRows.value.length ||
+        loadError.value ||
+        loading.value
+    )
+        return;
+    if (poPrefill.prepare(sourceRows.value))
+        await router.push({ name: 'PurchaseOrders' });
+}
+
+const { page, limit, search } = useListPaging(() => fetchCatalogue(), 25);
+const totalItems = ref(0);
+const searchTerm = ref('');
+// A scanned code searches barcodes; any other term, names.
+const searchEAN = ref('');
+const editing = ref<CatalogueRow | null>(null);
 const saving = ref(false);
 const { request, confirm, answer } = useConfirm();
-async function archive(item: ProductListRow) {
+async function archive(item: CatalogueRow) {
     if (saving.value) return;
     const restore = item.isActive === false;
     if (
@@ -216,7 +371,7 @@ async function archive(item: ProductListRow) {
         await api.patch('/products', {
             updates: [{ product: item._id, update: { isActive: restore } }],
         });
-        await fetchProducts();
+        await fetchCatalogue();
     } catch (cause) {
         useUIStore().queueMessage(Color.ERROR, apiErrorText(cause));
     } finally {
@@ -227,9 +382,11 @@ async function archive(item: ProductListRow) {
 // What the list was last searched for: paging and Retry reuse it.
 const { applied, apply: applySearch } = useAppliedFilters(
     () => ({
-        name: searchName.value,
+        name: searchEAN.value ? '' : searchTerm.value.trim(),
         EAN: searchEAN.value,
-        status: status.value,
+        lowStock: lowStock.value,
+        outOfStock: outOfStock.value,
+        status: productStatus.value,
         category: categoryFilter.value,
     }),
     search,
@@ -238,39 +395,52 @@ const { applied, apply: applySearch } = useAppliedFilters(
 /**
  * A scan (a barcode-shaped term + Enter) opens its one exact product,
  * archived too: Edit for product editors, else Stock history (#214).
- * The list is searched for it too (#444). Anything else, or no single
- * exact match, is the normal search.
+ * Found or not, the list is searched for the code (#444).
  */
 // Only the latest search acts: a late exact lookup is dropped (#444).
 let searchSeq = 0;
 async function onSearch() {
     const seq = ++searchSeq;
-    const code = scannedTerm(searchName.value, searchEAN.value);
+    const code = scannedTerm(searchTerm.value);
+    searchEAN.value = '';
     if (code) {
         const found = await findExactProduct(code).catch(() => null);
         if (seq !== searchSeq) return;
         if (found) {
-            const row = { ...found, id: found._id };
+            const row = toRow({ product: found, stock: 0 });
             if (canAddProducts.value) editing.value = row;
             else history.value = row;
-            // The list shows that row too, behind the dialog and after it
-            // closes (#444): the code is searched as a barcode.
-            searchName.value = '';
-            searchEAN.value = code;
-            // An archived product shows under All (owner decision, #444).
-            if (found.isActive === false) status.value = 'all';
+            // An archived product's row shows under All (#444, #445).
+            if (found.isActive === false) productStatus.value = 'all';
         }
+        searchEAN.value = code;
     }
     applySearch();
 }
 
-// Name first, then Category and Price (#172). The list API returns no
-// stock, so Stock is not a column here (recorded on #172).
 const headers = [
-    // Name with its EAN below (#242).
-    { key: 'name', title: 'Name', rowHeader: true },
-    { key: 'category', title: 'Category' },
-    { key: 'price', title: 'Price', align: 'right' as const },
+    { key: 'name', title: 'Product', rowHeader: true },
+    { key: 'category', title: 'Category', hideBelow: 'md' as const },
+    {
+        key: 'stock',
+        title: 'Stock',
+        align: 'right' as const,
+        help: INVENTORY_HELP.stock,
+    },
+    {
+        key: 'reorderLevel',
+        title: 'Low stock at',
+        align: 'right' as const,
+        help: INVENTORY_HELP.reorderLevel,
+        // Hidden below md (#210); the Stock history dialog shows it.
+        hideBelow: 'md' as const,
+    },
+    {
+        key: 'price',
+        title: 'Price',
+        align: 'right' as const,
+        hideBelow: 'sm' as const,
+    },
     ...(authStore.user?.roles.includes(Role.Admin)
         ? [
               {
@@ -278,26 +448,26 @@ const headers = [
                   title: 'Latest cost / margin estimate',
                   align: 'right' as const,
                   help: PRODUCT_HELP.cost,
+                  hideBelow: 'lg' as const,
               },
           ]
         : []),
-    { key: 'status', title: 'Status', help: PRODUCT_HELP.status },
     { key: 'actions', title: 'Actions', align: 'right' as const },
 ];
 
-/** A row opens Edit for product editors, else Stock history (#242, as #214). */
+/** A row opens Edit for product editors, else Stock history (#311). */
 const rowHint = computed(() =>
     canAddProducts.value
         ? 'Press Enter to edit the product'
         : 'Press Enter to open its stock history',
 );
-function openRow(item: ProductListRow) {
+function openRow(item: CatalogueRow) {
     if (canAddProducts.value) editing.value = item;
     else history.value = item;
 }
 
-/** History for everyone here; Edit and Archive/Restore as before (#83). */
-function rowActions(item: ProductListRow): RowAction[] {
+/** History for everyone here; Edit and Archive/Restore for editors (#83). */
+function rowActions(item: CatalogueRow): RowAction[] {
     return [
         { label: 'Stock history', onSelect: () => (history.value = item) },
         ...(canAddProducts.value
@@ -314,24 +484,56 @@ function rowActions(item: ProductListRow): RowAction[] {
     ];
 }
 
-/** A row of the products table. */
-interface ProductListRow extends ProductView {
-    id: string;
+/** The #40 / dashboard predicate: out at ≤ 0, low at ≤ the low stock level. */
+function stockStatus(stock: number, reorderLevel: number): StockStatus {
+    if (stock <= 0) return 'out';
+    return stock <= reorderLevel ? 'low' : 'ok';
 }
 
-const serverItems = ref<ProductListRow[]>([]);
+/** A row of the Catalogue: the product plus its stock. */
+interface CatalogueRow extends ProductView {
+    id: string;
+    stockText: string;
+    stockStatus: StockStatus;
+    reorderLevelText: string;
+}
 
-/** Clear Filters is enabled while any filter is off its default (#215). */
+function toRow(row: Pick<InventoryRow, 'product' | 'stock'>): CatalogueRow {
+    const product = row.product;
+    return {
+        ...product,
+        id: product._id,
+        stockText: formatQuantity(row.stock, product.unit),
+        stockStatus: stockStatus(row.stock, reorderLevelOf(product)),
+        reorderLevelText: formatQuantity(reorderLevelOf(product), product.unit),
+    };
+}
+
+const serverItems = ref<CatalogueRow[]>([]);
+
+/** The note above the table for a deep-linked filter (#215). */
+const deepLinkNote = computed(() =>
+    applied.value.lowStock
+        ? 'Showing products at or below their low stock level'
+        : applied.value.outOfStock
+          ? 'Showing products out of stock'
+          : '',
+);
+
+/** Clear Filters is enabled while any filter or deep link is set (#215). */
 const filtersActive = computed(
     () =>
         !!(
-            searchName.value ||
-            searchEAN.value ||
-            status.value !== 'active' ||
+            searchTerm.value ||
+            lowStock.value ||
+            outOfStock.value ||
+            productStatus.value !== 'active' ||
             categoryFilter.value ||
+            applied.value.status !== 'active' ||
             applied.value.name ||
             applied.value.EAN ||
-            applied.value.status !== 'active' ||
+            applied.value.lowStock ||
+            applied.value.outOfStock ||
             applied.value.category
         ),
 );
@@ -339,24 +541,36 @@ const filtersActive = computed(
 const resetFilters = () => {
     searchSeq++; // a pending scan lookup no longer acts
     searchEAN.value = '';
-    status.value = 'active';
+    searchTerm.value = '';
+    lowStock.value = false;
+    outOfStock.value = false;
+    productStatus.value = 'active';
     categoryFilter.value = null;
-    searchName.value = '';
     applySearch();
+    if (route?.query.lowStock || route?.query.outOfStock)
+        void router.replace({
+            query: {
+                ...route?.query,
+                lowStock: undefined,
+                outOfStock: undefined,
+            },
+        });
 };
 
 const {
     loading,
     error: loadError,
-    load: fetchProducts,
+    load: fetchCatalogue,
 } = useListFetch(
     () =>
-        api.get<Paginated<ProductView>>(`/products`, {
+        api.get<Paginated<InventoryRow>>('/inventories', {
             params: {
                 page: page.value,
                 limit: limit.value,
                 name: applied.value.name?.toUpperCase(),
                 EAN: applied.value.EAN,
+                lowStock: applied.value.lowStock || undefined,
+                outOfStock: applied.value.outOfStock || undefined,
                 status: applied.value.status,
                 ...(applied.value.category && {
                     category: applied.value.category,
@@ -364,19 +578,12 @@ const {
             },
         }),
     (result) => {
-        serverItems.value = result.data.data.map((product) => ({
-            ...product,
-            id: product._id,
-            EAN: product.EAN,
-            name: product.name,
-            price: product.price,
-            unit: product.unit,
-        }));
-
+        sourceRows.value = result.data.data;
+        serverItems.value = result.data.data.map(toRow);
         totalItems.value = result.data.totalItems;
     },
     'Could not load the products.',
 );
 
-void fetchProducts();
+void fetchCatalogue();
 </script>
