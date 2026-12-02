@@ -733,7 +733,14 @@ async function newFromQuery(flag: unknown) {
     void router.replace({ query });
     if (selected.value) {
         await back();
-        if (selected.value) return;
+        if (selected.value) {
+            // Declined: the open count stays, addressed as its deep link
+            // (`?source=`), so a reload opens it again.
+            void router.replace({
+                query: { ...query, source: selected.value._id },
+            });
+            return;
+        }
     }
     // Its fields are disabled while the list loads.
     if (busy.value)

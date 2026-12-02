@@ -1182,7 +1182,14 @@ async function newFromQuery(flag: unknown) {
     void router.replace({ query });
     if (editing.value) {
         await closeEditor();
-        if (editing.value) return;
+        if (editing.value) {
+            // Declined: the open order stays, and so does its address.
+            if (current.value)
+                void router.replace({
+                    query: { ...query, id: current.value._id },
+                });
+            return;
+        }
     }
     startNew([]);
 }

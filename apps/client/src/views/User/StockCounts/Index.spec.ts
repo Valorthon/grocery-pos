@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createApp, type App } from 'vue';
+import { createApp, ref, type App } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import {
     ErrorCode,
@@ -20,16 +20,18 @@ vi.mock('@/axios', () => ({ default: api }));
 const routing = vi.hoisted(() => ({
     guard: vi.fn(),
     replace: vi.fn(),
-    query: {} as Record<string, string>,
+    route: { value: { query: {} as Record<string, string> } },
 }));
 vi.mock('vue-router', async (importOriginal) => ({
     ...(await importOriginal<typeof import('vue-router')>()),
     onBeforeRouteLeave: routing.guard,
     useRouter: () => ({
-        currentRoute: { value: { query: routing.query } },
+        currentRoute: routing.route,
         replace: routing.replace,
     }),
 }));
+// Reactive like the router's: the section's "New count" is `?new=1` (#580).
+routing.route = ref({ query: {} as Record<string, string> });
 const id = '507f1f77bcf86cd799439011',
     product = '507f1f77bcf86cd799439012',
     line = '507f1f77bcf86cd799439013';
@@ -634,13 +636,13 @@ describe('physical stock count workflow', () => {
 
 describe('New count from the Stock corrections section (#580)', () => {
     afterEach(() => {
-        routing.query = {};
+        routing.route.value = { query: {} };
         routing.replace.mockReset();
     });
 
     it('focuses the start form on ?new=1 and drops the flag', async () => {
         api.get.mockResolvedValue({ data: { data: [], totalItems: 0 } });
-        routing.query = { new: '1' };
+        routing.route.value = { query: { new: '1' } };
         await mount();
         await flush();
         expect(document.activeElement?.tagName).toBe('SELECT');
@@ -648,5 +650,20 @@ describe('New count from the Stock corrections section (#580)', () => {
             'Start count',
         );
         expect(routing.replace).toHaveBeenCalledWith({ query: {} });
+    });
+
+    it('keeps the open count addressed when Stay is chosen (review)', async () => {
+        await mount();
+        await exact('Open count');
+        await enter('0.5');
+        routing.route.value = { query: { new: '1' } };
+        await flush();
+        await exact('Stay');
+        await flush();
+
+        expect(document.querySelector(`#count-${line}`)).not.toBeNull();
+        expect(routing.replace).toHaveBeenLastCalledWith({
+            query: { source: id },
+        });
     });
 });

@@ -1231,3 +1231,34 @@ describe('New purchase order from the Purchasing section (#580)', () => {
         expect(document.body.textContent).not.toContain('Save draft');
     });
 });
+
+describe('New purchase order over an open order (#580 review)', () => {
+    it('keeps ?id= when the discard question is declined', async () => {
+        const draft = order(PurchaseOrderStatus.DRAFT);
+        const base = api.get.getMockImplementation()!;
+        api.get.mockImplementation((url: string): Promise<unknown> =>
+            url === '/purchase-orders'
+                ? Promise.resolve({ data: { data: [draft], totalItems: 1 } })
+                : (base(url) as Promise<unknown>),
+        );
+        await mount();
+        await press('Open');
+        const label = [...document.querySelectorAll('label')].find((l) =>
+            l.textContent?.includes('Note (optional)'),
+        )!;
+        const note = document.getElementById(label.htmlFor) as HTMLInputElement;
+        note.value = 'changed';
+        note.dispatchEvent(new Event('input'));
+        await flush();
+        nav.replace.mockClear();
+
+        await press('New purchase order');
+        expect(document.body.textContent).toContain('Discard changes?');
+        await press('Cancel');
+
+        expect(document.body.textContent).toContain('Save draft');
+        expect(nav.replace).toHaveBeenLastCalledWith({
+            query: { id: 'po1' },
+        });
+    });
+});

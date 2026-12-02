@@ -19,7 +19,9 @@ function moved(name: string) {
 /**
  * A bare section address goes to the first tab the viewer can open (#580),
  * query kept (the old `/admin/products?…` lands on Products). With none,
- * the first tab: the guard then turns the viewer away as before.
+ * the first tab: the guard then turns the viewer away as before. Signed
+ * out, `roles` is empty and no tab qualifies, so the first tab is the
+ * target and the guard sends the visitor to Login.
  */
 function firstTab(key: SectionKey) {
     return (to: RouteLocation) => {
