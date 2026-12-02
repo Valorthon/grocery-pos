@@ -48,8 +48,8 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
         title: 'Products',
         path: '/admin/products',
         tabs: [
-            { name: 'Products', label: 'Products' },
-            { name: 'Inventories', label: 'Inventory' },
+            { name: 'Products', label: 'Catalogue' },
+            { name: 'ProductsExpiring', label: 'Expiring' },
             { name: 'Categories', label: 'Categories' },
         ],
         actions: [

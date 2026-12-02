@@ -76,7 +76,7 @@ export const PERMISSIONS: Permission[] = [
             'GET /products/:id/movements',
             'GET /products/:id/movements/integrity',
         ],
-        pages: ['Inventories', 'Products'],
+        pages: ['Products'],
     },
     {
         label: 'View sales reports and export CSV',
@@ -110,7 +110,7 @@ export const PERMISSIONS: Permission[] = [
             'GET /inventories/batches',
             'GET /inventories/expiry-tracking',
         ],
-        pages: ['Inventories'],
+        pages: ['ProductsExpiring'],
     },
     {
         label: 'Manage suppliers and receipt cost defaults',
@@ -320,7 +320,7 @@ export const PERMISSIONS: Permission[] = [
         label: 'View inventory',
         roles: [Role.Restocker, Role.Adjuster],
         routes: ['GET /inventories'],
-        pages: ['Inventories'],
+        pages: ['Products'],
     },
     {
         label: 'Create and view restocks',

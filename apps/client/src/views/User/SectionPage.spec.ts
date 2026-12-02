@@ -24,7 +24,7 @@ const layout = {
 vi.mock('@/layouts/UserLayout.vue', () => layout);
 for (const view of [
     'Dashboard',
-    'Inventories',
+    'Products/Expiring',
     'Products/Index',
     'Products/Add',
     'Categories/Index',
@@ -129,9 +129,9 @@ describe('section page (#580)', () => {
     });
 
     it.each([
-        [[Role.Admin], ['Products', 'Inventory', 'Categories']],
-        [[Role.Restocker], ['Products', 'Inventory']],
-        [[Role.Adjuster], ['Products', 'Inventory']],
+        [[Role.Admin], ['Catalogue', 'Expiring', 'Categories']],
+        [[Role.Restocker], ['Catalogue', 'Expiring']],
+        [[Role.Adjuster], ['Catalogue', 'Expiring']],
     ])('shows %j only the Products tabs it can open', async (roles, shown) => {
         await mountAt('/admin/products/list', roles);
         expect(tabs()).toEqual(shown);
@@ -179,7 +179,7 @@ describe('section page (#580)', () => {
     });
 
     it.each([
-        ['/admin/products/add', 'Products', '/admin/products/list'],
+        ['/admin/products/add', 'Catalogue', '/admin/products/list'],
         ['/admin/purchasing/receive', 'Receipts', '/admin/purchasing/receipts'],
         [
             '/admin/stock-corrections/adjustments/add',

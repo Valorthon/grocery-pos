@@ -26,7 +26,7 @@ vi.mock('@/views/User/Products/Index.vue', () => stub);
 vi.mock('@/views/User/Shifts/Index.vue', () => stub);
 vi.mock('@/views/User/Users/Index.vue', () => stub);
 vi.mock('@/views/User/SectionPage.vue', () => stub);
-vi.mock('@/views/User/Inventories.vue', () => stub);
+vi.mock('@/views/User/Products/Expiring.vue', () => stub);
 vi.mock('@/views/User/Restock/Index.vue', () => stub);
 vi.mock('@/views/User/Restock/Add.vue', () => stub);
 vi.mock('@/views/User/PurchaseOrders/Index.vue', () => stub);
@@ -277,20 +277,31 @@ describe('admin sections (#580)', () => {
         ['/admin/reports', 'Reports', '/admin/sales/reports'],
         ['/admin/products?x=1', 'Products', '/admin/products/list'],
         ['/admin/products/add', 'Products/Add', '/admin/products/add'],
+        // Inventory joined the Catalogue (#581).
         [
             '/admin/inventories?lowStock=true',
-            'Inventories',
-            '/admin/products/inventory',
+            'Products',
+            '/admin/products/list',
         ],
         [
             '/admin/inventories?outOfStock=true',
-            'Inventories',
-            '/admin/products/inventory',
+            'Products',
+            '/admin/products/list',
+        ],
+        [
+            '/admin/products/inventory?lowStock=true',
+            'Products',
+            '/admin/products/list',
         ],
         [
             '/admin/inventories?expiring=true',
-            'Inventories',
-            '/admin/products/inventory',
+            'ProductsExpiring',
+            '/admin/products/expiring',
+        ],
+        [
+            '/admin/products/inventory?expiring=true',
+            'ProductsExpiring',
+            '/admin/products/expiring',
         ],
         ['/admin/categories', 'Categories', '/admin/products/categories'],
         [

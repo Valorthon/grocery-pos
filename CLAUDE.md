@@ -399,12 +399,12 @@ requestId}`. A 5xx never carries details or internals.
   generated 200… range are refused.
 - A restock line needs exactly one of `newProduct` or `product`.
 - Scanners outside the register (#214, owner decisions 2026-11-10) are
-  keyboard wedges only, no camera. Products/Inventory searches: a
+  keyboard wedges only, no camera. The Catalogue search (#581): a
   barcode-shaped term (`isBarcode`, check digit not enforced) + Enter
   opens its exact product, archived too, via
   `GET /products/:EAN?includeArchived=true` (same roles; without the flag
-  an archived product is still refused) (Products: Edit for RESTOCKER/ADMIN, else
-  Stock history; Inventory: Stock history), else the normal search.
+  an archived product is still refused) (Edit for RESTOCKER/ADMIN, else
+  Stock history), else the normal search.
   Restock, adjustments, stock counts and the DRAFT PO editor capture scans
   page-wide with `useBarcodeCapture` (digits at most 200 ms apart + Enter,
   generous for slow Bluetooth wedges; not in
@@ -757,8 +757,8 @@ requestId}`. A 5xx never carries details or internals.
   the viewer can open, query kept. Tabs keep their route names, titles
   (browser tab) and summaries; a PageFrame inside a section (`IN_SECTION`)
   shows no h1, only the summary, a title it passes (as an h2) and actions.
-- Tabs: Sales (Sales, Shifts, Reports); Products (Products, Inventory,
-  Categories); Purchasing (Purchase orders, Receipts, Suppliers); Stock
+- Tabs: Sales (Sales, Shifts, Reports); Products (Catalogue, Expiring,
+  Categories, #581); Purchasing (Purchase orders, Receipts, Suppliers); Stock
   corrections (Counts, Adjustments); Admin (Users, Store settings, Audit
   log). Add pages (`Products/Add`, `Restocks/Add`, `Adjustments/Add`) have
   `meta.tab`: the parent tab shows as current, with a "Back to <tab>" link.
@@ -786,8 +786,8 @@ requestId}`. A 5xx never carries details or internals.
   box with its Search button, the filters, then Clear Filters at the end
   (no Filters toggle, panel or chips). Clear is enabled only while a filter
   is entered, applied, a date preset or a deep link (Restock `?source=` and
-  `?purchaseOrder=`, Adjustments `?source=`, Inventory `?lowStock=`,
-  `?outOfStock=` and `?expiring=`), and clears those too. A deep link shows
+  `?purchaseOrder=`, Adjustments `?source=`, Catalogue `?lowStock=` and
+  `?outOfStock=`), and clears those too. A deep link shows
   a muted line above the table (`data-testid="deep-link-note"`), e.g.
   "Showing receipts for PO-…" (owner-default assumption, reversible).
   Purchase orders and Users have no Clear button. In the labelled row each
@@ -844,9 +844,9 @@ requestId}`. A 5xx never carries details or internals.
   `CreateFields`; a field's error clears when it is edited.
 - Dashboard recent activity is sorted on raw timestamps, then cut to 7.
 - Row actions (#311, owner decision 2026-11-12): a row with a destination
-  opens by BaseTable `row-click` / `@click:row` (Inventory → Stock history,
-  PO/Stock counts → the order/count, Suppliers/Categories/Users → Edit,
-  Products → Edit for editors else Stock history, Audit → the event); no
+  opens by BaseTable `row-click` / `@click:row` (PO/Stock counts → the
+  order/count, Suppliers/Categories/Users → Edit, Catalogue → Edit for
+  editors else Stock history, Audit → the event); no
   open-only column or button (`RowOpenButton` is gone). A row the viewer
   can't open isn't clickable (`rowClickable`), and its ⋯ menu shows the
   item disabled with a `reason`. Everything else is one ⋯ `RowActions`
@@ -869,8 +869,8 @@ requestId}`. A 5xx never carries details or internals.
   `inventory-help.ts`, `stock-count-help.ts`, `Reports/column-help.ts`,
   `views/User/list-help.ts`), built with `statusHelp`/`enumHelp` so a new
   value without a meaning fails to compile; `column-help.spec.ts` checks
-  the lists. Help hides with its column; Inventory's Stock also explains
-  the statuses shown under it below `sm`. Specs read header titles with
+  the lists. Help hides with its column; the Catalogue's Stock also
+  explains the status badge shown under it. Specs read header titles with
   `headerText` (`testing/form-dom.ts`).
 - Field help (#273): `BaseInput` takes `help` (and an optional
   `helpLabel`, default "About {label}"); the ⓘ sits after the label,
@@ -1411,7 +1411,7 @@ on upstream fixes).
 **Reorder planning** (#40)
 
 - UI wording (#274, owner decision 2026-11-11): `reorderLevel` is shown as
-  "Low stock at" (Inventory column, Stock history tile, Edit Product, ⓘ
+  "Low stock at" (Catalogue column, Stock history tile, Edit Product, ⓘ
   "About low stock at"), `reorderQuantity` as "Restock amount"; prose says
   "low stock level" (Settings: "Default low stock level for new products").
   API, wire and code names are unchanged. `low-stock-wording.spec.ts`
@@ -1425,12 +1425,20 @@ on upstream fixes).
 - Low-stock list includes zero/negative levels and sorts by displayed-unit
   shortfall descending, then product name and row id. Paging preserves that order.
   Dashboard counts, sidebar badge and list use the same per-product thresholds.
-- Inventory list (#445): `GET /inventories` `status` (active default,
-  archived, all), a "Product status" SegmentedFilter like Products (#38),
-  in Clear Filters; archived rows show an "Archived" badge in the Product
-  cell. Under Archived the Low/Out of stock options are disabled with a
-  visible reason (active only); picking Archived resets them to All in one
-  load. An archived scan switches to All (#444).
+- Catalogue (#581, replacing Product list + Inventory): the Products
+  section's first tab (route `Products`, `/admin/products/list`), one
+  `GET /inventories` request per load (every product gets an inventory row
+  at creation). Columns Product (+ EAN, Archived badge), Category, Stock
+  (status badge under it), Low stock at, Price, Latest cost / margin
+  estimate (ADMIN only, `ProductCostSummary`), Actions. One FilterBar:
+  search (name or barcode), Stock status (All · Low · Out), Product status
+  (#445: `status` active default/archived/all; Archived disables Low/Out
+  with a visible reason and resets them to All in one load; an archived
+  scan switches to All, #444) and Category (`GET /inventories` `category`,
+  matched on the joined product). The old `Inventories` route name
+  redirects to `Products` with its query (`?expiring=true` to the Expiring
+  tab, `ProductsExpiring`, `/admin/products/expiring`, which holds
+  `InventoryBatches` unchanged); the dashboard tiles link there.
 - Restock listed items transfers the current page into an unsaved draft with the
   configured quantities. It never reserves/writes stock and cannot replace an
   existing draft silently. Handoff is in memory, consumed once and cleared on
@@ -1483,8 +1491,8 @@ on upstream fixes).
   or unrestricted sales finances. Integrity compares ledger sum to inventory in one
   snapshot and reports discrepancies without changing either side.
 - Stock history header (#258): tiles for Current stock (the integrity
-  check's server `stock`, never the row's), Low stock at and EAN (Inventory
-  and Products pass the same `ean`/`reorderLevel` props), then a Ledger badge:
+  check's server `stock`, never the row's), Low stock at and EAN (the Catalogue
+  passes the same `ean`/`reorderLevel` props), then a Ledger badge:
   "Reconciled", "Mismatch" (both figures and "Investigate before posting
   more stock", `role=alert`) or "Unavailable" with "Retry check" (stock
   tile "—"). Integrity loads once on open, apart from the movements page, so
