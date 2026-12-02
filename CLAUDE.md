@@ -195,7 +195,7 @@ Rules:
   quantities; known latest costs fill untouched lines asynchronously.
 - References are `purchaseOrderReference` (`PO-` + last 8 of the id, upper
   case), shown on the PO page and in the default receipt description.
-  Restock History shows the linked PO (a link to it when the viewer may open
+  Receipts (Restock history before #580) shows the linked PO (a link to it when the viewer may open
   Purchase Orders) and filters by `purchaseOrder` (GetAll DTO /
   `RestockListQuery`, deep link `?purchaseOrder=` from "View receipts",
   cleared by Clear Filters). `/purchase-orders?id=` opens one order.
@@ -296,7 +296,7 @@ Rules:
   its close conflicts. `reversal.payoutShift` records which shift paid.
 - An ADMIN can force-close an open shift with a count; the Z-read records
   the admin. Cashiers reopen their last Z-read from the seller dashboard;
-  admins see every shift on `/admin/shifts`. CSV and reports are #44.
+  admins see every shift on Sales › Shifts (`/admin/sales/shifts`). CSV and reports are #44.
 - A non-admin reads only their own sales in their current open shift
   (none without one; others 404), except that, with an open shift, a
   `saleNumber` search on `GET /sales` and `GET /sales/details/:id` also
@@ -741,6 +741,39 @@ requestId}`. A 5xx never carries details or internals.
 - In `BaseModal`, only the topmost modal answers Escape, and the scroll
   lock is ref-counted.
 
+**Admin sections** (#580, tracking #587, owner decisions 2026-12-02)
+
+- The admin sidebar has six entries and no group headings: Home
+  (Dashboard), Sales, Products, Purchasing, Stock corrections, Admin
+  (`router/sections.ts`, `ADMIN_SECTIONS`). An entry shows when the viewer
+  can open one of its tabs (`canOpenRoute`). The low-stock count badge
+  and its Retry line sit on Products; there is no Low Stock entry.
+- Each section is a parent route (`/admin/sales`, `/admin/products`,
+  `/admin/purchasing`, `/admin/stock-corrections`, `/admin/manage`)
+  rendering `views/User/SectionPage.vue`: the section h1, its header
+  actions, a `<nav aria-label="<Section> pages">` of real 44px tab links
+  (`aria-current="page"`, scrolling below `sm`, never a tablist; hidden
+  with one visible tab) and the tab. The bare path goes to the first tab
+  the viewer can open, query kept. Tabs keep their route names, titles
+  (browser tab) and summaries; a PageFrame inside a section (`IN_SECTION`)
+  shows no h1, only the summary, a title it passes (as an h2) and actions.
+- Tabs: Sales (Sales, Shifts, Reports); Products (Products, Inventory,
+  Categories); Purchasing (Purchase orders, Receipts, Suppliers); Stock
+  corrections (Counts, Adjustments); Admin (Users, Store settings, Audit
+  log). Add pages (`Products/Add`, `Restocks/Add`, `Adjustments/Add`) have
+  `meta.tab`: the parent tab shows as current, with a "Back to <tab>" link.
+- Header actions, per role: Add products; Receive stock, New purchase
+  order (`PurchaseOrders?new=1`); New count (`StockCounts?new=1`, focuses
+  the start form), Adjust stock. Tab pages don't repeat them. Labels:
+  "Receipts", "Receive stock", "Adjustments", "Products", "Add products".
+- Old addresses (`/admin/inventories`, `/admin/restocks`, `/admin/users`,
+  …, the old sales list `/admin/sales` → `/admin/sales/history`) redirect
+  with their query strings (`router.spec.ts`).
+- PR screenshots come from `scripts/screenshots.mjs` (root dev dependency
+  `playwright`, headless Chromium from `~/.cache/ms-playwright`, never
+  downloaded in CI; not a gate): `GPOS_USER`/`GPOS_PASSWORD` in the
+  environment, paths as arguments, 1440/768/375px by default.
+
 **List views** (#20)
 
 - Paged lists use `useListPaging`: a page change loads once, a page-size
@@ -1015,8 +1048,10 @@ requestId}`. A 5xx never carries details or internals.
   and restock/PO receipts are unchanged.
   Sale Details has "View sale summary" (#417): `ReceiptModal review` from
   the server sale and lines (`saleSummaryReceipt`), offline number, Close.
-- The Roles page is built from contracts `PERMISSIONS`; `role-permissions`
-  (API) and `role-pages` (client) specs keep it in step.
+- The role guide is built from contracts `PERMISSIONS`; `role-permissions`
+  (API) and `role-pages` (client) specs keep it in step. Since #580 it is
+  the "What each role can do" dialog on Users (`Roles/RoleGuide.vue`); the
+  `Roles` route name redirects to Users with `?roles=1`, which opens it.
 - Denominations are unchanged. Shift In refuses a ₱0/empty float with an
   inline reason. `BillCountInput` counts on input, flags bad entries inline
   and reports them via `v-model:invalid`. Only its count fields are Tab
@@ -1072,7 +1107,9 @@ requestId}`. A 5xx never carries details or internals.
 - Every register button and field is at least 44px (`min-h-11 min-w-11` or
   `w-11 h-11`), including the scan box's Clear, Enter / Scan
   and `BaseModal`'s header close (×) in every dialog (#89); so
-  are the admin app bar's Add Product/Restock/Adjust, the `UserProfileMenu`
+  are the admin app bar's Add Product/Restock/Adjust Stock (kept in #580,
+  pointing at `Products/Add`, `Restocks/Add`, `Adjustments/Add`), the
+  section tabs and header actions, the `UserProfileMenu`
   bar and rail (`icon`) triggers, the seller sidebar links, and the Cash
   In/Drop quick amounts (two columns below `sm`, four from `sm`) (#107).
   Below `sm` the admin bar tightens its padding and gaps to fit at 320px. The

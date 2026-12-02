@@ -1317,3 +1317,55 @@ describe('step-up re-auth (#310)', () => {
         expect(api.post).not.toHaveBeenCalled();
     });
 });
+
+describe('What each role can do (#580)', () => {
+    async function mountRouted(path: string) {
+        const { createMemoryHistory, createRouter, RouterView } =
+            await import('vue-router');
+        const router = createRouter({
+            history: createMemoryHistory(),
+            routes: [{ path: '/users', name: 'Users', component: Index }],
+        });
+        await router.push(path);
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        app = createApp(RouterView);
+        app.use(pinia);
+        app.use(router);
+        app.mount(host);
+        await flush();
+        return router;
+    }
+    const guide = () => document.querySelector('[data-testid="roles-guide"]');
+    const dialog = () => guide()?.closest('[role="dialog"]');
+
+    beforeEach(() => {
+        api.get.mockResolvedValue({ data: USERS });
+    });
+
+    it('opens the role cards in a dialog from the header', async () => {
+        await mount();
+        expect(guide()).toBeNull();
+        await click('What each role can do');
+        expect(dialog()?.getAttribute('aria-labelledby')).toBeTruthy();
+        expect(dialog()?.textContent).toContain('What each role can do');
+        for (const role of ASSIGNABLE_ROLES)
+            expect(
+                guide()!.querySelector(`[data-testid="role-${role}"]`),
+            ).not.toBeNull();
+    });
+
+    it('opens it from ?roles=1 (the old Roles page) and drops it on close', async () => {
+        const router = await mountRouted('/users?roles=1');
+        expect(guide()).not.toBeNull();
+
+        dialog()!
+            .querySelector<HTMLButtonElement>('button[aria-label="Close"]')!
+            .click();
+        await flush();
+        await new Promise((resolve) => setTimeout(resolve, 400));
+
+        expect(guide()).toBeNull();
+        expect(router.currentRoute.value.query).toEqual({});
+    });
+});

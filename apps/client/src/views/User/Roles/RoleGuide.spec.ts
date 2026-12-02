@@ -5,7 +5,7 @@ import {
     ASSIGNABLE_ROLES,
     Role,
 } from '@grocery-pos/contracts';
-import RolesPage from './Index.vue';
+import RolesPage from './RoleGuide.vue';
 
 let app: App | null = null;
 
@@ -32,7 +32,7 @@ function permissionsShown(role: Role): string[] {
     );
 }
 
-describe('Roles page (issue #24)', () => {
+describe('Role guide (issue #24, a dialog since #580)', () => {
     it('has one card per assignable role, from contracts', async () => {
         await mount();
         const cards = [

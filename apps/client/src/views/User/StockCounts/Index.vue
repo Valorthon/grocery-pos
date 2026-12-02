@@ -10,6 +10,7 @@
             </p>
             <template v-if="!selected">
                 <form
+                    ref="startForm"
                     class="flex flex-wrap items-end gap-3"
                     @submit.prevent="create"
                 >
@@ -208,9 +209,9 @@
                     >
                     <a
                         v-if="selected.adjustment"
-                        href="/admin/adjustments"
+                        href="/admin/stock-corrections/adjustments"
                         class="min-h-11 p-2 text-leaf-700 underline"
-                        >View adjustment history</a
+                        >View adjustments</a
                     >
                 </div>
             </template>
@@ -230,7 +231,14 @@
 <script setup lang="ts">
 import { STOCK_COUNT_HELP, STOCK_COUNT_STATUS } from './stock-count-help';
 import { useBarcodeCapture } from '@/composables/useBarcodeCapture';
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import {
+    computed,
+    nextTick,
+    onBeforeUnmount,
+    onMounted,
+    ref,
+    useTemplateRef,
+} from 'vue';
 import { onBeforeRouteLeave, useRouter } from 'vue-router';
 import {
     ErrorCode,
@@ -714,12 +722,40 @@ const unload = (event: BeforeUnloadEvent) => {
         event.returnValue = '';
     }
 };
+// The Stock corrections section's "New count" (#580) arrives as `?new=1`:
+// back to the list (asking about unsaved entries) with the start form's
+// first field focused, and the address without it.
+const startForm = useTemplateRef<HTMLFormElement>('startForm');
+async function newFromQuery(flag: unknown) {
+    if (flag !== '1') return;
+    const query = { ...(router.currentRoute?.value.query ?? {}) };
+    delete query.new;
+    void router.replace({ query });
+    if (selected.value) {
+        await back();
+        if (selected.value) return;
+    }
+    // Its fields are disabled while the list loads.
+    if (busy.value)
+        await new Promise<void>((resolve) => {
+            const stop = watch(busy, (now) => {
+                if (now) return;
+                stop();
+                resolve();
+            });
+        });
+    await nextTick();
+    if (selected.value) return;
+    startForm.value?.querySelector<HTMLElement>('select, input')?.focus();
+}
+watch(() => router.currentRoute?.value.query.new, newFromQuery);
 onMounted(() => {
     window.addEventListener('beforeunload', unload);
     const source = router.currentRoute?.value.query.source;
     if (typeof source === 'string' && /^[a-f0-9]{24}$/i.test(source))
         void load(source);
     else void refresh();
+    void newFromQuery(router.currentRoute?.value.query.new);
 });
 onBeforeUnmount(() => {
     generation++;

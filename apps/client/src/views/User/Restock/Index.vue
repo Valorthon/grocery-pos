@@ -1,14 +1,5 @@
 <template>
     <PageFrame>
-        <template #actions>
-            <BaseButton
-                size="sm"
-                @click="router.push({ name: 'Restocks/Add' })"
-            >
-                <Truck class="w-4 h-4" />
-                Restock
-            </BaseButton>
-        </template>
         <PageCard>
             <FilterBar
                 :searchable="false"
@@ -84,7 +75,6 @@
 import { RESTOCK_HELP } from '../list-help';
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { Truck } from '@lucide/vue';
 import api from '@/axios';
 import PageCard from '@/components/ui/PageCard.vue';
 import PageFrame from '@/components/ui/PageFrame.vue';
@@ -94,7 +84,6 @@ import DateRangeFilter from '@/components/ui/DateRangeFilter.vue';
 import { useDatePreset } from '@/composables/useDatePreset';
 import { type DatePreset } from '@/views/User/Reports/presets';
 import BaseSelect from '@/components/ui/BaseSelect.vue';
-import BaseButton from '@/components/ui/BaseButton.vue';
 import BaseModal from '@/components/ui/BaseModal.vue';
 import { useListFetch, useListPaging } from '@/composables/useListFetch';
 import { dateRangeError } from '@/utils/rules';

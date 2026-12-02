@@ -3,6 +3,7 @@ import { type App, createApp, h } from 'vue';
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router';
 import { flush } from '@/testing/form-dom';
 import PageFrame from './PageFrame.vue';
+import { IN_SECTION } from './page-primitives';
 
 let app: App | null = null;
 
@@ -16,6 +17,7 @@ async function mount(
     path: string,
     props: InstanceType<typeof PageFrame>['$props'] = {},
     slots: Record<string, () => unknown> = {},
+    inSection = false,
 ) {
     const page = { render: () => h(PageFrame, props, slots) };
     const router = createRouter({
@@ -41,6 +43,7 @@ async function mount(
     const host = document.createElement('div');
     document.body.appendChild(host);
     app = createApp({ render: () => h(RouterView) });
+    if (inSection) app.provide(IN_SECTION, true);
     app.use(router);
     await router.push(path);
     app.mount(host);
@@ -106,5 +109,42 @@ describe('PageFrame (#159)', () => {
     it('shows no summary when the route has none', async () => {
         const { host } = await mount('/none');
         expect(host.querySelector('header p')).toBeNull();
+    });
+});
+
+describe('PageFrame inside a section (#580)', () => {
+    it('leaves the h1 and width to the section, keeping the summary', async () => {
+        const { host } = await mount('/inv', {}, {}, true);
+        expect(host.querySelector('h1')).toBeNull();
+        expect(host.querySelector('h2')).toBeNull();
+        expect(host.textContent).toContain('All stock');
+        const frame = host.querySelector('[data-testid="page-frame"]')!;
+        expect(frame.classList).not.toContain('max-w-7xl');
+        expect(frame.classList).not.toContain('mx-auto');
+    });
+
+    it('shows a title the page passes as an h2, with its actions', async () => {
+        const { host } = await mount(
+            '/inv',
+            { title: 'PO-1234ABCD' },
+            { actions: () => h('button', 'Save draft') },
+            true,
+        );
+        expect(host.querySelector('h1')).toBeNull();
+        expect(host.querySelector('h2')!.textContent!.trim()).toBe(
+            'PO-1234ABCD',
+        );
+        expect(host.textContent).toContain('Save draft');
+    });
+
+    it('keeps a narrow page narrow', async () => {
+        const { host } = await mount('/inv', { narrow: true }, {}, true);
+        const frame = host.querySelector('[data-testid="page-frame"]')!;
+        expect(frame.classList).toContain('max-w-3xl');
+    });
+
+    it('renders no header with nothing to show', async () => {
+        const { host } = await mount('/none', {}, {}, true);
+        expect(host.querySelector('header')).toBeNull();
     });
 });

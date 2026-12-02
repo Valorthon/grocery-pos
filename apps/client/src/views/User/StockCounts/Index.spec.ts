@@ -17,11 +17,18 @@ import { field, flush, type } from '@/testing/form-dom';
 import { wedgeScan } from '@/testing/scanner';
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn() }));
 vi.mock('@/axios', () => ({ default: api }));
-const routing = vi.hoisted(() => ({ guard: vi.fn() }));
+const routing = vi.hoisted(() => ({
+    guard: vi.fn(),
+    replace: vi.fn(),
+    query: {} as Record<string, string>,
+}));
 vi.mock('vue-router', async (importOriginal) => ({
     ...(await importOriginal<typeof import('vue-router')>()),
     onBeforeRouteLeave: routing.guard,
-    useRouter: () => ({ currentRoute: { value: { query: {} } } }),
+    useRouter: () => ({
+        currentRoute: { value: { query: routing.query } },
+        replace: routing.replace,
+    }),
 }));
 const id = '507f1f77bcf86cd799439011',
     product = '507f1f77bcf86cd799439012',
@@ -622,5 +629,24 @@ describe('physical stock count workflow', () => {
         await exact('Save progress');
         expect(api.patch).not.toHaveBeenCalled();
         expect(useUIStore().toasts).toEqual([]);
+    });
+});
+
+describe('New count from the Stock corrections section (#580)', () => {
+    afterEach(() => {
+        routing.query = {};
+        routing.replace.mockReset();
+    });
+
+    it('focuses the start form on ?new=1 and drops the flag', async () => {
+        api.get.mockResolvedValue({ data: { data: [], totalItems: 0 } });
+        routing.query = { new: '1' };
+        await mount();
+        await flush();
+        expect(document.activeElement?.tagName).toBe('SELECT');
+        expect(document.activeElement?.closest('form')?.textContent).toContain(
+            'Start count',
+        );
+        expect(routing.replace).toHaveBeenCalledWith({ query: {} });
     });
 });

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createApp, type App } from 'vue';
+import { createApp, ref, type App } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import {
     purchaseOrderReference,
@@ -78,6 +78,10 @@ function order(status = PurchaseOrderStatus.SENT): PurchaseOrderView {
 }
 let app: App | undefined;
 let costs: (value: unknown) => void;
+// Reactive, as the router's own: the section's "New purchase order"
+// arrives as `?new=1` (#580).
+nav.route = ref({ query: {} as Record<string, string> });
+
 async function mount() {
     const host = document.createElement('div');
     document.body.append(host);
@@ -86,6 +90,16 @@ async function mount() {
     await flush();
 }
 async function press(text: string) {
+    // The Purchasing section's header link (#580), not a button here.
+    if (text === 'New purchase order') {
+        const { new: _drop, ...rest } = nav.route.value.query;
+        void _drop;
+        nav.route.value = { query: rest };
+        await flush();
+        nav.route.value = { query: { ...rest, new: '1' } };
+        await flush();
+        return;
+    }
     // Rows open by row-click alone (#311): the last clickable row.
     if (text === 'Open') {
         const rows = document.querySelectorAll<HTMLElement>(
@@ -634,7 +648,9 @@ describe('Purchase order drafting (#123)', () => {
         await press('Back to list');
         expect(document.body.textContent).toContain('Discard changes?');
         await press('Discard');
-        expect(document.body.textContent).toContain('New purchase order');
+        // Back on the list ("New purchase order" is the section's, #580).
+        expect(document.body.textContent).not.toContain('Save draft');
+        expect(document.body.textContent).toContain('PO-PO1');
     });
 });
 
@@ -1197,5 +1213,21 @@ describe('Purchase order editor layout and order view (#275)', () => {
         const label = foot.querySelector('th')!;
         expect(label.getAttribute('colspan')).toBe('3');
         expect(foot.querySelectorAll('td')[0]!.textContent).toContain('₱81.00');
+    });
+});
+
+describe('New purchase order from the Purchasing section (#580)', () => {
+    it('opens an empty draft from ?new=1 on arrival and drops the flag', async () => {
+        nav.route.value = { query: { new: '1', status: 'SENT' } };
+        await mount();
+        expect(document.body.textContent).toContain('Save draft');
+        expect(nav.replace).toHaveBeenCalledWith({
+            query: { status: 'SENT' },
+        });
+    });
+
+    it('opens nothing without the flag', async () => {
+        await mount();
+        expect(document.body.textContent).not.toContain('Save draft');
     });
 });
