@@ -1019,6 +1019,48 @@ describe('Purchase order references and draft warnings (#123)', () => {
         ).toBeNull();
     });
 
+    it('follows a ?status= change while mounted with one load, none for its own chip (#583)', async () => {
+        nav.route.value = { query: {} };
+        await mount();
+        const listCalls = () =>
+            api.get.mock.calls.filter(([url]) => url === '/purchase-orders');
+        const pressed = () =>
+            document
+                .querySelector(
+                    '[role=group][aria-label=Status] [aria-pressed=true]',
+                )
+                ?.textContent?.trim();
+        api.get.mockClear();
+        nav.route.value = { query: { status: PurchaseOrderStatus.DRAFT } };
+        await flush();
+        expect(listCalls()).toEqual([
+            [
+                '/purchase-orders',
+                {
+                    params: {
+                        page: 1,
+                        limit: 10,
+                        status: PurchaseOrderStatus.DRAFT,
+                    },
+                },
+            ],
+        ]);
+        expect(pressed()).toBe('Draft');
+        api.get.mockClear();
+        nav.replace.mockImplementation(
+            ({ query }: { query: Record<string, string> }) => {
+                nav.route.value = { query };
+            },
+        );
+        await chip('Sent');
+        await flush();
+        expect(listCalls()).toHaveLength(1);
+        expect(nav.route.value.query).toEqual({
+            status: PurchaseOrderStatus.SENT,
+        });
+        nav.replace.mockReset();
+    });
+
     it('looks the supplier up by id when no loaded order names it (#584)', async () => {
         const SUPPLIER = '507f1f77bcf86cd799439022';
         nav.route.value = { query: { supplier: SUPPLIER } };

@@ -685,11 +685,14 @@ const rows = ref<PurchaseOrderView[]>([]);
 const totalItems = ref(0);
 // Chips (#261): '' is "All" (SegmentedFilter has no null) and sends no status.
 // `?status=` (Home's To do, #583) picks the chip the page opens with.
-const statusFilter = ref<PurchaseOrderStatus | ''>(
-    Object.values(PurchaseOrderStatus).find(
-        (s) => s === useRouter().currentRoute?.value.query.status,
-    ) ?? '',
-);
+function statusQuery(
+    candidate: unknown = useRouter().currentRoute?.value.query.status,
+): PurchaseOrderStatus | '' {
+    return (
+        Object.values(PurchaseOrderStatus).find((s) => s === candidate) ?? ''
+    );
+}
+const statusFilter = ref<PurchaseOrderStatus | ''>(statusQuery());
 const statusOptions = [
     { label: 'All', value: '' as const },
     ...Object.values(PurchaseOrderStatus).map((value) => ({
@@ -1291,6 +1294,16 @@ if (
         .catch((cause) => {
             if (!unmounted) ui.queueMessage(Color.ERROR, apiErrorText(cause));
         });
+// A `?status=` arriving while mounted (#583) picks its chip with one
+// load; applyStatus's own replace already matches, so it loads nothing.
+watch(
+    () => statusQuery(router.currentRoute?.value.query.status),
+    (status) => {
+        if (status === statusFilter.value) return;
+        statusFilter.value = status;
+        apply();
+    },
+);
 // The section's tabs reuse this page (#584): a new `?supplier=` (or none,
 // e.g. the Purchase orders tab after View orders) replaces the filter.
 watch(
