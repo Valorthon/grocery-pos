@@ -332,7 +332,7 @@ Rules:
 - Shifts tab (#586): `GET /shifts` takes `status`, `cashier` and
   `dateFrom`/`dateTo` (store days of `openedAt`, `@IsNotBefore`; index
   `{cashier, openedAt}`). A compact `FilterBar`: dates (`useDatePreset`),
-  the status `SegmentedFilter`, Cashier in Filters, Clear Filters. Deep
+  Cashier in Filters, Clear Filters; status stays in the header. Deep
   links `?status=` (Home's To do) and `?id=` (opens that shift). The
   shift dialog's "View sales" opens Sales history `?shift=<id>` with the
   note "Showing sales of <cashier>'s shift opened <date>" until Clear

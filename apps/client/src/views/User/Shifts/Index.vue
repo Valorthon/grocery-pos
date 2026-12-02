@@ -1,5 +1,13 @@
 <template>
     <PageFrame>
+        <template #actions>
+            <SegmentedFilter
+                v-model="filters.status"
+                label="Status"
+                :options="statusOptions"
+                @update:model-value="applyFilters"
+            />
+        </template>
         <FilterBar
             :searchable="false"
             compact
@@ -19,12 +27,6 @@
                 :limit-range="false"
                 @preset="pickPreset"
                 @edit="editDate"
-            />
-            <SegmentedFilter
-                v-model="filters.status"
-                label="Status"
-                :options="statusOptions"
-                @update:model-value="applyFilters"
             />
             <template #more>
                 <BaseSelect
