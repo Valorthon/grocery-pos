@@ -84,6 +84,19 @@ describe('Toast over an open modal (issue #423)', () => {
         removeModal(entry);
     });
 
+    it('keeps admin errors clear of an open modal', async () => {
+        useUIStore().queueMessage(Color.ERROR, 'Save failed');
+        await nextTick();
+        expect(stack().className).toContain('left-1/2');
+        const entry = openModal();
+        await nextTick();
+        expect(stack().className).toContain('top-4');
+        expect(stack().className).not.toContain('right-4');
+        removeModal(entry);
+        await nextTick();
+        expect(stack().className).toContain('left-1/2');
+    });
+
     it('gives the close button a 44px target', async () => {
         useUIStore().queueMessage(Color.INFO, 'No access');
         await nextTick();
@@ -234,6 +247,25 @@ describe('Toast placement (#85)', () => {
         );
         expect(classes()).not.toContain('top-4');
         expect(classes()).not.toContain('right-4');
+    });
+
+    it('shows admin errors at the top centre and restores the corner when dismissed', async () => {
+        const ui = useUIStore();
+        ui.queueMessage(Color.ERROR, 'Barcode is not in this count scope.');
+        await nextTick();
+        expect(classes()).toEqual(
+            expect.arrayContaining([
+                'top-4',
+                'left-1/2',
+                '-translate-x-1/2',
+                'items-center',
+            ]),
+        );
+        expect(classes()).not.toContain('right-4');
+        expect(classes()).not.toContain('-translate-y-1/2');
+        ui.dismiss(ui.toasts[0].id);
+        await nextTick();
+        expect(classes()).toEqual(expect.arrayContaining(['top-4', 'right-4']));
     });
 
     it('clears the Tender footer on the register, centred on the viewport until the column is measured', async () => {

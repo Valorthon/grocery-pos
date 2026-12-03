@@ -864,19 +864,17 @@ describe('shared table pieces (#242)', () => {
         expect(badge!.textContent?.trim()).toBe(label);
         expect(badge!.classList).toContain(cls);
     });
-    it('filters status with a segmented control sending the same values', async () => {
+    it('filters status with a dropdown sending the same values', async () => {
         await mount();
-        const group = document.querySelector('[data-testid=status-filter]')!;
-        const buttons = [...group.querySelectorAll('button')];
-        expect(buttons.map((b) => b.textContent?.trim())).toEqual([
-            'Active',
-            'Archived',
-            'All',
-        ]);
-        expect(buttons[0].getAttribute('aria-pressed')).toBe('true');
-        for (const [i, value] of ['archived', 'all', 'active'].entries()) {
+        const select = selectField('Product status');
+        expect(
+            [...select.options].map((option) => option.textContent?.trim()),
+        ).toEqual(['Active', 'Archived', 'All']);
+        expect(select.value).toBe('active');
+        for (const value of ['archived', 'all', 'active']) {
             api.get.mockClear();
-            buttons[(i + 1) % 3].click();
+            select.value = value;
+            select.dispatchEvent(new Event('change'));
             await flush();
             expect(params()).toEqual([
                 expect.objectContaining({ page: 1, status: value }),

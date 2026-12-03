@@ -401,7 +401,14 @@ describe('physical stock count workflow', () => {
             new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
         );
         await flush();
-        expect(document.body.textContent).toContain('not in this count');
+        expect(useUIStore().toasts).toEqual([
+            expect.objectContaining({
+                color: Color.ERROR,
+                lines: ['Barcode is not in this count scope.'],
+                durationMs: 5000,
+            }),
+        ]);
+        expect(document.body.textContent).not.toContain('not in this count');
     });
     it('focuses a scanned line page-wide, the first uncounted batch first (#214)', async () => {
         const second = '507f1f77bcf86cd799439014';
@@ -420,9 +427,14 @@ describe('physical stock count workflow', () => {
         (document.activeElement as HTMLElement).blur();
         wedgeScan('12345670', document.body);
         await flush();
-        expect(document.body.textContent).toContain(
-            'Barcode is not in this count scope.',
-        );
+        expect(useUIStore().toasts).toEqual([
+            expect.objectContaining({
+                color: Color.ERROR,
+                lines: ['Barcode is not in this count scope.'],
+                durationMs: 5000,
+            }),
+        ]);
+        expect(document.body.textContent).not.toContain('not in this count');
         wedgeScan('12345678', document.body);
         await flush();
         expect(document.activeElement?.id).toBe(`count-${second}`);
@@ -592,15 +604,86 @@ describe('physical stock count workflow', () => {
         await exact('Open count');
         expect(document.body.textContent).toMatch(/Created\s*Nov 6, 2026/);
     });
-    it('refuses submitting uncounted lines inline without a confirm or request', async () => {
+    it('requires acknowledging uncounted lines before focusing the first missing quantity', async () => {
+        await mount();
+        await exact('Open count');
+        const input = document.getElementById(`count-${line}`)!;
+        expect(input.closest('tr')!.className).not.toContain('bg-danger-bg!');
+        await exact('Submit for approval');
+        const dialog = document.querySelector('[role=dialog]')!;
+        expect(dialog.textContent).toContain(
+            'Count every line before submitting',
+        );
+        expect(dialog.textContent).toContain('Enter 0 for none');
+        expect(dialog.textContent).toContain('Uncounted: Rice');
+        expect(document.activeElement?.textContent?.trim()).toBe(
+            'I understand',
+        );
+        expect(dialog.querySelector('[aria-label="Close"]')).toBeNull();
+        document.dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+        );
+        dialog.parentElement!.dispatchEvent(
+            new MouseEvent('mousedown', { bubbles: true }),
+        );
+        await flush();
+        expect(document.querySelector('[role=dialog]')).not.toBeNull();
+        expect(api.post).not.toHaveBeenCalled();
+        expect(api.patch).not.toHaveBeenCalled();
+        await exact('I understand');
+        await vi.waitFor(() =>
+            expect(document.querySelector('[role=dialog]')).toBeNull(),
+        );
+        expect(document.activeElement?.id).toBe(`count-${line}`);
+        expect(input.getAttribute('aria-invalid')).toBe('true');
+        expect(input.closest('tr')!.className).toContain('bg-danger-bg!');
+    });
+    it('highlights only missing rows, clears each when counted, and retains highlights after saving progress', async () => {
+        const second = '507f1f77bcf86cd799439014';
+        count.lines.push({ ...count.lines[0], _id: second, name: 'Apples' });
         await mount();
         await exact('Open count');
         await exact('Submit for approval');
-        expect(document.querySelector('[role=dialog]')).toBeNull();
-        expect(api.post).not.toHaveBeenCalled();
-        expect(document.body.textContent).toContain('Uncounted: Rice');
-        expect(document.body.textContent).not.toContain('Reload');
-        expect(document.activeElement?.id).toBe(`count-${line}`);
+        await exact('I understand');
+        await enter('abc');
+        expect(
+            document.getElementById(`count-${line}`)!.closest('tr')!.className,
+        ).toContain('bg-danger-bg!');
+        await enter('0');
+        const firstInput = document.getElementById(`count-${line}`)!;
+        const secondInput = document.getElementById(
+            `count-${second}`,
+        ) as HTMLInputElement;
+        expect(firstInput.closest('tr')!.className).not.toContain(
+            'bg-danger-bg!',
+        );
+        expect(firstInput.hasAttribute('aria-invalid')).toBe(false);
+        expect(secondInput.closest('tr')!.className).toContain('bg-danger-bg!');
+        await exact('Save progress');
+        expect(secondInput.closest('tr')!.className).toContain('bg-danger-bg!');
+        secondInput.value = '1';
+        secondInput.dispatchEvent(new Event('input'));
+        await flush();
+        expect(secondInput.closest('tr')!.className).not.toContain(
+            'bg-danger-bg!',
+        );
+        expect(secondInput.hasAttribute('aria-invalid')).toBe(false);
+        await exact('Submit for approval');
+        expect(document.querySelector('[role=dialog]')?.textContent).toContain(
+            'Submit stock count?',
+        );
+        await exact('Cancel');
+    });
+    it('starts another count without showing missing-row errors from the previous count', async () => {
+        await mount();
+        await exact('Open count');
+        await exact('Submit for approval');
+        await exact('I understand');
+        await exact('Back to counts');
+        await exact('Open count');
+        expect(
+            document.getElementById(`count-${line}`)!.closest('tr')!.className,
+        ).not.toContain('bg-danger-bg!');
     });
     it('shows a server refusal of submit as an error toast, not a load error', async () => {
         await mount();

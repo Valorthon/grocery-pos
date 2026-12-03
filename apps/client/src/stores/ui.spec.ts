@@ -55,6 +55,26 @@ describe('ui store toasts', () => {
         expect(ui.toasts).toEqual([]);
     });
 
+    it('expires an error with a custom duration after exactly five seconds', () => {
+        const ui = useUIStore();
+        ui.queueMessage(Color.ERROR, 'Unknown barcode', { durationMs: 5000 });
+        vi.advanceTimersByTime(4999);
+        expect(texts(ui)).toEqual(['Unknown barcode']);
+        vi.advanceTimersByTime(1);
+        expect(ui.toasts).toEqual([]);
+    });
+
+    it('restarts the custom expiry when an error genuinely repeats', () => {
+        const ui = useUIStore();
+        ui.queueMessage(Color.ERROR, 'Unknown barcode', { durationMs: 5000 });
+        vi.advanceTimersByTime(3000);
+        ui.queueMessage(Color.ERROR, 'Unknown barcode', { durationMs: 5000 });
+        vi.advanceTimersByTime(4999);
+        expect(ui.toasts[0].count).toBe(2);
+        vi.advanceTimersByTime(1);
+        expect(ui.toasts).toEqual([]);
+    });
+
     it('drains success and info after their timeout', () => {
         const ui = useUIStore();
 
