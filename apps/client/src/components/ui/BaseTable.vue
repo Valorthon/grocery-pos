@@ -140,6 +140,7 @@
                             :key="row.id ?? index"
                             :class="[
                                 'hover:bg-paper transition-colors',
+                                rowClass(row),
                                 clickable(row)
                                     ? 'cursor-pointer focus-ring'
                                     : '',
@@ -271,6 +272,7 @@ const props = withDefaults(
          * open isn't clickable (its ⋯ menu says why). Default: every row.
          */
         rowClickable?: (row: T) => boolean;
+        rowClass?: (row: T) => string;
         /** Screen-reader hint tied to each clickable row. */
         rowHint?: string;
         itemsLength?: number;
@@ -286,6 +288,7 @@ const props = withDefaults(
         emptyText: 'No data found',
         rowClick: false,
         rowClickable: () => true,
+        rowClass: () => '',
         rowHint: 'Press Enter to open details',
         itemsLength: 0,
         page: 1,

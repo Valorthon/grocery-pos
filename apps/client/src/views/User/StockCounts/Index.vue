@@ -113,7 +113,13 @@
                     label="Scan barcode to focus its count"
                     @keydown.enter.prevent="focusBarcode"
                 />
-                <BaseTable :headers="lineHeaders" :items="lineRows">
+                <BaseTable
+                    :headers="lineHeaders"
+                    :items="lineRows"
+                    :row-class="
+                        (line) => (needsCount(line) ? 'bg-danger-bg!' : '')
+                    "
+                >
                     <template #cell-name="{ item: line }">
                         {{ line.name }}<br /><span class="text-xs text-muted"
                             >{{ line.EAN
@@ -145,6 +151,7 @@
                             v-model="entries[line._id]"
                             class="min-h-11 w-28 rounded-control border border-line-strong bg-surface px-3 text-right text-sm text-ink focus-ring"
                             :aria-label="`Count ${line.name} ${line.batchNo || line._id}`"
+                            :aria-invalid="needsCount(line) || undefined"
                             inputmode="decimal"
                             :disabled="busy"
                             @input="dirty = true"
@@ -259,6 +266,20 @@
                 >
             </template>
         </BaseModal>
+        <BaseModal
+            v-model="uncountedErrorOpen"
+            title="Count every line before submitting"
+            subtitle="Enter a quantity for every highlighted row. Enter 0 for none."
+            :closable="false"
+            scrollable
+        >
+            <p class="text-sm text-danger-fg">{{ uncountedMessage }}</p>
+            <template #footer>
+                <BaseButton data-autofocus @click="acknowledgeUncounted"
+                    >I understand</BaseButton
+                >
+            </template>
+        </BaseModal>
         <ConfirmDialog :request="request" @answer="answer" />
         <ManagerOverrideDialog
             :model-value="isApprovalOpen"
@@ -274,7 +295,7 @@
 <script setup lang="ts">
 import { STOCK_COUNT_HELP, STOCK_COUNT_STATUS } from './stock-count-help';
 import { useBarcodeCapture } from '@/composables/useBarcodeCapture';
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { onBeforeRouteLeave, useRouter } from 'vue-router';
 import {
     ErrorCode,
@@ -348,6 +369,9 @@ const total = ref(0),
     dirty = ref(false),
     error = ref(''),
     validation = ref('');
+const uncountedErrorOpen = ref(false),
+    uncountedMessage = ref(''),
+    highlightUncounted = ref(false);
 const scope = ref<CreateStockCountRequest['scope']>('all'),
     category = ref(''),
     pickedCodes = ref(''),
@@ -441,12 +465,15 @@ watch(
         selected.value = null;
         rows.value = [];
         entries.value = {};
+        uncountedErrorOpen.value = false;
+        highlightUncounted.value = false;
         dirty.value = false;
         busy.value = false;
         cancelApproval();
     },
 );
 function accept(count: StockCountView) {
+    if (selected.value?._id !== count._id) highlightUncounted.value = false;
     selected.value = count;
     entries.value = Object.fromEntries(
         count.lines.map((line) => [
@@ -705,13 +732,31 @@ function uncountedLines(): StockCountLineView[] {
         (line) => !(entries.value[line._id] ?? '').trim(),
     );
 }
+function needsCount(line: StockCountLineView): boolean {
+    const qty = parseQuantity(entries.value[line._id] ?? '', line.unit);
+    return (
+        selected.value?.status === StockCountStatus.OPEN &&
+        highlightUncounted.value &&
+        (qty === null ||
+            qty < 0 ||
+            !Number.isSafeInteger(qty - line.expectedQty))
+    );
+}
+async function acknowledgeUncounted() {
+    uncountedErrorOpen.value = false;
+    await nextTick();
+    const first = uncountedLines()[0];
+    if (first) document.getElementById(`count-${first._id}`)?.focus();
+}
 async function submit() {
     if (!selected.value) return;
     const blank = uncountedLines();
     if (blank.length) {
         const names = blank.slice(0, 3).map(lineLabel);
-        validation.value = `Count every line before submitting (enter 0 for none). Uncounted: ${names.join(', ')}${blank.length > 3 ? ` and ${blank.length - 3} more` : ''}.`;
-        document.getElementById(`count-${blank[0]._id}`)?.focus();
+        validation.value = '';
+        uncountedMessage.value = `Uncounted: ${names.join(', ')}${blank.length > 3 ? ` and ${blank.length - 3} more` : ''}.`;
+        highlightUncounted.value = true;
+        uncountedErrorOpen.value = true;
         return;
     }
     if (
@@ -805,16 +850,18 @@ function projected(line: StockCountLineView): string {
  * batches, the first one not yet counted. The scope is fixed, so a scan
  * never adds a line.
  */
-const OUT_OF_SCOPE = 'Barcode is not in this count scope.';
 function focusCode(code: string) {
     const lines = selected.value?.lines.filter((row) => row.EAN === code);
     if (!lines?.length) {
-        validation.value = OUT_OF_SCOPE;
+        uiStore.queueMessage(
+            Color.ERROR,
+            'Barcode is not in this count scope.',
+            { durationMs: 5000 },
+        );
         return;
     }
     const line =
         lines.find((row) => !(entries.value[row._id] ?? '').trim()) ?? lines[0];
-    if (validation.value === OUT_OF_SCOPE) validation.value = '';
     document.getElementById(`count-${line._id}`)?.focus();
 }
 function focusBarcode() {

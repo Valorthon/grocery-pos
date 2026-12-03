@@ -56,17 +56,18 @@
 import { computed } from 'vue';
 import { Color, useUIStore } from '@/stores/ui';
 import ToastItem from './ToastItem.vue';
-import { toastPlacement } from './toast-placement';
+import { toastPlacement, type Placement } from './toast-placement';
 import { anyModalOpen } from './ui/modal-stack';
 
 /**
  * Every queued message, stacked (issue #18), errors above the rest.
- * Errors stay until closed and are announced (`role="alert"`); success
+ * Errors stay until closed unless timed and are announced (`role="alert"`); success
  * and info close by themselves (the store times them) and are announced
  * politely. A long stack scrolls instead of covering the page.
  *
  * Where it sits is the layout's choice (`uiStore.toastPlacement`, #85):
- * top-right in the admin layout; bottom-center in the seller layout, so
+ * top-right in the admin layout, top-centre when an error is shown;
+ * bottom-center in the seller layout, so
  * it never covers the register's scan box or the top of the ticket. On
  * the register it also keeps clear of the tender sheet's Tender & Charge
  * and the Undo bar (`uiStore.registerToast`, see toast-placement.ts).
@@ -83,13 +84,19 @@ const notices = computed(() =>
     uiStore.toasts.filter((t) => t.color !== Color.ERROR),
 );
 
-const placement = computed(() =>
-    toastPlacement(
+const placement = computed<Placement>(() => {
+    if (uiStore.toastPlacement === 'top-right' && errors.value.length) {
+        return {
+            stack: 'top-4 left-1/2 -translate-x-1/2 items-center max-h-[calc(100vh-2rem)]',
+            items: 'items-center',
+        };
+    }
+    return toastPlacement(
         uiStore.toastPlacement,
         uiStore.registerToast,
         anyModalOpen.value,
-    ),
-);
+    );
+});
 
 /** A toast slides in from the edge it sits at. */
 const transition = computed(() => ({

@@ -85,6 +85,17 @@ describe('BaseSelect "All" option (issue #20)', () => {
 });
 
 describe('BaseSelect accessible name (issue #142)', () => {
+    it('disables individual options', async () => {
+        const { select } = await mount(undefined, 'all', {
+            options: [
+                { label: 'All', value: 'all' },
+                { label: 'Low stock', value: 'low', disabled: true },
+            ],
+        });
+        expect(select.options[0]!.disabled).toBe(false);
+        expect(select.options[1]!.disabled).toBe(true);
+    });
+
     it('ties the visible label to the select without an explicit id', async () => {
         const { select } = await mount(undefined, null, { label: 'Category' });
         expect(select.id).not.toBe('');

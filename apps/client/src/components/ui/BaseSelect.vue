@@ -20,7 +20,12 @@
             @change="onChange"
         >
             <option v-if="allLabel" :value="ALL">{{ allLabel }}</option>
-            <option v-for="opt in options" :key="opt.value" :value="opt.value">
+            <option
+                v-for="opt in options"
+                :key="opt.value"
+                :value="opt.value"
+                :disabled="opt.disabled"
+            >
                 {{ opt.label }}
             </option>
         </select>
@@ -48,7 +53,11 @@ const props = withDefaults(
         /** Accessible name for a select shown without a visible label. */
         ariaLabel?: string;
         disabled?: boolean;
-        options: Array<{ label: string; value: string | number }>;
+        options: Array<{
+            label: string;
+            value: string | number;
+            disabled?: boolean;
+        }>;
         /**
          * Opt-in "no filter" choice (issue #20): renders a first option
          * with this label that stands for `null`, so a filter can go back
