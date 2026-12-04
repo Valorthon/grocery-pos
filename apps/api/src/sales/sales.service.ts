@@ -1,6 +1,7 @@
 import {
     receiptStoreIdentity,
     type ReceiptStoreIdentity,
+    terminalDisplay,
 } from '@grocery-pos/contracts';
 import { SettingsService } from '../settings/settings.service';
 import { Inject as InjectSettings } from '@nestjs/common';
@@ -619,7 +620,9 @@ export class SalesService {
 
                 const storeIdentity = receiptStoreIdentity(
                     await this.settings.read(session),
-                    await this.shiftService.terminalOf(shift, session),
+                    terminalDisplay(
+                        await this.shiftService.terminalOf(shift, session),
+                    ),
                 );
                 const { subtotal, fullSellDetails } = await this.prepareSell(
                     dto,

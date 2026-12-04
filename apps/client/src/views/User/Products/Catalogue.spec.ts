@@ -103,16 +103,21 @@ function asAdjuster() {
         roles: [Role.Adjuster],
     };
 }
-/** A segment of the stock-status control (#232). */
-function segment(label: string): HTMLButtonElement {
+function filterOption(testid: string, label: string): HTMLOptionElement {
     return [
-        ...document.querySelectorAll<HTMLButtonElement>(
-            '[data-testid="stock-filter"] button',
+        ...document.querySelectorAll<HTMLOptionElement>(
+            `[data-testid="${testid}"] option`,
         ),
-    ].find((b) => b.textContent?.trim() === label)!;
+    ].find((option) => option.textContent?.trim() === label)!;
 }
-const pressed = (label: string) =>
-    segment(label).getAttribute('aria-pressed') === 'true';
+function chooseFilter(testid: string, label: string) {
+    const option = filterOption(testid, label);
+    const select = option.parentElement as HTMLSelectElement;
+    select.value = option.value;
+    select.dispatchEvent(new Event('change'));
+}
+const stockSelected = (label: string) =>
+    filterOption('stock-filter', label).selected;
 /** "<title>:<selected tab>" of the open product panel (#582), or null. */
 function openPanel(): string | null {
     const dialog = document.querySelector('[role=dialog]');
@@ -348,19 +353,34 @@ describe('reorder list and restock draft', () => {
             limit: 25,
         });
     });
-    it('makes the stock filter a 44px segmented control (#232)', async () => {
+    it('shows stock choices in a labelled dropdown matching Category', async () => {
         await mount();
-        for (const label of ['All', 'Low stock', 'Out of stock'])
-            expect(segment(label).className.split(/\s+/)).toContain('min-h-11');
-        expect(pressed('Low stock')).toBe(true);
-        expect(pressed('All')).toBe(false);
+        const stock = document.querySelector<HTMLSelectElement>(
+            '[data-testid="stock-filter"] select',
+        )!;
+        const category = [...document.querySelectorAll('label')].find(
+            (label) => label.textContent?.trim() === 'Category',
+        )!;
+        expect(
+            [...stock.options].map((option) => option.textContent?.trim()),
+        ).toEqual(['All', 'Low stock', 'Out of stock']);
+        expect(
+            document
+                .querySelector(`label[for="${stock.id}"]`)
+                ?.textContent?.trim(),
+        ).toBe('Stock status');
+        expect(stock.className).toBe(
+            document.getElementById(category.htmlFor)!.className,
+        );
+        expect(stockSelected('Low stock')).toBe(true);
+        expect(stockSelected('All')).toBe(false);
         expect(document.querySelector('input[type=checkbox]')).toBeNull();
     });
     it('applies a low-stock toggle once on page one and retains server order', async () => {
         route.query = {};
         await mount();
         api.get.mockClear();
-        segment('Low stock').click();
+        chooseFilter('stock-filter', 'Low stock');
         await flush();
         expect(api.get).toHaveBeenCalledTimes(1);
         expect(api.get.mock.calls[0]?.[0]).toBe('/inventories');
@@ -491,7 +511,7 @@ describe('inventory FilterBar (#171, #215)', () => {
                 outOfStock: undefined,
             },
         });
-        expect(pressed('Low stock')).toBe(false);
+        expect(stockSelected('Low stock')).toBe(false);
         expect(clearButton().disabled).toBe(true);
     });
 
@@ -523,7 +543,7 @@ describe('low-stock frame (#159)', () => {
         expect(
             document.querySelector('[data-testid="low-stock-chip"]'),
         ).toBeNull();
-        expect(pressed('Low stock')).toBe(true);
+        expect(stockSelected('Low stock')).toBe(true);
         expect(
             [...document.querySelectorAll('button')].find((b) =>
                 b.textContent?.includes('Clear Filters'),
@@ -537,7 +557,7 @@ describe('low-stock frame (#159)', () => {
         expect(document.querySelector('h1')?.textContent?.trim()).toBe(
             'Catalogue',
         );
-        expect(pressed('Low stock')).toBe(false);
+        expect(stockSelected('Low stock')).toBe(false);
         expect(
             [...document.querySelectorAll('button')].find((b) =>
                 b.textContent?.includes('Clear Filters'),
@@ -564,8 +584,8 @@ describe('out-of-stock view (#212)', () => {
             outOfStock: true,
             lowStock: undefined,
         });
-        expect(pressed('Out of stock')).toBe(true);
-        expect(pressed('Low stock')).toBe(false);
+        expect(stockSelected('Out of stock')).toBe(true);
+        expect(stockSelected('Low stock')).toBe(false);
     });
 
     it('offers Restock listed items and Create purchase order with reorder quantities', async () => {
@@ -598,9 +618,9 @@ describe('out-of-stock view (#212)', () => {
         await mount(); // starts on ?lowStock=true
         api.get.mockClear();
         nav.replace.mockClear();
-        segment('Out of stock').click();
+        chooseFilter('stock-filter', 'Out of stock');
         await flush();
-        expect(pressed('Low stock')).toBe(false);
+        expect(stockSelected('Low stock')).toBe(false);
         expect(api.get).toHaveBeenCalledTimes(1);
         expect(api.get.mock.calls[0]?.[1]?.params).toMatchObject({
             page: 1,
@@ -614,12 +634,12 @@ describe('out-of-stock view (#212)', () => {
         route.query = { outOfStock: 'true' };
         await flush();
         api.get.mockClear();
-        segment('Low stock').click();
+        chooseFilter('stock-filter', 'Low stock');
         await flush();
         expect(nav.replace).toHaveBeenLastCalledWith({
             query: { lowStock: 'true', outOfStock: undefined },
         });
-        expect(pressed('Out of stock')).toBe(false);
+        expect(stockSelected('Out of stock')).toBe(false);
         expect(api.get.mock.calls[0]?.[1]?.params).toMatchObject({
             lowStock: true,
             outOfStock: undefined,
@@ -630,7 +650,7 @@ describe('out-of-stock view (#212)', () => {
         await mount();
         api.get.mockClear();
         nav.replace.mockClear();
-        segment('All').click();
+        chooseFilter('stock-filter', 'All');
         await flush();
         expect(api.get.mock.calls[0]?.[1]?.params).toMatchObject({
             lowStock: undefined,
@@ -639,7 +659,7 @@ describe('out-of-stock view (#212)', () => {
         expect(nav.replace).toHaveBeenLastCalledWith({
             query: { lowStock: undefined, outOfStock: undefined },
         });
-        expect(pressed('All')).toBe(true);
+        expect(stockSelected('All')).toBe(true);
     });
 
     it('Clear Filters drops the out-of-stock filter', async () => {
@@ -653,7 +673,7 @@ describe('out-of-stock view (#212)', () => {
         expect(api.get.mock.calls[0]?.[1]?.params).toMatchObject({
             outOfStock: undefined,
         });
-        expect(pressed('Out of stock')).toBe(false);
+        expect(stockSelected('Out of stock')).toBe(false);
     });
 });
 
@@ -735,12 +755,6 @@ describe('inventory list scans (#214)', () => {
 });
 
 describe('product status filter (#445)', () => {
-    const statusSegment = (label: string) =>
-        [
-            ...document.querySelectorAll<HTMLButtonElement>(
-                '[data-testid="status-filter"] button',
-            ),
-        ].find((b) => b.textContent?.trim() === label)!;
     const listCalls = () =>
         api.get.mock.calls.filter(([url]) => url === '/inventories');
     const clearButton = () =>
@@ -752,13 +766,11 @@ describe('product status filter (#445)', () => {
         route = reactive({ name: 'Products', query: {} });
         await mount();
         expect(listCalls()[0]?.[1]?.params).toMatchObject({ status: 'active' });
-        expect(statusSegment('Active').getAttribute('aria-pressed')).toBe(
-            'true',
-        );
+        expect(filterOption('status-filter', 'Active').selected).toBe(true);
         expect(clearButton().disabled).toBe(true);
 
         api.get.mockClear();
-        statusSegment('Archived').click();
+        chooseFilter('status-filter', 'Archived');
         await flush();
         expect(listCalls()).toHaveLength(1);
         expect(listCalls()[0]?.[1]?.params).toMatchObject({
@@ -768,7 +780,7 @@ describe('product status filter (#445)', () => {
         expect(clearButton().disabled).toBe(false);
 
         api.get.mockClear();
-        statusSegment('All').click();
+        chooseFilter('status-filter', 'All');
         await flush();
         expect(listCalls()[0]?.[1]?.params).toMatchObject({ status: 'all' });
 
@@ -782,12 +794,6 @@ describe('product status filter (#445)', () => {
 });
 
 describe('archived rows and stock filters (#445)', () => {
-    const seg = (testid: string, label: string) =>
-        [
-            ...document.querySelectorAll<HTMLButtonElement>(
-                `[data-testid="${testid}"] button`,
-            ),
-        ].find((b) => b.textContent?.trim() === label)!;
     const listCalls = () =>
         api.get.mock.calls.filter(([url]) => url === '/inventories');
 
@@ -810,15 +816,35 @@ describe('archived rows and stock filters (#445)', () => {
         expect(badges.map((b) => b.textContent?.trim())).toEqual(['Archived']);
     });
 
-    it('Archived resets low stock to All in one load and disables Low/Out with a reason', async () => {
-        route = reactive({ name: 'Products', query: { lowStock: 'true' } });
+    it.each(['Low stock', 'Out of stock'])(
+        'disables Archived after selecting %s until stock returns to All',
+        async (label) => {
+            route = reactive({ name: 'Products', query: {} });
+            await mount();
+            chooseFilter('stock-filter', label);
+            await flush();
+            expect(stockSelected(label)).toBe(true);
+            expect(filterOption('status-filter', 'Archived').disabled).toBe(
+                true,
+            );
+            expect(filterOption('status-filter', 'Active').disabled).toBe(
+                false,
+            );
+            expect(filterOption('status-filter', 'All').disabled).toBe(false);
+
+            chooseFilter('stock-filter', 'All');
+            await flush();
+            expect(filterOption('status-filter', 'Archived').disabled).toBe(
+                false,
+            );
+        },
+    );
+
+    it('disables Low/Out after selecting Archived without adding a message', async () => {
+        route = reactive({ name: 'Products', query: {} });
         await mount();
-        expect(
-            document.querySelector('[data-testid="stock-filter-reason"]'),
-        ).toBeNull();
         api.get.mockClear();
-        nav.replace.mockClear();
-        seg('status-filter', 'Archived').click();
+        chooseFilter('status-filter', 'Archived');
         await flush();
         expect(listCalls()).toHaveLength(1);
         expect(listCalls()[0]?.[1]?.params).toMatchObject({
@@ -827,23 +853,20 @@ describe('archived rows and stock filters (#445)', () => {
             lowStock: undefined,
             outOfStock: undefined,
         });
-        expect(nav.replace).toHaveBeenCalledTimes(1);
-        expect(seg('stock-filter', 'All').getAttribute('aria-pressed')).toBe(
-            'true',
+        expect(stockSelected('All')).toBe(true);
+        expect(filterOption('stock-filter', 'All').disabled).toBe(false);
+        expect(filterOption('stock-filter', 'Low stock').disabled).toBe(true);
+        expect(filterOption('stock-filter', 'Out of stock').disabled).toBe(
+            true,
         );
-        expect(seg('stock-filter', 'Low stock').disabled).toBe(true);
-        expect(seg('stock-filter', 'Out of stock').disabled).toBe(true);
-        const reason = document.querySelector(
-            '[data-testid="stock-filter-reason"]',
-        )!;
-        expect(reason.textContent).toContain('active products only');
-        expect(
-            document
-                .querySelector('[data-testid="stock-filter"]')!
-                .getAttribute('aria-describedby'),
-        ).toBe(reason.id);
-        seg('status-filter', 'All').click();
+        expect(document.body.textContent).not.toContain(
+            'Low and out of stock count active products only.',
+        );
+        chooseFilter('status-filter', 'All');
         await flush();
-        expect(seg('stock-filter', 'Low stock').disabled).toBe(false);
+        expect(filterOption('stock-filter', 'Low stock').disabled).toBe(false);
+        expect(filterOption('stock-filter', 'Out of stock').disabled).toBe(
+            false,
+        );
     });
 });

@@ -38,6 +38,7 @@ ENV HUSKY=0
 
 # copy workspace manifests first for better caching
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
+COPY patches ./patches
 COPY apps/client/package.json ./apps/client/package.json
 COPY packages/contracts/package.json ./packages/contracts/package.json
 

@@ -1,3 +1,4 @@
+import { newUuid } from '@/utils/uuid';
 import {
     PurchaseOrderStatus,
     isExpiryDate,
@@ -205,7 +206,7 @@ export function toReceiveBody(
 
 /** A fresh receive-attempt key, reused by retries until the receive lands. */
 export function newReceiveKey(): string {
-    return `po-${crypto.randomUUID()}`;
+    return `po-${newUuid()}`;
 }
 
 /** Column and field help for purchase orders (#263, #288). */

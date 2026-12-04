@@ -97,9 +97,12 @@ export class Shift {
     @Prop({ type: String, required: true })
     cashierName!: string;
 
-    /** A label until terminals get an identity (#47). */
-    @Prop({ type: String, required: true })
-    terminal!: string;
+    /**
+     * The terminal's saved label; absent when it had none (older shifts
+     * may read "Lane #1", the former made-up default).
+     */
+    @Prop({ type: String })
+    terminal?: string;
 
     /**
      * The stable id of the browser that opened the shift (#509); only it

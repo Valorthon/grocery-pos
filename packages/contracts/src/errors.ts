@@ -179,13 +179,16 @@ export const TERMINAL_ID_PATTERN = /^[A-Za-z0-9-]{8,64}$/;
 
 /** `details` of a SHIFT_OTHER_TERMINAL error. */
 export interface ShiftOtherTerminalDetails {
-    /** The label of the terminal the shift is open on. */
-    terminal: string;
+    /** The label of the terminal the shift is open on, if it has one. */
+    terminal?: string;
 }
 
 /** The owner-approved message for SHIFT_OTHER_TERMINAL (#509). */
-export function shiftOtherTerminalMessage(terminal: string): string {
-    return `Your shift is open on ${terminal}. Close it there, or ask an admin to force-close.`;
+export function shiftOtherTerminalMessage(terminal?: string): string {
+    const where = terminal
+        ? terminal
+        : 'another terminal (terminal label not set)';
+    return `Your shift is open on ${where}. Close it there, or ask an admin to force-close.`;
 }
 
 /** Body returned by the API's GlobalFilter for every error response. */

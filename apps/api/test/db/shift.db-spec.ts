@@ -8,9 +8,20 @@
 import { randomUUID } from 'node:crypto';
 import { Types } from 'mongoose';
 import {
+    CURRENT_SHIFT_VIEW_SHAPE,
     DEFAULT_TERMINAL,
     ErrorCode,
+    type CurrentShiftView,
+    type Paginated,
+    type Receipt,
+    SHIFT_LIST_ITEM_SHAPE,
+    type ShiftListItem,
     ShiftStatus,
+    TERMINAL_NOT_SET,
+    type TerminalsSeenResponse,
+    wireShapeDiff,
+    Z_READ_REPORT_SHAPE,
+    type ZReadReport,
 } from '@grocery-pos/contracts';
 import { Role } from '../../src/auth/types';
 import {
@@ -241,5 +252,73 @@ describe('shift and sales filters (#586, real MongoDB)', () => {
         expect(forAdmin.totalItems).toBe(1);
         expect(forAdmin.data.map((sale) => sale.shift)).toEqual([anaShift]);
         expect(await list(ana, anaShift)).toEqual({ data: [], totalItems: 0 });
+    });
+});
+
+describe('a shift opened without a terminal label (real MongoDB)', () => {
+    const clean = { missing: [], unexpected: [] };
+
+    it('stores no terminal, answers without one and snapshots "Not set"', async () => {
+        const seller = newSeller();
+        const admin = caller(`admin-${randomUUID().slice(0, 8)}`, Role.Admin);
+        const shiftId = await openShift(db, seller);
+
+        const stored = await db
+            .model('Shift')
+            .findById(shiftId)
+            .lean<Record<string, unknown>>();
+        expect(stored).not.toHaveProperty('terminal');
+
+        const current = await read<{ shift: CurrentShiftView }>(
+            await db.call(seller, 'GET', '/shifts/current'),
+        );
+        expect(current.body.shift).not.toHaveProperty('terminal');
+        expect(
+            wireShapeDiff(current.body.shift, CURRENT_SHIFT_VIEW_SHAPE),
+        ).toEqual(clean);
+
+        const product = await seedProduct(db, 100, 10);
+        const sale = await read<Receipt>(
+            await db.call(seller, 'POST', '/sales', cashSale(product, 1, 100)),
+        );
+        expect(sale.status).toBe(201);
+        expect(sale.body.storeIdentity?.terminalLabel).toBe(TERMINAL_NOT_SET);
+
+        const list = await read<Paginated<ShiftListItem>>(
+            await db.call(admin, 'GET', '/shifts?page=1&limit=100'),
+        );
+        expect(list.status).toBe(200);
+        const row = list.body.data.find((item) => item._id === shiftId)!;
+        expect(row).not.toHaveProperty('terminal');
+        expect(wireShapeDiff(row, SHIFT_LIST_ITEM_SHAPE)).toEqual(clean);
+
+        const closed = await read<ZReadReport>(
+            await db.call(seller, 'POST', '/shifts/current/close', {
+                counts: FLOAT_COUNTS,
+            }),
+        );
+        expect(closed.status).toBe(201);
+        expect(closed.body).not.toHaveProperty('terminal');
+        expect(wireShapeDiff(closed.body, Z_READ_REPORT_SHAPE)).toEqual(clean);
+        expect(closed.body.storeIdentity?.terminalLabel).toBe(TERMINAL_NOT_SET);
+    });
+
+    it('counts unlabelled and legacy "Lane #1" shifts as one "(no label)" row in Terminals seen', async () => {
+        const admin = caller(`admin-${randomUUID().slice(0, 8)}`, Role.Admin);
+        await openShift(db, newSeller());
+        await db
+            .model('Shift')
+            .create(
+                shiftDoc(new Types.ObjectId().toString(), ShiftStatus.CLOSED),
+            );
+
+        const seen = await read<TerminalsSeenResponse>(
+            await db.call(admin, 'GET', '/shifts/terminals'),
+        );
+        const rows = seen.body.terminals.filter(
+            (t) => t.label === DEFAULT_TERMINAL,
+        );
+        expect(rows).toHaveLength(1);
+        expect(rows[0].shifts).toBeGreaterThanOrEqual(2);
     });
 });

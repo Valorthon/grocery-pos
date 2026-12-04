@@ -1,3 +1,4 @@
+import { newUuid } from '@/utils/uuid';
 import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
 import { isAxiosError } from 'axios';
@@ -5,7 +6,6 @@ import api from '@/axios';
 import { hasSavedTerminalLabel, terminalLabel } from '@/settings/presentation';
 import { requireOfflineConfirmation } from '@/offline/confirmation';
 import { apiErrorCode, apiErrorText } from '@/utils/api-error';
-import { newIdempotencyKey } from '@/components/User/Sales/sale-submission';
 import {
     ErrorCode,
     PaymentType,
@@ -205,10 +205,7 @@ export const useOfflineStore = defineStore('offline', () => {
         const id = owner.value;
         const gen = generation;
         try {
-            const previous = await getOrCreateOfflineState(
-                id,
-                newIdempotencyKey,
-            );
+            const previous = await getOrCreateOfflineState(id, newUuid);
             if (gen !== generation) return;
             if (previous?.suspended && previous.lease?.shift._id === shift._id)
                 return;

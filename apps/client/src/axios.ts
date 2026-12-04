@@ -10,7 +10,6 @@ import {
 } from '@grocery-pos/contracts';
 import { terminalId } from './utils/terminal-id';
 import constant from '@/constant';
-import { useAuthStore } from './stores/auth';
 import { env } from './config/env';
 import { clearSessionMarker } from './utils/session-cookie';
 import { noteClientOutdated } from './utils/client-outdated';
@@ -39,6 +38,12 @@ const api = axios.create({
     },
     withCredentials: true,
 });
+
+let sessionExpiredHandler: (() => Promise<void>) | undefined;
+
+export function setSessionExpiredHandler(handler: () => Promise<void>): void {
+    sessionExpiredHandler = handler;
+}
 
 let isSessionDialogShown = false;
 let isRefreshing = false;
@@ -140,8 +145,12 @@ export function refreshSession(): Promise<void> {
                 if (!isSessionDialogShown) {
                     isSessionDialogShown = true;
                     // Shown by logout after it clears the old toasts.
-                    const authStore = useAuthStore();
-                    void authStore.logout('Please log in to continue');
+                    // Do not await logout: it may itself need the HTTP client.
+                    void Promise.resolve()
+                        .then(() => sessionExpiredHandler?.())
+                        .catch((error: unknown) =>
+                            console.error('Session cleanup failed:', error),
+                        );
                 }
             }
             throw refreshError;

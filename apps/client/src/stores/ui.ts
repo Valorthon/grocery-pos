@@ -20,10 +20,14 @@ export interface ToastMessage {
      * `sticky`): a notice asking for a later action (#88).
      */
     sticky?: boolean;
+    /** Optional expiry, including for an error that can close automatically. */
+    durationMs?: number;
 }
 
 /** Options of `queueMessage`. */
 export interface QueueOptions {
+    /** Close after this many milliseconds; errors otherwise stay until closed. */
+    durationMs?: number;
     /**
      * Keep a success or info toast until the user closes it, as errors
      * are. Only for a notice that asks for something later; the default
@@ -32,7 +36,7 @@ export interface QueueOptions {
     sticky?: boolean;
 }
 
-/** How long a success or info toast stays up. Errors stay until closed. */
+/** Default success/info duration. Errors stay until closed unless given a duration. */
 export const TOAST_DURATION_MS = 4000;
 
 /**
@@ -125,12 +129,19 @@ export const useUIStore = defineStore('ui', () => {
     }
 
     function scheduleExpiry(toast: ToastMessage) {
-        if (toast.color === Color.ERROR || toast.sticky) return;
+        if (
+            toast.sticky ||
+            (toast.color === Color.ERROR && toast.durationMs === undefined)
+        )
+            return;
         const old = timers.get(toast.id);
         if (old !== undefined) clearTimeout(old);
         timers.set(
             toast.id,
-            setTimeout(() => dismiss(toast.id), TOAST_DURATION_MS),
+            setTimeout(
+                () => dismiss(toast.id),
+                toast.durationMs ?? TOAST_DURATION_MS,
+            ),
         );
     }
 
@@ -152,7 +163,8 @@ export const useUIStore = defineStore('ui', () => {
      * Shows a toast. `text` may be a list (e.g. `apiErrorMessages`), shown
      * as one toast for the one failed action. Errors stay until the user
      * closes them; success and info close after TOAST_DURATION_MS, unless
-     * `options.sticky` keeps them too.
+     * `options.sticky` keeps them too. `options.durationMs` opts into a
+     * custom expiry, including for errors.
      *
      * An identical message already on screen is not repeated. Queued
      * again within TOAST_DEDUPE_MS it is the same event and is dropped;
@@ -187,6 +199,9 @@ export const useUIStore = defineStore('ui', () => {
             lines,
             count: 1,
             ...(options.sticky && { sticky: true }),
+            ...(options.durationMs !== undefined && {
+                durationMs: options.durationMs,
+            }),
         };
         toasts.value.push(toast);
         lastQueued.set(toast.id, now);

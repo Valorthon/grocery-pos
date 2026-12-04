@@ -26,34 +26,21 @@
                 @search="onSearch"
                 @clear="resetFilters"
             >
-                <div class="flex flex-col gap-1 self-end">
-                    <SegmentedFilter
-                        :model-value="stockFilter"
-                        :options="stockFilterOptions"
-                        label="Stock status"
-                        data-testid="stock-filter"
-                        :aria-describedby="
-                            productStatus === 'archived'
-                                ? 'stock-filter-reason'
-                                : undefined
-                        "
-                        @update:model-value="setStockFilter"
-                    />
-                    <p
-                        v-if="productStatus === 'archived'"
-                        id="stock-filter-reason"
-                        class="text-xs text-muted"
-                        data-testid="stock-filter-reason"
-                    >
-                        Low and out of stock count active products only.
-                    </p>
-                </div>
-                <SegmentedFilter
+                <BaseSelect
+                    :model-value="stockFilter"
+                    :options="stockFilterOptions"
+                    label="Stock status"
+                    data-testid="stock-filter"
+                    @update:model-value="setStockFilter($event as StockFilter)"
+                />
+                <BaseSelect
                     :model-value="productStatus"
-                    :options="PRODUCT_STATUS_FILTERS"
+                    :options="productStatusOptions"
                     label="Product status"
                     data-testid="status-filter"
-                    @update:model-value="setProductStatus"
+                    @update:model-value="
+                        setProductStatus($event as ProductStatusFilter)
+                    "
                 />
                 <BaseSelect
                     v-model="categoryFilter"
@@ -196,7 +183,6 @@ import ProductPanel from '@/components/User/Product/ProductPanel.vue';
 import type { ProductPanelTab } from '@/components/User/Product/product-panel';
 import BaseSelect from '@/components/ui/BaseSelect.vue';
 import BaseButton from '@/components/ui/BaseButton.vue';
-import SegmentedFilter from '@/components/ui/SegmentedFilter.vue';
 import ProductCell from '@/components/ui/ProductCell.vue';
 import StatusBadge from '@/components/ui/StatusBadge.vue';
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue';
@@ -272,20 +258,18 @@ const PRODUCT_STATUS_FILTERS: { value: ProductStatusFilter; label: string }[] =
 const productStatus = ref<ProductStatusFilter>('active');
 function setProductStatus(value: ProductStatusFilter) {
     productStatus.value = value;
-    // Low and out of stock are active-only (#40): Archived resets them to
-    // All in the same load (owner decision, #445).
-    if (value === 'archived' && (lowStock.value || outOfStock.value)) {
-        lowStock.value = false;
-        outOfStock.value = false;
-        syncStockQuery();
-        return;
-    }
     applySearch();
 }
 const stockFilterOptions = computed(() =>
     STOCK_FILTERS.map((option) => ({
         ...option,
         disabled: productStatus.value === 'archived' && option.value !== 'all',
+    })),
+);
+const productStatusOptions = computed(() =>
+    PRODUCT_STATUS_FILTERS.map((option) => ({
+        ...option,
+        disabled: stockFilter.value !== 'all' && option.value === 'archived',
     })),
 );
 /** Applies the stock filters and mirrors them in the URL. */

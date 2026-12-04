@@ -1,3 +1,4 @@
+import { readStorage, writeStorage } from '@/utils/storage';
 import { useSettingsStore } from './settings';
 import { defineStore } from 'pinia';
 import { ref, computed } from 'vue';
@@ -30,13 +31,41 @@ export interface User extends Omit<ProfileView, 'userId'> {
     userId?: string;
 }
 
-export const useAuthStore = defineStore('auth', () => {
-    const storedUser = localStorage.getItem(USER_STORAGE_KEY);
+function parseCachedUser(json: string | null): User | null {
+    if (!json) return null;
+    try {
+        const value: unknown = JSON.parse(json);
+        if (!value || typeof value !== 'object' || Array.isArray(value))
+            return null;
+        const raw = value as Record<string, unknown>;
+        if (
+            typeof raw.username !== 'string' ||
+            !raw.username.trim() ||
+            !Array.isArray(raw.roles) ||
+            !raw.roles.every((role: unknown) =>
+                Object.values(Role).includes(role as Role),
+            ) ||
+            (raw.userId !== undefined &&
+                (typeof raw.userId !== 'string' || !raw.userId.trim())) ||
+            (raw.mustChangePassword !== undefined &&
+                raw.mustChangePassword !== true)
+        )
+            return null;
+        return {
+            username: raw.username,
+            roles: raw.roles as Role[],
+            ...(raw.userId !== undefined ? { userId: raw.userId } : {}),
+            ...(raw.mustChangePassword === true
+                ? { mustChangePassword: true }
+                : {}),
+        };
+    } catch {
+        return null;
+    }
+}
 
-    const initialUser: User | null =
-        storedUser && storedUser !== 'undefined'
-            ? (JSON.parse(storedUser) as User)
-            : null;
+export const useAuthStore = defineStore('auth', () => {
+    const initialUser = parseCachedUser(readStorage(USER_STORAGE_KEY));
 
     const user = ref<User | null>(initialUser);
     // Restores this cashier's saved basket, if any (#23).
@@ -139,7 +168,7 @@ export const useAuthStore = defineStore('auth', () => {
     const clearUser = (): void => {
         user.value = null;
         useSettingsStore().setOwner(undefined);
-        localStorage.removeItem(USER_STORAGE_KEY);
+        writeStorage(USER_STORAGE_KEY, null);
     };
 
     /**
@@ -152,7 +181,7 @@ export const useAuthStore = defineStore('auth', () => {
         try {
             const response = await api.get<ProfileView>('/users/profile');
             user.value = response.data;
-            localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user.value));
+            writeStorage(USER_STORAGE_KEY, JSON.stringify(user.value));
             useCartStore().setOwner(user.value?.userId);
             return user.value;
         } catch (err) {
@@ -169,7 +198,7 @@ export const useAuthStore = defineStore('auth', () => {
     const setUsername = (username: string): void => {
         if (!user.value) return;
         user.value = { ...user.value, username };
-        localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user.value));
+        writeStorage(USER_STORAGE_KEY, JSON.stringify(user.value));
     };
 
     /**

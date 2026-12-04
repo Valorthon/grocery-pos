@@ -78,9 +78,13 @@ describe('Shift routes (e2e)', () => {
         await harness.close();
     });
 
-    async function open(who: Caller): Promise<CurrentShiftView> {
+    async function open(
+        who: Caller,
+        terminal?: string,
+    ): Promise<CurrentShiftView> {
         const res = await harness.call(who, 'POST', '/shifts', {
             counts: FLOAT_COUNTS,
+            ...(terminal ? { terminal } : {}),
         });
         expect(res.status).toBe(201);
         return (await res.json()) as CurrentShiftView;
@@ -612,9 +616,32 @@ describe('Shift routes (e2e)', () => {
             ).toBe(false);
         });
 
-        it('refuses drawer movements and the close from another terminal, naming its label', async () => {
+        it('names no made-up label when the shift was opened without one', async () => {
             const cashier = caller(Role.Seller);
             const shift = await open(cashier);
+            expect(shift).not.toHaveProperty('terminal');
+
+            const res = await harness.call(
+                cashier,
+                'POST',
+                '/shifts/current/close',
+                { counts: FLOAT_COUNTS },
+                OTHER,
+            );
+            expect(res.status).toBe(409);
+            const body = (await res.json()) as { message: string };
+            expect(body).toMatchObject({
+                error: ErrorCode.SHIFT_OTHER_TERMINAL,
+                message: shiftOtherTerminalMessage(undefined),
+                details: {},
+            });
+            expect(body.message).not.toContain('Lane #1');
+        });
+
+        it('refuses drawer movements and the close from another terminal, naming its label', async () => {
+            const cashier = caller(Role.Seller);
+            const shift = await open(cashier, 'Counter 2');
+            expect(shift.terminal).toBe('Counter 2');
 
             for (const [path, body] of [
                 ['/shifts/current/drawer', drawer(shift._id)],
