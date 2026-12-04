@@ -24,6 +24,7 @@ import {
     billCountTotal,
     type CurrentShiftView,
     DEFAULT_TERMINAL,
+    terminalDisplay,
     type DrawerMovementView,
     DrawerMovementType,
     type OfflinePendingDetails,
@@ -103,7 +104,7 @@ export function toCurrentView(
         _id: String(shift._id),
         status: shift.status,
         cashierName: shift.cashierName,
-        terminal: shift.terminal,
+        ...(shift.terminal ? { terminal: shift.terminal } : {}),
         openedAt: new Date(shift.openedAt).toISOString(),
         openingFloat: shift.openingFloat,
         movements: (shift.movements ?? [])
@@ -139,9 +140,12 @@ export function terminalBinding(terminalId: string) {
     };
 }
 
+/** Grouping key of `terminalsSeen` (#502). */
+const SEEN_KEY = 'seenLabel';
+
 /** 409 SHIFT_OTHER_TERMINAL naming the shift's terminal label (#509). */
-export function otherTerminal(terminal: string): ConflictError {
-    const details: ShiftOtherTerminalDetails = { terminal };
+export function otherTerminal(terminal?: string): ConflictError {
+    const details: ShiftOtherTerminalDetails = terminal ? { terminal } : {};
     return new ConflictError(
         ErrorCode.SHIFT_OTHER_TERMINAL,
         shiftOtherTerminalMessage(terminal),
@@ -163,7 +167,7 @@ function toListItem(shift: ShiftDoc): ShiftListItem {
         _id: String(shift._id),
         status: shift.status,
         cashierName: shift.cashierName,
-        terminal: shift.terminal,
+        ...(shift.terminal ? { terminal: shift.terminal } : {}),
         openedAt: new Date(shift.openedAt).toISOString(),
         closedAt: shift.closedAt
             ? new Date(shift.closedAt).toISOString()
@@ -223,7 +227,7 @@ export class ShiftService {
     async open(
         user: AuthUser,
         counts: BillCounts,
-        terminal = DEFAULT_TERMINAL,
+        terminal?: string,
         terminalId?: string,
     ): Promise<CurrentShiftView> {
         const openingFloat = countedTotal(counts);
@@ -249,7 +253,7 @@ export class ShiftService {
                             {
                                 cashier: new Types.ObjectId(user.userId),
                                 cashierName: user.username,
-                                terminal,
+                                ...(terminal ? { terminal } : {}),
                                 ...(terminalId ? { terminalId } : {}),
                                 storeSettings: store,
                                 status: ShiftStatus.OPEN,
@@ -292,16 +296,14 @@ export class ShiftService {
     async terminalOf(
         shift: Types.ObjectId,
         session?: ClientSession,
-    ): Promise<string> {
+    ): Promise<string | undefined> {
         return (
-            (
-                await this.model
-                    .findById(shift)
-                    .select('terminal')
-                    .session(session ?? null)
-                    .lean()
-            )?.terminal ?? DEFAULT_TERMINAL
-        );
+            await this.model
+                .findById(shift)
+                .select('terminal')
+                .session(session ?? null)
+                .lean()
+        )?.terminal;
     }
 
     private alreadyOpen() {
@@ -341,7 +343,7 @@ export class ShiftService {
         const open = await this.model
             .findOne(this.openFilter(cashier), { terminal: 1 })
             .session(session)
-            .lean<{ terminal: string }>();
+            .lean<{ terminal?: string }>();
         return open ? otherTerminal(open.terminal) : this.notOpen();
     }
 
@@ -802,10 +804,13 @@ export class ShiftService {
         const closedAt = new Date();
         const store = await this.settings.read(session);
         const zRead: StoredZRead = {
-            storeIdentity: receiptStoreIdentity(store, shift.terminal),
+            storeIdentity: receiptStoreIdentity(
+                store,
+                terminalDisplay(shift.terminal),
+            ),
             shiftId: String(shift._id),
             cashierName: shift.cashierName,
-            terminal: shift.terminal,
+            ...(shift.terminal ? { terminal: shift.terminal } : {}),
             openedAt: new Date(shift.openedAt).toISOString(),
             closedAt: closedAt.toISOString(),
             closedByName: closer.username,
@@ -882,17 +887,46 @@ export class ShiftService {
             field: string,
             at: string,
             labels?: string[],
+            unlabelled?: boolean,
         ): PipelineStage[] => [
+            // Shifts opened without a label (none stored) count in the same
+            // "(no label)" bucket as the legacy made-up DEFAULT_TERMINAL, so
+            // they never vanish from the list.
+            ...(unlabelled
+                ? [
+                      {
+                          $addFields: {
+                              [SEEN_KEY]: {
+                                  $cond: [
+                                      {
+                                          $and: [
+                                              {
+                                                  $eq: [
+                                                      { $type: '$' + field },
+                                                      'string',
+                                                  ],
+                                              },
+                                              { $ne: ['$' + field, ''] },
+                                          ],
+                                      },
+                                      '$' + field,
+                                      DEFAULT_TERMINAL,
+                                  ],
+                              },
+                          },
+                      },
+                  ]
+                : [{ $addFields: { [SEEN_KEY]: '$' + field } }]),
             {
                 $match: {
-                    [field]: labels
+                    [SEEN_KEY]: labels
                         ? { $in: labels }
                         : { $type: 'string', $ne: '' },
                 },
             },
             {
                 $group: {
-                    _id: '$' + field,
+                    _id: '$' + SEEN_KEY,
                     lastSeenAt: { $max: '$' + at },
                     count: { $sum: 1 },
                 },
@@ -903,7 +937,7 @@ export class ShiftService {
         const read = (labels?: string[]) =>
             Promise.all([
                 this.model.aggregate<Group>(
-                    pipeline('terminal', 'openedAt', labels),
+                    pipeline('terminal', 'openedAt', labels, true),
                 ),
                 this.offlineLeases.aggregate<Group>(
                     pipeline('terminalLabel', 'issuedAt', labels),

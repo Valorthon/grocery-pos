@@ -4,7 +4,7 @@
         :error="labelMissing ? TERMINAL_LABEL_REQUIRED : error"
         error-testid="shift-in-error"
         title="Shift In · Opening Float"
-        :subtitle="`Log starting cash in drawer for ${terminal} (${cashierName})`"
+        :subtitle="subtitle"
         max-width="56rem"
         scrollable
         :closable="!submitting"
@@ -53,7 +53,7 @@ import {
     isLanTerminal,
     refreshSavedTerminalLabel,
     TERMINAL_LABEL_REQUIRED,
-    terminalLabel,
+    savedTerminalLabel,
 } from '@/settings/presentation';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { ArrowRight, ShieldCheck } from '@lucide/vue';
@@ -70,9 +70,13 @@ import { formatCurrency } from '@/utils/currency';
 const shiftStore = useShiftStore();
 const authStore = useAuthStore();
 
-// A label until terminals get an identity of their own (#47).
-const terminal = terminalLabel;
 const cashierName = computed(() => authStore.user?.username ?? 'cashier');
+// Never a made-up name: without a saved label the terminal is "not set".
+const subtitle = computed(() =>
+    savedTerminalLabel.value
+        ? `Log starting cash in drawer for ${savedTerminalLabel.value} (${cashierName.value})`
+        : `Log starting cash in drawer for this terminal (not set) (${cashierName.value})`,
+);
 // A LAN terminal needs a saved label before a shift (#399, owner decision
 // 2026-11-20); openShift sends the label unchanged. Client-only: the label
 // has no permission significance.

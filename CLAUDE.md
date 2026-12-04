@@ -1743,9 +1743,16 @@ on upstream fixes).
   (#399). Store settings has a "This terminal" card (#502, owner decision
   2026-11-27): "Saved in this PC's browser only; set it on each terminal",
   in single-pc builds the device's address (localhost = the main PC), an empty field and
-  "Not set" until saved (no "Lane #1" prefill; other displays keep the
-  fallback; the seller sidebar shows this saved label or "Not set",
-  never the shift's terminal, #542), its own Save with a success toast and an inline error when
+  "Not set" until saved (no "Lane #1" prefill; the seller sidebar shows
+  this saved label or "Not set", never the shift's terminal, #542). No
+  label is ever made up (lane1 fix, owner decision 2026-12-04): without
+  a saved label the client sends no `terminal`, the shift stores none
+  (`terminal` is optional in the shift views, Z-read and list wire
+  shapes; `WIRE_VERSION` unchanged), every display shows "Not set"
+  (`terminalDisplay`/`TERMINAL_NOT_SET`), the receipt/Z-read
+  `storeIdentity.terminalLabel` snapshot records "Not set", and
+  ShiftInModal says "this terminal (not set)". `DEFAULT_TERMINAL`
+  ("Lane #1") is legacy-only: old rows keep it, unmigrated. The card has its own Save with a success toast and an inline error when
   storage refuses, and a Guest/Incognito warning (best effort: a storage
   quota under 2x the JS heap limit where Chromium reports it, else under
   120 MB; no estimate, no warning; Chrome M148+ reports usage + 10 GiB in
@@ -1754,7 +1761,8 @@ on upstream fixes).
   profile, never Guest/Incognito" advice is the real safeguard). A read-only "Terminals seen" card lists labels from
   shifts and offline leases (`GET /shifts/terminals`, ADMIN,
   `TerminalsSeenResponse`, newest first, at most `TERMINALS_SEEN_LIMIT`
-  50; counts recounted over both sources for the final labels; the
-  `Lane #1` fallback shows as "(no label)"). Every Store settings save shows a success toast.
+  50; counts recounted over both sources for the final labels; shifts
+  with no or an empty terminal are grouped with legacy `Lane #1` rows
+  under `DEFAULT_TERMINAL`, shown as one "(no label)" row). Every Store settings save shows a success toast.
   Offline store identity uses last-known authenticated presentation;
   API responses are never cached by the service worker.

@@ -35,10 +35,19 @@ export const CASHIER_DRAWER_MOVEMENTS = [
 export type CashierDrawerMovement = (typeof CASHIER_DRAWER_MOVEMENTS)[number];
 
 /**
- * Shown on the register and recorded on each shift until terminals get an
- * identity of their own (#47). Only a label.
+ * The label older servers recorded on a shift opened without one. Legacy
+ * only: nothing writes it any more; Terminals seen still marks it as
+ * "(no label)" (#502).
  */
 export const DEFAULT_TERMINAL = 'Lane #1';
+
+/** Shown where a terminal has no saved label (#542). */
+export const TERMINAL_NOT_SET = 'Not set';
+
+/** A terminal label for display: the label, else "Not set". */
+export function terminalDisplay(label: string | undefined | null): string {
+    return label ? label : TERMINAL_NOT_SET;
+}
 
 export interface CashDenomination {
     /**
@@ -157,7 +166,8 @@ export interface CurrentShiftView {
     _id: string;
     status: ShiftStatus;
     cashierName: string;
-    terminal: string;
+    /** Absent when the shift was opened without a terminal label. */
+    terminal?: string;
     /** ISO timestamp. */
     openedAt: string;
     /** Centavos: what the cashier counted in at open. */
@@ -228,7 +238,8 @@ export interface ZReadReport {
     offlineAddendum?: { count: number; netCash: number };
     shiftId: string;
     cashierName: string;
-    terminal: string;
+    /** Absent when the shift was opened without a terminal label. */
+    terminal?: string;
     /** ISO timestamps. */
     openedAt: string;
     closedAt: string;
@@ -248,7 +259,8 @@ export interface ShiftListItem {
     _id: string;
     status: ShiftStatus;
     cashierName: string;
-    terminal: string;
+    /** Absent when the shift was opened without a terminal label. */
+    terminal?: string;
     openedAt: string;
     closedAt: string | null;
     openingFloat: number;

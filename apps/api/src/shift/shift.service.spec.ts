@@ -137,13 +137,27 @@ describe('ShiftService.open', () => {
         expect(view).toMatchObject({
             status: ShiftStatus.OPEN,
             cashierName: 'ana',
-            terminal: DEFAULT_TERMINAL,
             openingFloat: FLOAT,
             movements: [],
         });
         const [row] = shifts.rows;
         expect(String(row.cashier)).toBe(ANA.userId);
         expect(row.openingCounts).toEqual(FLOAT_COUNTS);
+    });
+
+    it('stores no made-up "Lane #1" when no terminal label is sent', async () => {
+        const view = await service.open(ANA, FLOAT_COUNTS);
+
+        expect(view.terminal).toBeUndefined();
+        expect(shifts.rows[0]).not.toHaveProperty('terminal');
+        expect(JSON.stringify(shifts.rows[0])).not.toContain(DEFAULT_TERMINAL);
+    });
+
+    it('stores the terminal label that is sent', async () => {
+        const view = await service.open(ANA, FLOAT_COUNTS, 'Counter 2');
+
+        expect(view.terminal).toBe('Counter 2');
+        expect(shifts.rows[0].terminal).toBe('Counter 2');
     });
 
     it.each([
@@ -250,7 +264,8 @@ describe('ShiftService.current (blind)', () => {
 
         const view = await service.current(ANA);
 
-        // Exactly these keys: no expected cash, sales totals or variance.
+        // Exactly these keys: no expected cash, sales totals or variance
+        // (and no `terminal`: this shift was opened without a label).
         expect(Object.keys(view!).sort()).toEqual(
             [
                 '_id',
@@ -260,7 +275,6 @@ describe('ShiftService.current (blind)', () => {
                 'openedAt',
                 'openingFloat',
                 'status',
-                'terminal',
             ].sort(),
         );
         expect(view!.movements).toEqual([
@@ -534,10 +548,11 @@ describe('ShiftService.closeOwn (Z-read)', () => {
         expect(report).toMatchObject({
             shiftId: _id,
             cashierName: 'ana',
-            terminal: DEFAULT_TERMINAL,
             closedByName: 'ana',
             closedByAdmin: false,
         });
+        expect(report.terminal).toBeUndefined();
+        expect(report.storeIdentity?.terminalLabel).toBe('Not set');
         expect(report.movements.map((m) => m.type)).toEqual([
             DrawerMovementType.REVERSAL_PAYOUT,
             DrawerMovementType.CASH_IN,
@@ -1253,7 +1268,10 @@ describe('ShiftService.terminalsSeen (#502)', () => {
     function stub(model: FakeModel, rows: Group[]) {
         const aggregate = jest.fn((pipeline: Record<string, unknown>[]) => {
             const match = Object.values(
-                pipeline[0].$match as Record<string, { $in?: string[] }>,
+                pipeline.find((stage) => '$match' in stage)!.$match as Record<
+                    string,
+                    { $in?: string[] }
+                >,
             )[0];
             const limit = pipeline.find((stage) => '$limit' in stage)
                 ?.$limit as number;
@@ -1311,6 +1329,30 @@ describe('ShiftService.terminalsSeen (#502)', () => {
                 offlineLeases: 1,
             },
         ]);
+    });
+
+    it('counts shifts without a label in the legacy "(no label)" bucket', async () => {
+        const shiftAgg = stub(shifts, [
+            { _id: DEFAULT_TERMINAL, lastSeenAt: at(3), count: 2 },
+        ]);
+        stub(leaseModel, []);
+
+        const body = await service.terminalsSeen();
+
+        expect(body.terminals).toEqual([
+            {
+                label: DEFAULT_TERMINAL,
+                lastSeenAt: at(3).toISOString(),
+                shifts: 2,
+                offlineLeases: 0,
+            },
+        ]);
+        // A missing or empty terminal maps to the same bucket.
+        const [pipeline] = shiftAgg.mock.calls[0];
+        expect(JSON.stringify(pipeline[0])).toContain(
+            JSON.stringify(DEFAULT_TERMINAL),
+        );
+        expect(pipeline[0]).toHaveProperty('$addFields.seenLabel.$cond');
     });
 
     it('bounds each query and the merged list to the limit', async () => {
