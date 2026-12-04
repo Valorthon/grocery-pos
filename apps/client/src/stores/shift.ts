@@ -1,5 +1,5 @@
 import { newUuid } from '@/utils/uuid';
-import { terminalLabel } from '@/settings/presentation';
+import { savedTerminalLabel } from '@/settings/presentation';
 import { computed, ref, watch } from 'vue';
 import { isAxiosError } from 'axios';
 import { defineStore } from 'pinia';
@@ -186,7 +186,10 @@ export const useShiftStore = defineStore('shift', () => {
         try {
             const res = await api.post<CurrentShiftView>('/shifts', {
                 counts,
-                terminal: terminalLabel.value,
+                // No label saved: send none, the server stores none.
+                ...(savedTerminalLabel.value
+                    ? { terminal: savedTerminalLabel.value }
+                    : {}),
             } satisfies OpenShiftRequest);
             if (gen !== generation) throw new StaleResponseError();
             setShift(res.data);

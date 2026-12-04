@@ -3,6 +3,10 @@ import { inFooter } from '@/testing/form-dom';
 import { type App, createApp, nextTick } from 'vue';
 import { createPinia, type Pinia, setActivePinia } from 'pinia';
 import { DEFAULT_TERMINAL, ShiftStatus } from '@grocery-pos/contracts';
+import {
+    refreshSavedTerminalLabel,
+    saveTerminalLabel,
+} from '@/settings/presentation';
 import { useShiftStore } from '@/stores/shift';
 import ShiftInModal from './ShiftInModal.vue';
 import { COUNTED_TOO_MUCH, COUNTS_INVALID, FLOAT_REQUIRED } from './shift';
@@ -21,6 +25,8 @@ beforeEach(() => {
     api.get.mockReset();
     api.post.mockReset();
     router.push.mockReset();
+    localStorage.clear();
+    refreshSavedTerminalLabel();
 });
 
 afterEach(() => {
@@ -70,6 +76,50 @@ function errorText(): string | undefined {
     return document.querySelector('[data-testid="shift-in-error"]')
         ?.textContent;
 }
+
+function subtitle(): string {
+    return document.querySelector('[role=dialog]')?.textContent ?? '';
+}
+
+describe('ShiftInModal terminal label', () => {
+    it('says the terminal is not set, never the made-up "Lane #1"', async () => {
+        await openModal();
+
+        expect(subtitle()).toContain(
+            'Log starting cash in drawer for this terminal (not set)',
+        );
+        expect(document.body.textContent).not.toContain(DEFAULT_TERMINAL);
+    });
+
+    it('names the saved label and sends it when opening', async () => {
+        expect(saveTerminalLabel('QA Main PC')).toBe(true);
+        await openModal();
+        api.post.mockResolvedValue({
+            data: {
+                _id: 's1',
+                status: ShiftStatus.OPEN,
+                cashierName: 'ana',
+                terminal: 'QA Main PC',
+                openedAt: '2026-09-25T00:00:00.000Z',
+                openingFloat: 100_000,
+                movements: [],
+            },
+        });
+
+        expect(subtitle()).toContain(
+            'Log starting cash in drawer for QA Main PC (',
+        );
+        expect(subtitle()).not.toContain('not set');
+
+        await type('1000', '1');
+        await submit();
+
+        expect(api.post).toHaveBeenCalledWith('/shifts', {
+            terminal: 'QA Main PC',
+            counts: { '1000': 1 },
+        });
+    });
+});
 
 describe('ShiftInModal (issue #25)', () => {
     it('explains a ₱0 float instead of silently doing nothing', async () => {
@@ -137,7 +187,6 @@ describe('ShiftInModal (issue #25)', () => {
         await submit();
 
         expect(api.post).toHaveBeenCalledWith('/shifts', {
-            terminal: 'Lane #1',
             counts: { '1000': 2, '500': 1, 'coin-25c': 1 },
         });
         expect(shift.shiftInOpen).toBe(false);

@@ -5,6 +5,7 @@ import {
     offlineSaleNumber,
     StockMovementType,
     StockMovementSource,
+    terminalDisplay,
 } from '@grocery-pos/contracts';
 import { receiptCost } from '../supplier/cost';
 import { OfflineCost } from './offline-cost.schema';
@@ -238,7 +239,7 @@ export class OfflineService {
                                 securityVersion: user.overridePinVersion,
                                 storeIdentity: receiptStoreIdentity(
                                     store,
-                                    shift.terminal,
+                                    terminalDisplay(shift.terminal),
                                 ),
                             },
                         ],

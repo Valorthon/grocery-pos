@@ -137,13 +137,27 @@ describe('ShiftService.open', () => {
         expect(view).toMatchObject({
             status: ShiftStatus.OPEN,
             cashierName: 'ana',
-            terminal: DEFAULT_TERMINAL,
             openingFloat: FLOAT,
             movements: [],
         });
         const [row] = shifts.rows;
         expect(String(row.cashier)).toBe(ANA.userId);
         expect(row.openingCounts).toEqual(FLOAT_COUNTS);
+    });
+
+    it('stores no made-up "Lane #1" when no terminal label is sent', async () => {
+        const view = await service.open(ANA, FLOAT_COUNTS);
+
+        expect(view.terminal).toBeUndefined();
+        expect(shifts.rows[0]).not.toHaveProperty('terminal');
+        expect(JSON.stringify(shifts.rows[0])).not.toContain(DEFAULT_TERMINAL);
+    });
+
+    it('stores the terminal label that is sent', async () => {
+        const view = await service.open(ANA, FLOAT_COUNTS, 'Counter 2');
+
+        expect(view.terminal).toBe('Counter 2');
+        expect(shifts.rows[0].terminal).toBe('Counter 2');
     });
 
     it.each([
@@ -534,10 +548,11 @@ describe('ShiftService.closeOwn (Z-read)', () => {
         expect(report).toMatchObject({
             shiftId: _id,
             cashierName: 'ana',
-            terminal: DEFAULT_TERMINAL,
             closedByName: 'ana',
             closedByAdmin: false,
         });
+        expect(report.terminal).toBeUndefined();
+        expect(report.storeIdentity?.terminalLabel).toBe('Not set');
         expect(report.movements.map((m) => m.type)).toEqual([
             DrawerMovementType.REVERSAL_PAYOUT,
             DrawerMovementType.CASH_IN,

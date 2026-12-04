@@ -52,3 +52,11 @@ describe('shift terminal binding (#509)', () => {
         expect(TERMINAL_ID_PATTERN.test('lane 1!')).toBe(false);
     });
 });
+
+describe('shiftOtherTerminalMessage without a label', () => {
+    it('names no made-up terminal', () => {
+        const message = shiftOtherTerminalMessage(undefined);
+        expect(message).toContain('another terminal (terminal label not set)');
+        expect(message).not.toContain('Lane #1');
+    });
+});

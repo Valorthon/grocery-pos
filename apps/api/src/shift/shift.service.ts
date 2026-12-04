@@ -23,7 +23,7 @@ import {
     type BillCounts,
     billCountTotal,
     type CurrentShiftView,
-    DEFAULT_TERMINAL,
+    terminalDisplay,
     type DrawerMovementView,
     DrawerMovementType,
     type OfflinePendingDetails,
@@ -140,8 +140,8 @@ export function terminalBinding(terminalId: string) {
 }
 
 /** 409 SHIFT_OTHER_TERMINAL naming the shift's terminal label (#509). */
-export function otherTerminal(terminal: string): ConflictError {
-    const details: ShiftOtherTerminalDetails = { terminal };
+export function otherTerminal(terminal?: string): ConflictError {
+    const details: ShiftOtherTerminalDetails = terminal ? { terminal } : {};
     return new ConflictError(
         ErrorCode.SHIFT_OTHER_TERMINAL,
         shiftOtherTerminalMessage(terminal),
@@ -223,7 +223,7 @@ export class ShiftService {
     async open(
         user: AuthUser,
         counts: BillCounts,
-        terminal = DEFAULT_TERMINAL,
+        terminal?: string,
         terminalId?: string,
     ): Promise<CurrentShiftView> {
         const openingFloat = countedTotal(counts);
@@ -249,7 +249,7 @@ export class ShiftService {
                             {
                                 cashier: new Types.ObjectId(user.userId),
                                 cashierName: user.username,
-                                terminal,
+                                ...(terminal ? { terminal } : {}),
                                 ...(terminalId ? { terminalId } : {}),
                                 storeSettings: store,
                                 status: ShiftStatus.OPEN,
@@ -292,16 +292,14 @@ export class ShiftService {
     async terminalOf(
         shift: Types.ObjectId,
         session?: ClientSession,
-    ): Promise<string> {
+    ): Promise<string | undefined> {
         return (
-            (
-                await this.model
-                    .findById(shift)
-                    .select('terminal')
-                    .session(session ?? null)
-                    .lean()
-            )?.terminal ?? DEFAULT_TERMINAL
-        );
+            await this.model
+                .findById(shift)
+                .select('terminal')
+                .session(session ?? null)
+                .lean()
+        )?.terminal;
     }
 
     private alreadyOpen() {
@@ -341,7 +339,7 @@ export class ShiftService {
         const open = await this.model
             .findOne(this.openFilter(cashier), { terminal: 1 })
             .session(session)
-            .lean<{ terminal: string }>();
+            .lean<{ terminal?: string }>();
         return open ? otherTerminal(open.terminal) : this.notOpen();
     }
 
@@ -802,7 +800,10 @@ export class ShiftService {
         const closedAt = new Date();
         const store = await this.settings.read(session);
         const zRead: StoredZRead = {
-            storeIdentity: receiptStoreIdentity(store, shift.terminal),
+            storeIdentity: receiptStoreIdentity(
+                store,
+                terminalDisplay(shift.terminal),
+            ),
             shiftId: String(shift._id),
             cashierName: shift.cashierName,
             terminal: shift.terminal,

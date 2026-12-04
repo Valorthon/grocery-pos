@@ -115,7 +115,7 @@
                         selected.cashierName
                     }}</span>
                     <span class="text-slate-500">Terminal</span>
-                    <span>{{ selected.terminal }}</span>
+                    <span>{{ terminalDisplay(selected.terminal) }}</span>
                     <span class="text-slate-500">Opened</span>
                     <span>{{ formatDate(selected.openedAt) }}</span>
                     <span class="text-slate-500">Opening float</span>
@@ -195,6 +195,7 @@ import {
     type Paginated,
     type ShiftListItem,
     ShiftStatus,
+    terminalDisplay,
     type ZReadReport,
 } from '@grocery-pos/contracts';
 import api from '@/axios';
@@ -339,7 +340,7 @@ const rows = computed(() =>
         id: shift._id,
         shift,
         cashier: shift.cashierName,
-        terminal: shift.terminal,
+        terminal: terminalDisplay(shift.terminal),
         status: shift.status,
         opened: formatDate(shift.openedAt),
         closed: shift.closedAt ? formatDate(shift.closedAt) : '—',

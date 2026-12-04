@@ -1,6 +1,6 @@
 import { readonly, shallowRef, ref } from 'vue';
 import {
-    DEFAULT_TERMINAL,
+    TERMINAL_NOT_SET,
     SETTINGS_LIMITS,
     type StoreSettings,
 } from '@grocery-pos/contracts';
@@ -35,7 +35,8 @@ function readSavedTerminal(): string {
     }
 }
 const savedTerminal = ref(readSavedTerminal());
-export const terminalLabel = ref(savedTerminal.value || DEFAULT_TERMINAL);
+/** The label for display: the saved one, else "Not set" (never made up). */
+export const terminalLabel = ref(savedTerminal.value || TERMINAL_NOT_SET);
 /** The saved label itself, '' while none is saved ("Not set", #502). */
 export const savedTerminalLabel = readonly(savedTerminal);
 /**
@@ -88,12 +89,12 @@ export function hasSavedTerminalLabel(): boolean {
 /** Re-read the saved label, e.g. after another tab saved it (#399). */
 export function refreshSavedTerminalLabel(): void {
     savedTerminal.value = readSavedTerminal();
-    terminalLabel.value = savedTerminal.value || DEFAULT_TERMINAL;
+    terminalLabel.value = savedTerminal.value || TERMINAL_NOT_SET;
 }
 /**
  * A LAN terminal (#399): a single-pc build opened by any address but
  * localhost (the main PC). It must have a saved label before opening a
- * shift, so its Z-reads never all read "Lane #1". Presentation only: the
+ * shift, so its Z-reads never all read "Not set". Presentation only: the
  * label has no permission significance and the API checks nothing.
  */
 export function isLanTerminal(
