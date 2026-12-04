@@ -13,7 +13,9 @@
             <p v-if="identity.contactNumber">{{ identity.contactNumber }}</p>
             <p v-if="identity.tin">TIN {{ identity.tin }}</p>
             <div class="text-xs text-muted font-sans mt-0.5">
-                <span data-testid="zread-terminal">{{ report.terminal }}</span>
+                <span data-testid="zread-terminal">{{
+                    terminalDisplay(report.terminal)
+                }}</span>
                 • Shift Close Report (Z-Read)
             </div>
             <div class="text-xs text-muted mt-1">
@@ -164,7 +166,7 @@
 </template>
 
 <script setup lang="ts">
-import { receiptStoreIdentity } from '@grocery-pos/contracts';
+import { receiptStoreIdentity, terminalDisplay } from '@grocery-pos/contracts';
 import { storePresentation } from '@/settings/presentation';
 import { computed, defineComponent, h } from 'vue';
 import {
@@ -254,6 +256,9 @@ function movementBy(m: DrawerMovementView): string {
 const identity = computed(
     () =>
         props.report.storeIdentity ??
-        receiptStoreIdentity(storePresentation.value, props.report.terminal),
+        receiptStoreIdentity(
+            storePresentation.value,
+            terminalDisplay(props.report.terminal),
+        ),
 );
 </script>

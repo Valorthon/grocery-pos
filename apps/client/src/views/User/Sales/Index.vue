@@ -734,6 +734,7 @@ import {
     receiptStoreIdentity,
     type ReceiptStoreIdentity,
     type SaleDiscountView,
+    terminalDisplay,
     UnitOfMeasure,
     unitLabel,
 } from '@grocery-pos/contracts';
@@ -1231,7 +1232,7 @@ const payoutOptions = computed(() => [
     { value: '', label: 'Choose an open shift…' },
     ...openShifts.value.map((shift) => ({
         value: shift._id,
-        label: `${shift.cashierName} · ${shift.terminal} · opened ${formatDate(shift.openedAt)}`,
+        label: `${shift.cashierName} · ${terminalDisplay(shift.terminal)} · opened ${formatDate(shift.openedAt)}`,
     })),
 ]);
 

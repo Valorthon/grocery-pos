@@ -3,6 +3,8 @@ import { PaymentType } from './enums.js';
 import { TenderType } from './sales.js';
 import {
     CASH_DENOMINATIONS,
+    TERMINAL_NOT_SET,
+    terminalDisplay,
     billCountTotal,
     isDenomination,
     saleNetCash,
@@ -123,5 +125,14 @@ describe('saleNetCash', () => {
                 tenders: [{ type: TenderType.CASH, amount: 5_000 }],
             }),
         ).toBe(5_000);
+    });
+});
+
+describe('terminalDisplay', () => {
+    it('shows the label, else "Not set", never a made-up name', () => {
+        expect(terminalDisplay('Counter 2')).toBe('Counter 2');
+        expect(terminalDisplay(undefined)).toBe(TERMINAL_NOT_SET);
+        expect(terminalDisplay(null)).toBe(TERMINAL_NOT_SET);
+        expect(terminalDisplay('')).toBe('Not set');
     });
 });

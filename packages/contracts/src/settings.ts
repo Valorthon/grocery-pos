@@ -70,6 +70,12 @@ export interface ReceiptStoreIdentity extends StoreIdentity {
     currency: string;
     terminalLabel: string;
 }
+/**
+ * A terminal without a saved label is snapshotted as `TERMINAL_NOT_SET`
+ * ("Not set"), never left empty or given a made-up name: the snapshot is
+ * immutable and shown as is on sale summaries and Z-reads, so it says
+ * plainly that the label was missing when the sale or shift happened.
+ */
 export function receiptStoreIdentity(
     settings: StoreSettings,
     terminalLabel: string,

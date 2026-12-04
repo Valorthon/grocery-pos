@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type App, createApp, h, nextTick, ref } from 'vue';
 import {
-    DEFAULT_TERMINAL,
+    TERMINAL_NOT_SET,
     UnitOfMeasure,
     DiscountType,
     PaymentType,
@@ -175,8 +175,9 @@ describe('ReceiptModal (issue #24)', () => {
         expect(text).not.toContain('Store #');
         expect(text).not.toContain('(415)');
         expect(text).not.toMatch(/return policy/i);
+        // No saved label: "Not set", never a made-up "Lane #1".
         expect(byTestId('receipt-terminal')?.textContent).toBe(
-            DEFAULT_TERMINAL,
+            TERMINAL_NOT_SET,
         );
         expect(text).toContain('Cashier: ana');
     });

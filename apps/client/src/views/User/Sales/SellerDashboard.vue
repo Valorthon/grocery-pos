@@ -91,7 +91,7 @@
                                 <div>
                                     <dt class="text-muted">Terminal</dt>
                                     <dd class="font-bold text-ink">
-                                        {{ shift.terminal }}
+                                        {{ terminalDisplay(shift.terminal) }}
                                     </dd>
                                 </div>
                             </dl>
@@ -176,6 +176,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { terminalDisplay } from '@grocery-pos/contracts';
 import { useRouter } from 'vue-router';
 import {
     Banknote,
