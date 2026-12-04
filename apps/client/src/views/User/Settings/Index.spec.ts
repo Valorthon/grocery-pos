@@ -274,9 +274,11 @@ it('marks the "Lane #1" fallback as no label in Terminals seen (#502)', async ()
     ];
     await mount();
     seenRows = [];
-    expect(
-        document.querySelector('[data-testid="terminals-seen"]')?.textContent,
-    ).toContain('(no label) Lane #1');
+    const text = document.querySelector(
+        '[data-testid="terminals-seen"]',
+    )?.textContent;
+    expect(text).toContain('(no label)');
+    expect(text).not.toContain('Lane #1');
 });
 it('saves the label with a success toast (#502)', async () => {
     refreshSavedTerminalLabel();

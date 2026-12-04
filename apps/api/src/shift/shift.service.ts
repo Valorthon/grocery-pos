@@ -23,6 +23,7 @@ import {
     type BillCounts,
     billCountTotal,
     type CurrentShiftView,
+    DEFAULT_TERMINAL,
     terminalDisplay,
     type DrawerMovementView,
     DrawerMovementType,
@@ -103,7 +104,7 @@ export function toCurrentView(
         _id: String(shift._id),
         status: shift.status,
         cashierName: shift.cashierName,
-        terminal: shift.terminal,
+        ...(shift.terminal ? { terminal: shift.terminal } : {}),
         openedAt: new Date(shift.openedAt).toISOString(),
         openingFloat: shift.openingFloat,
         movements: (shift.movements ?? [])
@@ -139,6 +140,9 @@ export function terminalBinding(terminalId: string) {
     };
 }
 
+/** Grouping key of `terminalsSeen` (#502). */
+const SEEN_KEY = 'seenLabel';
+
 /** 409 SHIFT_OTHER_TERMINAL naming the shift's terminal label (#509). */
 export function otherTerminal(terminal?: string): ConflictError {
     const details: ShiftOtherTerminalDetails = terminal ? { terminal } : {};
@@ -163,7 +167,7 @@ function toListItem(shift: ShiftDoc): ShiftListItem {
         _id: String(shift._id),
         status: shift.status,
         cashierName: shift.cashierName,
-        terminal: shift.terminal,
+        ...(shift.terminal ? { terminal: shift.terminal } : {}),
         openedAt: new Date(shift.openedAt).toISOString(),
         closedAt: shift.closedAt
             ? new Date(shift.closedAt).toISOString()
@@ -806,7 +810,7 @@ export class ShiftService {
             ),
             shiftId: String(shift._id),
             cashierName: shift.cashierName,
-            terminal: shift.terminal,
+            ...(shift.terminal ? { terminal: shift.terminal } : {}),
             openedAt: new Date(shift.openedAt).toISOString(),
             closedAt: closedAt.toISOString(),
             closedByName: closer.username,
@@ -883,17 +887,46 @@ export class ShiftService {
             field: string,
             at: string,
             labels?: string[],
+            unlabelled?: boolean,
         ): PipelineStage[] => [
+            // Shifts opened without a label (none stored) count in the same
+            // "(no label)" bucket as the legacy made-up DEFAULT_TERMINAL, so
+            // they never vanish from the list.
+            ...(unlabelled
+                ? [
+                      {
+                          $addFields: {
+                              [SEEN_KEY]: {
+                                  $cond: [
+                                      {
+                                          $and: [
+                                              {
+                                                  $eq: [
+                                                      { $type: '$' + field },
+                                                      'string',
+                                                  ],
+                                              },
+                                              { $ne: ['$' + field, ''] },
+                                          ],
+                                      },
+                                      '$' + field,
+                                      DEFAULT_TERMINAL,
+                                  ],
+                              },
+                          },
+                      },
+                  ]
+                : [{ $addFields: { [SEEN_KEY]: '$' + field } }]),
             {
                 $match: {
-                    [field]: labels
+                    [SEEN_KEY]: labels
                         ? { $in: labels }
                         : { $type: 'string', $ne: '' },
                 },
             },
             {
                 $group: {
-                    _id: '$' + field,
+                    _id: '$' + SEEN_KEY,
                     lastSeenAt: { $max: '$' + at },
                     count: { $sum: 1 },
                 },
@@ -904,7 +937,7 @@ export class ShiftService {
         const read = (labels?: string[]) =>
             Promise.all([
                 this.model.aggregate<Group>(
-                    pipeline('terminal', 'openedAt', labels),
+                    pipeline('terminal', 'openedAt', labels, true),
                 ),
                 this.offlineLeases.aggregate<Group>(
                     pipeline('terminalLabel', 'issuedAt', labels),

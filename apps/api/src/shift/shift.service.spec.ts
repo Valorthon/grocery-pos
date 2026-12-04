@@ -264,7 +264,8 @@ describe('ShiftService.current (blind)', () => {
 
         const view = await service.current(ANA);
 
-        // Exactly these keys: no expected cash, sales totals or variance.
+        // Exactly these keys: no expected cash, sales totals or variance
+        // (and no `terminal`: this shift was opened without a label).
         expect(Object.keys(view!).sort()).toEqual(
             [
                 '_id',
@@ -274,7 +275,6 @@ describe('ShiftService.current (blind)', () => {
                 'openedAt',
                 'openingFloat',
                 'status',
-                'terminal',
             ].sort(),
         );
         expect(view!.movements).toEqual([
@@ -1268,7 +1268,10 @@ describe('ShiftService.terminalsSeen (#502)', () => {
     function stub(model: FakeModel, rows: Group[]) {
         const aggregate = jest.fn((pipeline: Record<string, unknown>[]) => {
             const match = Object.values(
-                pipeline[0].$match as Record<string, { $in?: string[] }>,
+                pipeline.find((stage) => '$match' in stage)!.$match as Record<
+                    string,
+                    { $in?: string[] }
+                >,
             )[0];
             const limit = pipeline.find((stage) => '$limit' in stage)
                 ?.$limit as number;
@@ -1326,6 +1329,30 @@ describe('ShiftService.terminalsSeen (#502)', () => {
                 offlineLeases: 1,
             },
         ]);
+    });
+
+    it('counts shifts without a label in the legacy "(no label)" bucket', async () => {
+        const shiftAgg = stub(shifts, [
+            { _id: DEFAULT_TERMINAL, lastSeenAt: at(3), count: 2 },
+        ]);
+        stub(leaseModel, []);
+
+        const body = await service.terminalsSeen();
+
+        expect(body.terminals).toEqual([
+            {
+                label: DEFAULT_TERMINAL,
+                lastSeenAt: at(3).toISOString(),
+                shifts: 2,
+                offlineLeases: 0,
+            },
+        ]);
+        // A missing or empty terminal maps to the same bucket.
+        const [pipeline] = shiftAgg.mock.calls[0];
+        expect(JSON.stringify(pipeline[0])).toContain(
+            JSON.stringify(DEFAULT_TERMINAL),
+        );
+        expect(pipeline[0]).toHaveProperty('$addFields.seenLabel.$cond');
     });
 
     it('bounds each query and the merged list to the limit', async () => {

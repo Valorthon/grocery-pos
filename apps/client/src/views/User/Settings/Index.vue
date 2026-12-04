@@ -248,11 +248,12 @@ const deviceAddress =
             ? `${window.location.host} (the main PC)`
             : window.location.host
         : '';
-/** The display fallback is not a saved label; say so (#502). */
+/**
+ * Shifts opened without a label, and legacy ones stored as the old made-up
+ * DEFAULT_TERMINAL, come back as that one bucket (#502).
+ */
 function seenLabel(label: string): string {
-    return label === DEFAULT_TERMINAL
-        ? `(no label) ${DEFAULT_TERMINAL}`
-        : label;
+    return label === DEFAULT_TERMINAL ? '(no label)' : label;
 }
 const loadingForm = ref(true);
 const saving = ref(false),
