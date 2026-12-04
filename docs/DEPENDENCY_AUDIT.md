@@ -1,6 +1,67 @@
 # Dependency audit reconciliation — issue #93
 
-Checked 2026-11-03 against develop `7388123`.
+## Current reconciliation (2026-12-04)
+
+Baseline: latest `develop` at `28e411f`, with its lockfile confirmed identical
+to GitHub's default branch. GitHub reports four open alerts, all medium severity,
+for `pnpm-lock.yaml`:
+
+| Alert                                                                  | Package                | Before | After  | Advisory                                                                              |
+| ---------------------------------------------------------------------- | ---------------------- | ------ | ------ | ------------------------------------------------------------------------------------- |
+| [#63](https://github.com/Valorthon/grocery-pos/security/dependabot/63) | terser                 | 5.51.2 | 5.51.3 | [Source-map content disclosure](https://github.com/advisories/GHSA-6jpm-p5cq-9q44)    |
+| [#59](https://github.com/Valorthon/grocery-pos/security/dependabot/59) | glob                   | 14.0.3 | 14.0.7 | [Ignore-pattern CPU amplification](https://github.com/advisories/GHSA-qxr8-q827-836c) |
+| [#54](https://github.com/Valorthon/grocery-pos/security/dependabot/54) | minimatch via depcheck | 7.4.9  | 11.0.8 | [Globparts amplification](https://github.com/advisories/GHSA-g3hv-75wg-m249)          |
+| [#62](https://github.com/Valorthon/grocery-pos/security/dependabot/62) | minimatch via depcheck | 7.4.9  | 11.0.8 | [Incorrect literal escaping](https://github.com/advisories/GHSA-c859-jr93-m5j4)       |
+
+Glob's existing override now requires `^14.0.6` (the first fixed release) and
+resolves 14.0.7. Existing Minimatch overrides require `^11.0.8`; the additional
+`depcheck@1.4.7>minimatch: 11.0.8` override fixes the remaining older copy without
+changing other packages that still need the callable Minimatch 3 API. Terser
+is refreshed within its existing consumers' compatible ranges.
+
+Depcheck 1.4.7 expects Minimatch's removed default export. The version-specific
+`patches/depcheck@1.4.7.patch` changes both callers to the named `minimatch`
+export. The patch is registered with pnpm and copied into Docker stages before
+frozen installs, including the API production stage. A regression fixture checks
+used, unused and missing dependencies plus Gulp plugin detection in CI. Patch
+changes trigger the audit, Docker and single-PC bundle gates; `.gitattributes`
+preserves LF endings because pnpm hashes the patch bytes. This is an explicit
+maintenance exception for archived Depcheck; remove it when a compatible
+replacement or upstream release is adopted. No audit exclusions were added.
+
+A fresh audit also surfaced two Mongoose advisories not present in the four
+open GitHub alerts: [GHSA-25v4-hrwm-qj9f](https://github.com/advisories/GHSA-25v4-hrwm-qj9f)
+(moderate, filter sanitization) and [GHSA-xfcm-rmv3-crmq](https://github.com/advisories/GHSA-xfcm-rmv3-crmq)
+(high, projection sanitization). Mongoose is updated from 8.24.9 to 8.24.10
+within major 8. Full and production-only audits now report zero known
+vulnerabilities, with no advisory exclusions.
+
+Verification includes a clean Linux/Node 22 frozen install (including the
+committed patch), the Depcheck regression fixture, dependency hygiene, license
+compliance, lint, typecheck, all 5,938 coverage tests, 288 real-replica-set API
+tests, 190 single-PC policy tests, production builds, and both production Docker
+builds. The client image passes health,
+security-header and non-root smoke checks. The API production image contains
+Mongoose 8.24.10 and excludes Depcheck. A real single-PC bundle (13,354 files)
+passes readiness verification with manifest SHA-256
+`c19ec5dd067466105e23126952c026e105b74c83556d8d2d9941b0d5ea77311b`.
+
+Native Windows/Node 24 checks encountered POSIX permission/OpenSSL fixture
+failures and two database failures (deadline and health probes). The complete
+verification sequence above passed on Linux/Node 22, including both database
+cases. Manual Windows 10/11 acceptance remains separate, as required by the
+single-PC runbook.
+
+These changes are local on `fix/dependency-fix-1`. Alerts are not yet closed:
+push and merge require the owner's approval, followed by GitHub's default-branch
+rescan. Recheck all open alerts before closing #93 and ticking #31. Historical
+release branches and deployments are unchanged. No alerts were dismissed and no
+remote issue or security settings were changed.
+
+## Historical reconciliation (2026-11-03)
+
+The following records the earlier investigation against develop `7388123`;
+its alert states and residual findings are historical, not the current inventory.
 
 ## Sources and branch scope
 
