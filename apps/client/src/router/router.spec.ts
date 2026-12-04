@@ -119,6 +119,11 @@ describe('dashboard access (issue #13)', () => {
                 post.mockClear();
                 signIn(roles as Role[]);
                 const router = await freshRouter();
+                // Invalid cached roles are ignored; exercise a live profile with no page access.
+                const api = (await import('@/axios')).default;
+                vi.mocked(api.get).mockResolvedValueOnce({
+                    data: { username: 'u', roles },
+                });
                 const settled = vi.fn();
                 router.afterEach(settled);
                 const { useAuthStore } = await import('@/stores/auth');
@@ -143,6 +148,23 @@ describe('dashboard access (issue #13)', () => {
             }
         },
     );
+
+    it('ends a no-access session even when storage removal fails', async () => {
+        signIn([]);
+        const router = await freshRouter();
+        const { useAuthStore } = await import('@/stores/auth');
+        vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+            throw new Error('denied');
+        });
+
+        await router.push('/admin');
+
+        await vi.waitFor(() =>
+            expect(router.currentRoute.value.name).toBe('Login'),
+        );
+        expect(useAuthStore().user).toBeNull();
+        expect(post).toHaveBeenCalledWith('/auth/logout');
+    });
 
     it('sends a SELLER-only cashier from / to the register', async () => {
         signIn([Role.Seller]);

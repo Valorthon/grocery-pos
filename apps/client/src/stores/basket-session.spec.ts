@@ -84,10 +84,14 @@ describe('saved basket and a forced logout (#23 review)', () => {
         localStorage.setItem('user', JSON.stringify(ANA));
         localStorage.setItem(BASKET_KEY, BASKET);
 
-        const { default: api } = await import('@/axios');
+        const { default: api, setSessionExpiredHandler } =
+            await import('@/axios');
         const { useAuthStore } = await import('./auth');
         const { useCartStore } = await import('./cart');
         const auth = useAuthStore();
+        setSessionExpiredHandler(() =>
+            auth.logout('Please log in to continue'),
+        );
         const cart = useCartStore();
         expect(cart.owner).toBe('u-ana');
         expect(cart.items).toHaveLength(1);
