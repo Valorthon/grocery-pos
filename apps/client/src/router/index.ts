@@ -1,4 +1,5 @@
 import { useAuthStore, Role } from '@/stores/auth';
+import { writeStorage } from '@/utils/storage';
 import { Color, useUIStore } from '@/stores/ui';
 import { createRouter, createWebHistory } from 'vue-router';
 import type { RouteLocation, RouteRecordRaw } from 'vue-router';
@@ -442,7 +443,7 @@ function homeFor(authStore: ReturnType<typeof useAuthStore>) {
         // is not bounced straight back here as "already logged in"; then
         // end the server session too (best-effort, as logout always is).
         authStore.user = null;
-        localStorage.removeItem('user');
+        writeStorage('user', null);
         void authStore.logout(
             'Your account has no access. Please log in again.',
         );

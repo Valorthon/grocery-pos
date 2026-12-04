@@ -20,8 +20,6 @@ vi.mock('@/config/env', () => ({
     },
 }));
 
-const logout = vi.fn();
-vi.mock('./stores/auth', () => ({ useAuthStore: () => ({ logout }) }));
 vi.mock('./stores/ui', () => ({
     Color: { ERROR: 'error' },
     useUIStore: () => ({ queueMessage: vi.fn() }),

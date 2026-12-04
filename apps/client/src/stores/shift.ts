@@ -1,3 +1,4 @@
+import { newUuid } from '@/utils/uuid';
 import { terminalLabel } from '@/settings/presentation';
 import { computed, ref, watch } from 'vue';
 import { isAxiosError } from 'axios';
@@ -220,7 +221,7 @@ export const useShiftStore = defineStore('shift', () => {
                     type,
                     amount,
                     reason,
-                    idempotencyKey: crypto.randomUUID(),
+                    idempotencyKey: newUuid(),
                 },
             };
         }

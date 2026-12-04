@@ -25,8 +25,8 @@ vi.mock('@/config/env', () => ({
     },
 }));
 
-const logout = vi.fn();
-vi.mock('./stores/auth', () => ({ useAuthStore: () => ({ logout }) }));
+const logout = vi.fn<(reason?: string) => Promise<void>>();
+
 vi.mock('./stores/ui', () => ({
     Color: { ERROR: 'error' },
     useUIStore: () => ({ queueMessage: vi.fn() }),
@@ -36,7 +36,9 @@ const {
     default: api,
     isAuthEndpoint,
     refreshSession,
+    setSessionExpiredHandler,
 } = await import('./axios');
+setSessionExpiredHandler(() => logout('Please log in to continue'));
 
 function respond(
     config: InternalAxiosRequestConfig,
@@ -314,6 +316,44 @@ describe('api when the refresh itself fails', () => {
             expect.stringMatching(/^dummy=; expires=Thu, 01 Jan 1970/),
         ]);
     });
+
+    it.each(['throw', 'reject'])(
+        'preserves refresh errors when cleanup handlers %s',
+        async (mode) => {
+            const cleanupError = new Error('navigation failed');
+            setSessionExpiredHandler(() => {
+                if (mode === 'throw') throw cleanupError;
+                return Promise.reject(cleanupError);
+            });
+            try {
+                refresh.mockResolvedValueOnce({ status: 200 });
+                await refreshSession();
+                refresh.mockClear();
+                const refreshError = new AxiosError(
+                    'expired',
+                    undefined,
+                    REFRESH_CONFIG,
+                    undefined,
+                    respond(REFRESH_CONFIG, 401),
+                );
+                const results = await twoRequestsDuringRefresh(refreshError);
+                expect(results).toEqual([
+                    { status: 'rejected', reason: refreshError },
+                    { status: 'rejected', reason: refreshError },
+                ]);
+                await vi.waitFor(() =>
+                    expect(console.error).toHaveBeenCalledWith(
+                        'Session cleanup failed:',
+                        cleanupError,
+                    ),
+                );
+            } finally {
+                setSessionExpiredHandler(() =>
+                    logout('Please log in to continue'),
+                );
+            }
+        },
+    );
 });
 
 describe('isAuthEndpoint', () => {

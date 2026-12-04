@@ -1,3 +1,4 @@
+import { newUuid } from '@/utils/uuid';
 import { TERMINAL_ID_PATTERN } from '@grocery-pos/contracts';
 
 /**
@@ -21,7 +22,7 @@ export function terminalId(): string {
     } catch {
         // Storage unavailable: fall through to a page-lifetime id.
     }
-    memo = crypto.randomUUID();
+    memo = newUuid();
     try {
         localStorage.setItem(TERMINAL_ID_STORAGE_KEY, memo);
     } catch {

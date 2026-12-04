@@ -1,3 +1,4 @@
+import { setSessionExpiredHandler } from '@/axios';
 import { createApp } from 'vue';
 import { createPinia } from 'pinia';
 import App from './App.vue';
@@ -12,7 +13,9 @@ const app = createApp(App);
 app.use(createPinia());
 // Start re-reading the logged-in user's roles right away; the router's
 // guard awaits the same request before the first navigation resolves.
-void useAuthStore().initSession();
+const auth = useAuthStore();
+setSessionExpiredHandler(() => auth.logout('Please log in to continue'));
+void auth.initSession();
 app.use(router);
 
 app.mount('#app');

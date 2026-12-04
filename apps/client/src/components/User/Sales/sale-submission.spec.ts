@@ -14,7 +14,6 @@ import {
     type AttemptStore,
     type CheckoutAttempt,
     createCheckoutAttempt,
-    newIdempotencyKey,
     isRejectedSale,
     saleErrorMessage,
     SaleNotCompletedError,
@@ -72,29 +71,6 @@ function httpError(status: number | null, data?: unknown) {
             : undefined,
     );
 }
-
-describe('newIdempotencyKey', () => {
-    it('is a v4 UUID, also without crypto.randomUUID (plain-HTTP LAN)', () => {
-        expect(newIdempotencyKey()).toMatch(UUID);
-
-        const original = globalThis.crypto.randomUUID;
-        Object.defineProperty(globalThis.crypto, 'randomUUID', {
-            value: undefined,
-            configurable: true,
-        });
-        try {
-            const a = newIdempotencyKey();
-            const b = newIdempotencyKey();
-            expect(a).toMatch(UUID);
-            expect(a).not.toBe(b);
-        } finally {
-            Object.defineProperty(globalThis.crypto, 'randomUUID', {
-                value: original,
-                configurable: true,
-            });
-        }
-    });
-});
 
 describe('createCheckoutAttempt', () => {
     const ticket = { sellDetails: [{ product: 'p1', quantity: 2 }] };

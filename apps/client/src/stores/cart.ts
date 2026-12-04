@@ -1,3 +1,5 @@
+import { readStorage, writeStorage } from '@/utils/storage';
+import { newUuid } from '@/utils/uuid';
 import { computed, onScopeDispose, ref, watch } from 'vue';
 import { defineStore } from 'pinia';
 import {
@@ -10,7 +12,6 @@ import {
     STRING_LIMITS,
     BATCH_LIMITS,
 } from '@grocery-pos/contracts';
-import { newIdempotencyKey } from '@/components/User/Sales/sale-submission';
 import { formatCurrency } from '@/utils/currency';
 import { Color, useUIStore } from './ui';
 
@@ -55,7 +56,7 @@ let lineCounter = 0;
 function newLineKey(): string {
     lineCounter += 1;
     // Random too, so two tabs adding at once can't collide.
-    return `w${Date.now().toString(36)}-${lineCounter}-${crypto.randomUUID().slice(0, 8)}`;
+    return `w${Date.now().toString(36)}-${lineCounter}-${newUuid().slice(0, 8)}`;
 }
 
 /**
@@ -329,25 +330,6 @@ export function droppedNotice(
         return "Some saved lines couldn't be read and were removed.";
     }
     return '';
-}
-
-function readStorage(key: string): string | null {
-    try {
-        return localStorage.getItem(key);
-    } catch {
-        return null;
-    }
-}
-
-function writeStorage(key: string, value: string | null): boolean {
-    try {
-        if (value === null) localStorage.removeItem(key);
-        else localStorage.setItem(key, value);
-        return true;
-    } catch {
-        // Ordinary basket edits still work unsaved; parking and checkout require a durable write.
-        return false;
-    }
 }
 
 export const useCartStore = defineStore('cart', () => {
@@ -833,7 +815,7 @@ export const useCartStore = defineStore('cart', () => {
             );
         if (label.trim().length > PARKED_LABEL_MAX)
             throw new Error('The ticket note is too long.');
-        const id = newIdempotencyKey();
+        const id = newUuid();
         const ticket: ParkedTicket = {
             id,
             label: label.trim(),

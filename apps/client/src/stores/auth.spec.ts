@@ -54,6 +54,103 @@ describe('auth store', () => {
         expect(store.user).toBeNull();
     });
 
+    it.each([
+        '{',
+        'null',
+        '42',
+        '[]',
+        '{}',
+        JSON.stringify({ username: '', roles: [] }),
+        JSON.stringify({ username: 'ana', roles: 'ADMIN' }),
+        JSON.stringify({ username: 'ana', roles: ['UNKNOWN'] }),
+        JSON.stringify({ username: 'ana', roles: [], userId: 42 }),
+        JSON.stringify({ username: 'ana', roles: [], userId: '' }),
+        JSON.stringify({
+            username: 'ana',
+            roles: [],
+            mustChangePassword: false,
+        }),
+    ])('ignores invalid cached user %s', async (json) => {
+        localStorage.setItem('user', json);
+        expect((await loadStore()).user).toBeNull();
+    });
+
+    it('restores recognized fields only, including the password-change flag', async () => {
+        const user = {
+            username: 'ana',
+            roles: [Role.Seller],
+            userId: 'u-ana',
+            mustChangePassword: true,
+        };
+        localStorage.setItem(
+            'user',
+            JSON.stringify({ ...user, extra: 'ignored' }),
+        );
+        expect((await loadStore()).user).toEqual(user);
+    });
+
+    it('starts with no cached user when storage reads throw', async () => {
+        vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+            throw new Error('denied');
+        });
+        expect((await loadStore()).user).toBeNull();
+    });
+
+    it('keeps a fetched profile and renamed user when cache writes throw', async () => {
+        const store = await loadStore();
+        const api = (await import('@/axios')).default;
+        const user = { username: 'ana', userId: 'u-ana', roles: [Role.Seller] };
+        vi.mocked(api.get).mockResolvedValue({ data: user });
+        vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+            throw new Error('full');
+        });
+        await expect(store.fetchMe()).resolves.toEqual(user);
+        expect(store.user).toEqual(user);
+        const { useCartStore } = await import('./cart');
+        expect(useCartStore().owner).toBe('u-ana');
+        expect(() => store.setUsername('ann')).not.toThrow();
+        expect(store.user?.username).toBe('ann');
+    });
+
+    it('finishes logout cleanup and navigation when removal throws', async () => {
+        localStorage.setItem(
+            'user',
+            JSON.stringify({
+                username: 'ana',
+                userId: 'u-ana',
+                roles: [Role.Seller],
+            }),
+        );
+        const store = await loadStore();
+        const { useCartStore } = await import('./cart');
+        const { useShiftStore } = await import('./shift');
+        const { useOfflineStore } = await import('./offline');
+        const { useSettingsStore } = await import('./settings');
+        const { useUIStore } = await import('./ui');
+        const { default: router } = await import('@/router');
+        const cart = useCartStore();
+        cart.add({ product: 'p1', EAN: '1', name: 'milk', unitPrice: 100 });
+        cart.lock();
+        useSettingsStore().setOwner('u-ana');
+        useShiftStore().shiftOutOpen = true;
+        useOfflineStore().pendingOpen = true;
+        vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+            throw new Error('denied');
+        });
+        await store.logout('Please log in to continue');
+        expect(store.user).toBeNull();
+        expect(useSettingsStore().owner).toBeUndefined();
+        expect(cart.items).toEqual([]);
+        expect(cart.owner).toBeNull();
+        expect(cart.locked).toBe(false);
+        expect(useShiftStore().shiftOutOpen).toBe(false);
+        expect(useOfflineStore().pendingOpen).toBe(false);
+        expect(useUIStore().toasts.map((t) => t.lines)).toEqual([
+            ['Please log in to continue'],
+        ]);
+        expect(router.currentRoute.value.name).toBe('Login');
+    });
+
     it('is not authenticated with a stored user but no session cookie', async () => {
         localStorage.setItem(
             'user',
