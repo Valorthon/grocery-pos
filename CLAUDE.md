@@ -1265,7 +1265,8 @@ requestId}`. A 5xx never carries details or internals.
   explicit step; contracts has no `prepare` script (the Dockerfiles install
   before copying its source).
 - `pnpm audit --audit-level high` runs on every CI run but fails it only
-  when `pnpm-lock.yaml` or a `package.json` changed (`dorny/paths-filter`).
+  when the lockfile, workspace settings, package manifests or dependency patches
+  changed (`dorny/paths-filter`).
   `audit.yml` runs weekly and on dispatch, failing on any high advisory.
 - Coverage is a ratchet at the level measured in #28; contracts has vitest
   tests of its pure functions.
@@ -1273,6 +1274,12 @@ requestId}`. A 5xx never carries details or internals.
   `.dockerignore`, `nginx.conf.template`, `docker-entrypoint.sh`, a
   `package.json`, `pnpm-workspace.yaml` or
   `pnpm-lock.yaml` changes.
+- Depcheck 1.4.7 is patched to use Minimatch 11's named export in both its
+  parser selection and Gulp plugin detector. Its scoped override selects 11.0.8;
+  `node --test scripts/depcheck.test.mjs` checks both paths before CI runs
+  dependency hygiene. Keep `patches/` available to frozen Docker installs and
+  preserve patch LF endings (`.gitattributes`) so pnpm's patch hash is portable.
+  Remove the patch only with a compatible replacement or upstream release.
   The docker job also smoke-tests the client image (non-root, headers,
   `/health`).
 - `.husky/pre-push` runs the contracts build, lint and typecheck.
@@ -1443,8 +1450,9 @@ Phases 1–7 of #31 are complete. Phase 7 (#28, #30, #27, #29) laid
 foundations: CI that gates, coverage and a real-DB suite, wire contracts, and
 deploy hardening. The feature roadmap in #31 (#34–#47, plus purchase orders
 #123) is merged. Open: #48 (BIR compliance, deferred), #92 (first-deploy
-Railway checks, owner) and #93 (two dev-tool-only Dependabot alerts waiting
-on upstream fixes).
+Railway checks, owner) and #93 (dependency fixes prepared on
+`fix/dependency-fix-1`; closure awaits merge and GitHub's rescan, with current
+evidence in `docs/DEPENDENCY_AUDIT.md`).
 
 **Product editing and archival** (#38)
 

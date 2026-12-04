@@ -48,6 +48,8 @@ jobs:
                   filters: |
                       deps:
                         - 'pnpm-lock.yaml'
+                        - 'pnpm-workspace.yaml'
+                        - 'patches/**'
                         - '**/package.json'
                       # What the Dockerfiles copy or run, except app and
                       # contracts source, which the verify job builds.
@@ -59,6 +61,7 @@ jobs:
                         - 'apps/client/docker-entrypoint.sh'
                         - 'pnpm-lock.yaml'
                         - 'pnpm-workspace.yaml'
+                        - 'patches/**'
                         - 'package.json'
                         - '**/package.json'
                       # Single-PC packaging (#366), components.json included.
@@ -69,6 +72,7 @@ jobs:
                         - 'packages/**'
                         - 'pnpm-lock.yaml'
                         - 'pnpm-workspace.yaml'
+                        - 'patches/**'
                         - '**/package.json'
 
     verify:
@@ -106,7 +110,7 @@ jobs:
             - name: Format Check
               run: pnpm format:check
 
-            # Gates only changes to pnpm-lock.yaml or a package.json; on any
+            # Gates dependency manifests, lockfile and patches; on any
             # other change a new public advisory shows here without failing
             # the run (the weekly audit.yml workflow catches those).
             - name: Security Audit
@@ -114,7 +118,9 @@ jobs:
               continue-on-error: ${{ needs.changes.outputs.deps != 'true' }}
 
             - name: Dependency Hygiene (Depcheck)
-              run: pnpm -r exec depcheck
+              run: |
+                  node --test scripts/depcheck.test.mjs
+                  pnpm -r exec depcheck
 
             - name: License Compliance Check
               run: pnpm licenses:check

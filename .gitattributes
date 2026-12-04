@@ -1,0 +1,2 @@
+# pnpm hashes patch bytes; keep them identical on Windows and Linux.
+patches/*.patch text eol=lf
