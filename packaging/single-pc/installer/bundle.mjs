@@ -78,6 +78,11 @@ export const REQUIRED_RELEASE_FILES = Object.freeze([
     'tools/installer/terminal.mjs',
     'tools/installer/MakeTerminalPackage.ps1',
     'tools/installer/JoinTerminal.ps1',
+    // The name-constrained local root CA (#605): the module, and the
+    // generator it loads from the API's hoisted node_modules.
+    'tools/installer/root-ca.mjs',
+    'api/node_modules/@peculiar/x509/package.json',
+    'api/node_modules/reflect-metadata/package.json',
     // The recovery guide ("Grocery POS help", #365).
     'help/RECOVERY.md',
     // The owner's handover guide (#366).

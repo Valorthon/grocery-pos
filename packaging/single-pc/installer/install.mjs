@@ -97,8 +97,14 @@ import {
     stopOrder,
     trustSteps,
     uninstallSteps,
+    untrustReplacedSteps,
     untrustSteps,
 } from './plan.mjs';
+import {
+    REJOIN_NOTICE,
+    ensureConstrainedRoot,
+    replacedThumbprints,
+} from './root-ca.mjs';
 
 export const EXIT = { OK: 0, FAILED: 1, USAGE: 2, REFUSED: 3 };
 export const MODES = Object.freeze([
@@ -574,6 +580,22 @@ async function installOrRepair(options, ctx, log) {
         await done('release');
         await done('provision');
 
+        // The proxies' name-constrained root (#605), before Caddy starts:
+        // Caddy refuses to start without it and never makes its own. A
+        // missing, unconstrained (pre-#605, or seeded by a restore),
+        // differently constrained, expired or expiring root is replaced;
+        // the old one's thumbprint is recorded first.
+        log('ca: name-constrained local certificate authority');
+        const ca = await (ctx.rootCa ?? ensureConstrainedRoot)(paths, {
+            apiDir: bin.api,
+            log: (l) => log(`  ${l}`),
+        });
+        if (ca.oldThumbprint) {
+            warnings.push(REJOIN_NOTICE);
+            log(`warning: ${REJOIN_NOTICE}`);
+        }
+        await done('ca');
+
         log('services: registering MongoDB, API and proxy');
         // From here a failed install resumes with repair (#412): the
         // services exist, so -Mode install would be refused.
@@ -638,6 +660,11 @@ async function installOrRepair(options, ctx, log) {
         log('trust: local certificate authority for Chrome');
         await ctx.waitFile(caddyRootCertificate(paths));
         await runSteps(trustSteps(paths), ctx);
+        // Replaced roots leave the Root store (#605), by thumbprint only.
+        await runSteps(
+            untrustReplacedSteps(await replacedThumbprints(paths)),
+            ctx,
+        );
         await ctx.waitReady(SERVICES.proxy, paths, { trusted: true });
         await done('trust');
 

@@ -44,6 +44,13 @@ import {
     onlyAdminUnverified,
     EXIT,
 } from './diagnose.mjs';
+import {
+    ROOT_CA_WARN_DAYS,
+    generateRoot,
+    inspectRoot,
+    loadX509,
+    recordPath,
+} from '../installer/root-ca.mjs';
 
 const NOW = new Date('2026-11-15T03:00:00.000Z');
 const hoursAgo = (h) => new Date(NOW.getTime() - h * 3600e3).toISOString();
@@ -60,6 +67,24 @@ async function writeStatus(status) {
 }
 
 function healthy(overrides = {}) {
+    const ctx = healthyBase(overrides);
+    // As on Windows without elevation: tls\ is private, so an absent
+    // root.crt here reads as access denied (#605's caCertificate is then
+    // admin-unverified, like the proxy probe).
+    const readText = ctx.readText;
+    ctx.readText = async (path) => {
+        try {
+            return await readText(path);
+        } catch (error) {
+            if (error?.code === 'ENOENT' && path.endsWith('root.crt'))
+                throw Object.assign(new Error('denied'), { code: 'EACCES' });
+            throw error;
+        }
+    };
+    return ctx;
+}
+
+function healthyBase(overrides = {}) {
     const files = new Map();
     return {
         now: () => NOW,
@@ -140,9 +165,10 @@ describe('diagnose', () => {
         });
         const report = await diagnose({ dataRoot: root }, healthy());
         for (const c of report.checks)
-            if (c.id !== 'proxy')
+            if (c.id !== 'proxy' && c.id !== 'caCertificate')
                 assert.ok(['ok', 'info'].includes(c.status), c.id);
         assert.equal(byId(report, 'proxy').status, 'unknown');
+        assert.equal(byId(report, 'caCertificate').status, 'unknown');
         assert.equal(
             byId(report, 'versions').details.components.node,
             '22.0.0',
@@ -1589,6 +1615,7 @@ describe('review fixes and owner decisions (#365)', () => {
             'database',
             'api',
             'proxy',
+            'caCertificate',
             'lanProxy',
             'lanNetwork',
             'timeServer',
@@ -1833,5 +1860,157 @@ describe('support export IP redaction (#500)', () => {
             lanIp: '[ip]',
             list: [...listed.map(() => '[ip]'), ...kept, 7, null],
         });
+    });
+});
+
+describe('caCertificate (#605)', () => {
+    const x509 = loadX509(
+        new URL('../../../apps/api', import.meta.url).pathname,
+    );
+    const run = async (pem, extra = {}) => {
+        const paths = layout(root);
+        return byId(
+            await diagnose(
+                { dataRoot: root },
+                healthyBase({
+                    readText: async (p) => {
+                        if (p.endsWith('root.crt')) {
+                            if (pem instanceof Error) throw pem;
+                            if (pem === null)
+                                throw Object.assign(new Error('absent'), {
+                                    code: 'ENOENT',
+                                });
+                            return pem;
+                        }
+                        if (p === recordPath(paths) && extra.record)
+                            return JSON.stringify(extra.record);
+                        return (await import('node:fs/promises')).readFile(
+                            p,
+                            'utf8',
+                        );
+                    },
+                    ...(extra.rootStoreHas
+                        ? { rootStoreHas: extra.rootStoreHas }
+                        : {}),
+                }),
+            ),
+            'caCertificate',
+        );
+    };
+    const DAY = 86400e3;
+
+    test('ok: a constrained CA, never reading the key', async () => {
+        const made = await generateRoot(x509, NOW);
+        const check = await run(made.cert);
+        assert.equal(check.status, 'ok');
+        assert.match(
+            check.summary,
+            /limited to this shop and valid until 2029-11-15/,
+        );
+        assert.equal(
+            check.details.thumbprint,
+            inspectRoot(made.cert).thumbprint,
+        );
+    });
+
+    test('warn: expiring within the owner-decided 90 days, naming the date and the rotate steps', async () => {
+        assert.equal(ROOT_CA_WARN_DAYS, 90);
+        const born = new Date(NOW.getTime() + 89 * DAY);
+        born.setUTCFullYear(born.getUTCFullYear() - 3);
+        const check = await run((await generateRoot(x509, born)).cert);
+        assert.equal(check.status, 'warn');
+        assert.match(check.summary, /expires on 2027-02-1\d \(in 8\d days\)/);
+        assert.deepEqual(check.steps, GUIDANCE.caRootExpiring);
+        const fine = new Date(NOW.getTime() + 91 * DAY);
+        fine.setUTCFullYear(fine.getUTCFullYear() - 3);
+        assert.equal(
+            (await run((await generateRoot(x509, fine)).cert)).status,
+            'ok',
+        );
+    });
+
+    test('warn: a replaced root still in the Root store; ok once it is gone', async () => {
+        const made = await generateRoot(x509, NOW);
+        const old = 'AB'.repeat(20);
+        const asked = [];
+        const check = await run(made.cert, {
+            record: { replaced: [{ thumbprint: old }] },
+            rootStoreHas: async (t) => (asked.push(t), true),
+        });
+        assert.deepEqual(asked, [old]);
+        assert.equal(check.status, 'warn');
+        assert.deepEqual(check.details.oldRootsTrusted, [old]);
+        assert.deepEqual(check.steps, GUIDANCE.caOldRootTrusted);
+        const gone = await run(made.cert, {
+            record: { replaced: [{ thumbprint: old }] },
+            rootStoreHas: async () => false,
+        });
+        assert.equal(gone.status, 'ok');
+    });
+
+    test('fail: missing, expired, unconstrained or other constraints, with the Repair steps', async () => {
+        assert.equal((await run(null)).status, 'fail');
+        const born = new Date(NOW.getTime() - 4 * 365 * DAY);
+        const expired = await run((await generateRoot(x509, born)).cert);
+        assert.equal(expired.status, 'fail');
+        assert.match(expired.summary, /expired on/);
+        const caddy = execFileSync(
+            'openssl',
+            [
+                'req',
+                '-x509',
+                '-newkey',
+                'ec',
+                '-pkeyopt',
+                'ec_paramgen_curve:P-256',
+                '-nodes',
+                '-keyout',
+                '/dev/null',
+                '-subj',
+                '/CN=Caddy Local Authority',
+                '-days',
+                '3650',
+                '-addext',
+                'basicConstraints=critical,CA:TRUE',
+            ],
+            { stdio: ['ignore', 'pipe', 'ignore'] },
+        ).toString();
+        const unconstrained = await run(caddy);
+        assert.equal(unconstrained.status, 'fail');
+        assert.match(unconstrained.summary, /not limited to this shop/);
+        assert.deepEqual(unconstrained.steps, GUIDANCE.caRootBad);
+        const wider = execFileSync(
+            'openssl',
+            [
+                'req',
+                '-x509',
+                '-newkey',
+                'ec',
+                '-pkeyopt',
+                'ec_paramgen_curve:P-256',
+                '-nodes',
+                '-keyout',
+                '/dev/null',
+                '-subj',
+                '/CN=Other',
+                '-days',
+                '3650',
+                '-addext',
+                'basicConstraints=critical,CA:TRUE',
+                '-addext',
+                'nameConstraints=critical,permitted;DNS:localhost',
+            ],
+            { stdio: ['ignore', 'pipe', 'ignore'] },
+        ).toString();
+        assert.equal((await run(wider)).details.status, 'other-constraints');
+        assert.equal((await run(wider)).status, 'fail');
+    });
+
+    test('unknown: access denied (admin-unverified) or an unreadable file', async () => {
+        const denied = await run(
+            Object.assign(new Error('denied'), { code: 'EACCES' }),
+        );
+        assert.equal(denied.status, 'unknown');
+        assert.equal((await run('not a certificate')).status, 'unknown');
     });
 });

@@ -17,9 +17,16 @@ import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createSocket } from 'node:dgram';
 import { connect as tlsConnect } from 'node:tls';
+import { X509Certificate } from 'node:crypto';
 import { after, before, describe, test } from 'node:test';
 import { boundedWait } from '../proof/policy.mjs';
 import { isPrivateIpv4 } from '../runtime/layout.mjs';
+import {
+    NAME_CONSTRAINTS,
+    generateRoot,
+    loadX509,
+    nameConstraintsOf,
+} from '../installer/root-ca.mjs';
 
 const CADDY = process.env.GPOS_TEST_CADDY;
 const LAN_IP = Object.values(networkInterfaces())
@@ -138,6 +145,23 @@ describe(
                 XDG_CONFIG_HOME: join(dir, 'conf'),
                 GPOS_CLIENT_ROOT: client,
             };
+            // The installer's name-constrained root (#605), as installed.
+            const authority = join(
+                dir,
+                'data',
+                'caddy',
+                'pki',
+                'authorities',
+                'local',
+            );
+            await mkdir(authority, { recursive: true });
+            const made = await generateRoot(
+                loadX509(
+                    new URL('../../../apps/api', import.meta.url).pathname,
+                ),
+            );
+            await writeFile(join(authority, 'root.crt'), made.cert);
+            await writeFile(join(authority, 'root.key'), made.key);
             caddy = start('Caddyfile', env);
             await boundedWait(() => listening('127.0.0.1', port), {
                 timeoutMs: 20_000,
@@ -171,6 +195,55 @@ describe(
             }
             api?.close();
             if (dir) await rm(dir, { recursive: true, force: true });
+        });
+
+        test('serves leaves chained to the constrained root through a fresh intermediate (#605)', async () => {
+            const root = new X509Certificate(ca);
+            const constraints = nameConstraintsOf(root.raw);
+            assert.equal(constraints.critical, true);
+            assert.ok(constraints.value.equals(NAME_CONSTRAINTS));
+            for (const [host, servername] of [
+                [LAN_IP, undefined],
+                ['127.0.0.1', 'localhost'],
+            ]) {
+                const socket = tlsConnect({ host, port, ca, servername });
+                await once(socket, 'secureConnect');
+                const leaf = socket.getPeerCertificate(true);
+                const issuer = new X509Certificate(leaf.issuerCertificate.raw);
+                assert.ok(
+                    issuer.checkIssued(root) || issuer.verify(root.publicKey),
+                );
+                assert.notEqual(issuer.fingerprint, root.fingerprint);
+                socket.destroy();
+            }
+        });
+
+        test('refuses to start without the root files (#605)', async () => {
+            const empty = join(dir, 'empty');
+            const failing = start('Caddyfile', {
+                ...env,
+                XDG_DATA_HOME: join(empty, 'data'),
+                XDG_CONFIG_HOME: join(empty, 'conf'),
+            });
+            const timer = setTimeout(() => failing.kill(), 20_000);
+            const [code] = await once(failing, 'exit');
+            clearTimeout(timer);
+            assert.notEqual(code, 0);
+            assert.equal(code === null, false, 'exited by itself');
+            await assert.rejects(
+                readFile(
+                    join(
+                        empty,
+                        'data',
+                        'caddy',
+                        'pki',
+                        'authorities',
+                        'local',
+                        'root.crt',
+                    ),
+                ),
+                'never generates a root of its own',
+            );
         });
 
         test('the LAN site serves the app and the API with its IP certificate', async () => {

@@ -33,6 +33,7 @@ import {
     layout,
 } from '../runtime/layout.mjs';
 import { provision } from '../runtime/provision.mjs';
+import { ensureConstrainedRoot } from '../installer/root-ca.mjs';
 import { assertAdminOnly, assertOnly, secureFolder } from './acl.mjs';
 import {
     DATA_VERSION,
@@ -394,6 +395,21 @@ export async function rotateCookieSecret(paths) {
     );
 }
 
+/** The #605 check: only where a root exists (a backup without one leaves
+ *  it to the installer). */
+async function checkRootCa(paths, options, log) {
+    if (!(await exists(join(paths.caddyRoot, 'root.crt')))) return null;
+    const ca = await (options.rootCa ?? ensureConstrainedRoot)(paths, {
+        apiDir: options.api,
+        log: (l) => log(`restore: ${l}`),
+    });
+    if (ca.oldThumbprint)
+        log(
+            `restore: the local CA root was not name-constrained (an older backup or installation) and was replaced. Run the installer in repair mode, then make a new terminal package and rejoin every terminal right away.`,
+        );
+    return ca;
+}
+
 export async function restore(options, log = () => {}) {
     const dir = resolve(options.from);
     const paths = layout(resolve(options.dataRoot));
@@ -472,6 +488,12 @@ export async function restore(options, log = () => {}) {
                 (l) => log(`provision ${l}`),
             );
     }
+
+    // #605: a root brought in (a pre-#605 backup seeded above) or kept
+    // without exactly the expected critical name constraints is replaced
+    // by a new constrained one, its thumbprint recorded for the installer
+    // to untrust. The installer (repair) then trusts the new root.
+    const rootCa = await checkRootCa(paths, options, log);
 
     return withLock(paths, async () => {
         const install = await readInstall(paths);
@@ -654,6 +676,9 @@ export async function restore(options, log = () => {}) {
                 collections: verification.collections,
                 dataVersion: target.dataVersion,
                 migrated,
+                ...(rootCa?.oldThumbprint
+                    ? { rootCaReplaced: rootCa.oldThumbprint }
+                    : {}),
             };
             await writeAtomic(
                 paths.restoreJournal,

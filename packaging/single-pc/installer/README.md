@@ -170,65 +170,89 @@ Preferred`, so a conflicting address is not present) and port 1443 free
    deleted and, with a LAN IP, added again for this release's `caddy.exe`:
    inbound TCP 1443 on the LAN IP only, `remoteip=localsubnet`,
    `profile=private` (#396).
-8. **Trust**: waits for Caddy's internal root
+8. **Trust**: waits for the local root
    (`tls\data\caddy\pki\authorities\local\root.crt`) and adds it to the
    machine Root store (`certutil -addstore -f Root`), which Chrome on
-   Windows uses; then checks the proxy with system trust.
-9. **First administrator** (#361): the handover folder is created with
-   inheritance removed and only SYSTEM and Administrators granted, then
-   `node --env-file=secrets\api.env initial-admin.cli.js --username <name>
+   Windows uses, then removes every replaced root recorded in
+   `state\root-ca.json` by its SHA-1 thumbprint (`certutil -delstore Root
+<thumbprint>`, already gone is fine); then checks the proxy with system
+   trust.
+
+**Local root CA (#605).** Before the services (step 7), the `ca` stage
+(`root-ca.mjs` `ensureConstrainedRoot`) checks the root at Caddy's own
+storage paths. Caddy's `local_certs` root is unconstrained, so a leaked
+`root.key` could impersonate any HTTPS site on every PC that trusts it;
+ours is made with `@peculiar/x509` (loaded from the release's
+`api\node_modules`): ECDSA P-256, a CA valid for 3 years (owner decision
+2026-12-06), with a critical nameConstraints extension permitting only
+dNSName `localhost` and iPAddress `127.0.0.1/32`, `::1/128`, `10.0.0.0/8`,
+`172.16.0.0/12` and `192.168.0.0/16` (a `-LanIp` change needs no new root).
+A root that is missing, unconstrained, differently constrained, expired,
+within 90 days of expiry or without its matching key is replaced: the old
+thumbprint is recorded in `state\root-ca.json` first, then `root.key` and
+`root.crt` are written over exactly `tls\data\caddy\pki\authorities\local\`
+(so backups, restore and an older release's `local_certs` keep using it),
+and Caddy's `intermediate.{crt,key}` and its local leaf certificates
+(`tls\data\caddy\certificates\local`) are deleted so it re-issues them
+under the new root. A valid root is kept (a resumed run never makes a
+second one). `app.caddy` names the files as the `pki` root, so Caddy never
+generates an unconstrained root of its own and refuses to start without
+them. Replacing a root that terminals trusted prints **"Rejoin every
+terminal"**: upgrade or repair the main PC, make a new terminal package,
+then rejoin every terminal right away (they cannot connect in between;
+the upgrade preflight already means no shift is open). The same applies
+after restoring a backup from before #605: repair, new package, rejoin
+all. 9. **First administrator** (#361): the handover folder is created with
+inheritance removed and only SYSTEM and Administrators granted, then
+`node --env-file=secrets\api.env initial-admin.cli.js --username <name>
 --generate-password-file <handover>\initial-admin-password.txt`. A file left
-   by an interrupted run is reused with `--password-file`, never replaced.
-   Exit 3 (already initialized) is normal on repair/reinstall.
-   `READ-ME-FIRST.txt` beside it names the user and the steps. The installer
-   never deletes the password file by itself: `-Mode handover-done` deletes
-   the folder (refusing if it holds anything else) once the owner has
-   changed the password.
-10. **Tasks** (UTF-16 XML, `schtasks /Create /XML /F`):
-    `\GroceryPOS\Daily backup` runs `backup.mjs create --kind scheduled` as
-    SYSTEM daily at the backup time (default 22:00), `StartWhenAvailable`
-    (a missed run happens at next boot), 2 h limit, 3 retries 30 min apart;
-    `\GroceryPOS\Weekly export reminder` shows a message to the logged-on
-    user (Users group, least privilege) every Monday 09:00, pointing to the
-    "Back up to USB drive" shortcut (owner decisions 2026-11-15). A manual
-    backup is that shortcut (`--kind manual`); `schtasks /Run` of the daily
-    task is labelled `scheduled`. There is no in-app Back up now: the API
-    service account can't read `secrets\` or run mongodump (#447);
-    `\GroceryPOS\Nightly log rotation` runs `diagnose.mjs rotate-logs` as
-    SYSTEM 30 minutes after the backup time (default 22:30),
-    `StartWhenAvailable`, 10 min limit: it rotates `mongod.log` and keeps
-    the newest 5 rotated files, nothing else (owner decision 2026-11-15,
-    #365).
-    Shortcuts "Check Grocery POS" (Public Desktop + common Start menu,
-    `CheckHealth.ps1`: elevation prompt, partial check if declined, the
-    plain-language result, "Open help" and "Save support file…") and
-    "Grocery POS help" (common Start menu, the release's
-    `help\RECOVERY.md` in Notepad) are created with the others (owner
-    decisions 2026-11-15, see [../diagnostics/](../diagnostics/README.md)).
-    "Grocery POS owner guide" (common Start menu, next to the help entry,
-    the release's `help\HANDOVER.md` in Notepad; owner decision, #366).
-11. **Shortcut** "Grocery POS" on the Public Desktop and the common Start
-    menu: hidden `powershell.exe -File Launch.ps1`, which polls
-    `https://localhost:1443/v1/health/ready` (TLS 1.2, up to 180 s) and only
-    then opens Chrome (`App Paths\chrome.exe`) with `--new-window`; otherwise
-    it explains what to do. It never changes a Chrome profile.
-12. **Shortcut** "Back up to USB drive" in the same two places (owner
-    decision 2026-11-15): `BackupToUsb.ps1 -DataRoot <root> -Release
+by an interrupted run is reused with `--password-file`, never replaced.
+Exit 3 (already initialized) is normal on repair/reinstall.
+`READ-ME-FIRST.txt` beside it names the user and the steps. The installer
+never deletes the password file by itself: `-Mode handover-done` deletes
+the folder (refusing if it holds anything else) once the owner has
+changed the password. 10. **Tasks** (UTF-16 XML, `schtasks /Create /XML /F`):
+`\GroceryPOS\Daily backup` runs `backup.mjs create --kind scheduled` as
+SYSTEM daily at the backup time (default 22:00), `StartWhenAvailable`
+(a missed run happens at next boot), 2 h limit, 3 retries 30 min apart;
+`\GroceryPOS\Weekly export reminder` shows a message to the logged-on
+user (Users group, least privilege) every Monday 09:00, pointing to the
+"Back up to USB drive" shortcut (owner decisions 2026-11-15). A manual
+backup is that shortcut (`--kind manual`); `schtasks /Run` of the daily
+task is labelled `scheduled`. There is no in-app Back up now: the API
+service account can't read `secrets\` or run mongodump (#447);
+`\GroceryPOS\Nightly log rotation` runs `diagnose.mjs rotate-logs` as
+SYSTEM 30 minutes after the backup time (default 22:30),
+`StartWhenAvailable`, 10 min limit: it rotates `mongod.log` and keeps
+the newest 5 rotated files, nothing else (owner decision 2026-11-15,
+#365).
+Shortcuts "Check Grocery POS" (Public Desktop + common Start menu,
+`CheckHealth.ps1`: elevation prompt, partial check if declined, the
+plain-language result, "Open help" and "Save support file…") and
+"Grocery POS help" (common Start menu, the release's
+`help\RECOVERY.md` in Notepad) are created with the others (owner
+decisions 2026-11-15, see [../diagnostics/](../diagnostics/README.md)).
+"Grocery POS owner guide" (common Start menu, next to the help entry,
+the release's `help\HANDOVER.md` in Notepad; owner decision, #366). 11. **Shortcut** "Grocery POS" on the Public Desktop and the common Start
+menu: hidden `powershell.exe -File Launch.ps1`, which polls
+`https://localhost:1443/v1/health/ready` (TLS 1.2, up to 180 s) and only
+then opens Chrome (`App Paths\chrome.exe`) with `--new-window`; otherwise
+it explains what to do. It never changes a Chrome profile. 12. **Shortcut** "Back up to USB drive" in the same two places (owner
+decision 2026-11-15): `BackupToUsb.ps1 -DataRoot <root> -Release
 <release>` asks for elevation (the Windows UAC prompt; the person needs an
-    administrator account of this PC), lists the drives the export
-    accepts (`usb-drives.mjs`, which applies `removable.mjs`'s rule per
-    lettered volume: USB/SD/MMC/1394 bus or removable type, never the
-    boot/system disk or the installation disk, so USB hard disks and SSDs
-    are listed) to pick one, runs `backup.mjs create --kind
+administrator account of this PC), lists the drives the export
+accepts (`usb-drives.mjs`, which applies `removable.mjs`'s rule per
+lettered volume: USB/SD/MMC/1394 bus or removable type, never the
+boot/system disk or the installation disk, so USB hard disks and SSDs
+are listed) to pick one, runs `backup.mjs create --kind
 manual` and then `backup.mjs export --to <drive>` (#363 interfaces; the
-    export itself refuses non-removable drives), and shows a plain success
-    or failure message. Only `backup.mjs`'s own fixed `Refused:`/`Failed
+export itself refuses non-removable drives), and shows a plain success
+or failure message. Only `backup.mjs`'s own fixed `Refused:`/`Failed
 [CODE]:` lines are shown, never one that looks like a connection string or
-    credential (`report()` never prints driver text or `detail`).
-13. **Old releases**: after a successful install or repair, `releases\`
-    keeps the current release and the newest other complete one (for
-    rollback by #364); older releases and every `*.damaged-*` and
-    `*.partial` copy are deleted.
+credential (`report()` never prints driver text or `detail`). 13. **Old releases**: after a successful install or repair, `releases\`
+keeps the current release and the newest other complete one (for
+rollback by #364); older releases and every `*.damaged-*` and
+`*.partial` copy are deleted.
 
 ## Repair, interrupted runs, reinstall and uninstall
 
@@ -297,7 +321,16 @@ manual` and then `backup.mjs export --to <drive>` (#363 interfaces; the
   (display only). Join with a
   different recorded root is refused; rejoin deletes the old root by its
   recorded thumbprint (never by name: every Caddy root has a similar CN)
-  first. Leave deletes only the recorded root and the shortcut; Windows
+  first. Since #605 it also refuses a root whose nameConstraints
+  extension (its raw bytes and critical flag) is not exactly the canonical
+  blob shipped in the script (`$ExpectedNameConstraints`, equal to
+  `NAME_CONSTRAINTS_HEX` in `root-ca.mjs`), and `terminal.mjs package`
+  refuses such a root on the main PC. Join also makes a **Rejoin Grocery
+  POS** shortcut (Public Desktop and common Start menu, marked Run as
+  administrator) that runs this script from its package folder with
+  `-Mode rejoin -Pause`, so after copying a new package over the folder
+  the rejoin is one click; rejoin refreshes it. Leave deletes only the
+  recorded root and both shortcuts; Windows
   time keeps its setting. Windows execution is pending (#401).
   The shortcut runs Chrome with `--profile-directory=Default --new-window`
   (never `--guest` or `--incognito`); `README.txt` tells the terminal to

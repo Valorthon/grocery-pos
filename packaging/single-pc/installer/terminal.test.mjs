@@ -16,6 +16,7 @@ import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { layout } from '../runtime/layout.mjs';
 import { caddyRootCertificate } from './plan.mjs';
+import { NAME_CONSTRAINTS_HEX, generateRoot, loadX509 } from './root-ca.mjs';
 import {
     TerminalRefusedError,
     checkInfo,
@@ -57,15 +58,22 @@ let rootA;
 let rootB;
 let tmp;
 before(async () => {
-    rootA = makeCert(true);
-    rootB = makeCert(true);
+    const x509 = loadX509(
+        new URL('../../../apps/api', import.meta.url).pathname,
+    );
+    rootA = Buffer.from((await generateRoot(x509)).cert);
+    rootB = Buffer.from((await generateRoot(x509)).cert);
     tmp = await mkdtemp(join(tmpdir(), 'gpos-terminal-'));
 });
 after(() => rm(tmp, { recursive: true, force: true }));
 
 const facts = (info) => ({
     actualRootSha256: info.rootSha256,
-    actualRoot: { thumbprint: info.rootThumbprint, ca: true },
+    actualRoot: {
+        thumbprint: info.rootThumbprint,
+        ca: true,
+        nameConstraints: { critical: true, hex: NAME_CONSTRAINTS_HEX },
+    },
 });
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 
@@ -86,6 +94,11 @@ test('no package without a LAN IP or a CA root', () => {
     assert.throws(
         () => terminalInfo('192.168.1.10', makeCert(false)),
         /not a CA/,
+    );
+    // #605: an unconstrained (Caddy's own, pre-#605) root makes no package.
+    assert.throws(
+        () => terminalInfo('192.168.1.10', makeCert(true)),
+        /not name-constrained/,
     );
     assert.throws(
         () => terminalInfo('192.168.1.10', Buffer.from('x')),
@@ -116,7 +129,14 @@ test('join trusts, records, sets time, makes the shortcut, then checks TLS witho
         mode: 'join',
         info,
         actualRootSha256: info.rootSha256.toUpperCase(),
-        actualRoot: { thumbprint: info.rootThumbprint.toLowerCase(), ca: true },
+        actualRoot: {
+            thumbprint: info.rootThumbprint.toLowerCase(),
+            ca: true,
+            nameConstraints: {
+                critical: true,
+                hex: NAME_CONSTRAINTS_HEX.toUpperCase(),
+            },
+        },
     });
     assert.deepEqual(
         steps.map((s) => s.kind),
@@ -129,6 +149,7 @@ test('join trusts, records, sets time, makes the shortcut, then checks TLS witho
             'exec',
             'exec',
             'shortcut',
+            'rejoin-shortcut',
             'verify-tls',
         ],
     );
@@ -235,6 +256,7 @@ test('leave removes only the recorded root and the shortcut', () => {
     assert.deepEqual(steps, [
         { kind: 'untrust', thumbprint: 'AB'.repeat(20) },
         { kind: 'remove-shortcut' },
+        { kind: 'remove-rejoin-shortcut' },
         { kind: 'forget' },
     ]);
     assert.throws(
@@ -374,5 +396,65 @@ test('JoinTerminal.ps1 follows the plan', async () => {
     assert.ok(
         ps.indexOf('Write-Host "Certificate thumbprint') <
             ps.indexOf('-addstore'),
+    );
+});
+
+test('join refuses a root without exactly the critical canonical constraints (#605)', () => {
+    const info = terminalInfo('192.168.1.10', rootA);
+    const base = facts(info);
+    for (const nameConstraints of [
+        undefined,
+        { critical: false, hex: NAME_CONSTRAINTS_HEX },
+        { critical: true, hex: NAME_CONSTRAINTS_HEX.slice(0, -2) + 'ff' },
+    ])
+        assert.throws(
+            () =>
+                joinPlan({
+                    mode: 'join',
+                    info,
+                    ...base,
+                    actualRoot: { ...base.actualRoot, nameConstraints },
+                }),
+            /not name-constrained/,
+        );
+});
+
+test('join and rejoin make the "Rejoin Grocery POS" shortcut; leave removes it (#605)', () => {
+    const info = terminalInfo('192.168.1.10', rootA);
+    for (const mode of ['join', 'rejoin'])
+        assert.ok(
+            joinPlan({ mode, info, ...facts(info) }).some(
+                (s) => s.kind === 'rejoin-shortcut',
+            ),
+        );
+    assert.ok(
+        joinPlan({
+            mode: 'leave',
+            recorded: { thumbprint: info.rootThumbprint },
+        }).some((s) => s.kind === 'remove-rejoin-shortcut'),
+    );
+});
+
+test('JoinTerminal.ps1 ships the canonical constraints and checks them before any change (#605)', async () => {
+    const ps = await readFile(
+        new URL('JoinTerminal.ps1', import.meta.url),
+        'utf8',
+    );
+    assert.ok(
+        ps.includes(`$ExpectedNameConstraints = '${NAME_CONSTRAINTS_HEX}'`),
+    );
+    assert.match(ps, /\$_\.Oid\.Value -eq '2\.5\.29\.30'/);
+    assert.match(ps, /\$nc\[0\]\.Critical/);
+    assert.ok(
+        ps.indexOf('Stop-Refused "root.crt is not name-constrained') <
+            ps.indexOf('-addstore'),
+    );
+    // The rejoin shortcut: this script, -Mode rejoin, elevated; leave removes it.
+    assert.match(ps, /Rejoin Grocery POS\.lnk/);
+    assert.match(ps, /-Mode rejoin -Pause/);
+    assert.match(ps, /\$bytes\[0x15\] = \$bytes\[0x15\] -bor 0x20/);
+    assert.match(
+        ps,
+        /foreach \(\$link in \(\$shortcuts \+ \$rejoinShortcuts\)\)/,
     );
 });

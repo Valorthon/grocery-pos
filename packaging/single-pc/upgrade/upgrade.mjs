@@ -9,7 +9,13 @@
 //
 // Stages (journaled in state\upgrade.json, each idempotent; re-running
 // `upgrade` with the same bundle resumes, `rollback` goes back):
-//   verify → preflight → stop → backup → place → migrate → switch → ready
+//   verify → preflight → stop → backup → place → ca → migrate → switch → ready
+// `ca` (#605) replaces a root that is not the name-constrained one (every
+// pre-#605 installation) at Caddy's paths, recording the old thumbprint in
+// the journal and state\root-ca.json first; `switch` (repair) then trusts
+// the new root and removes the old one by thumbprint. A binaries-only
+// rollback keeps the new root (same paths); `--restore-backup` brings the
+// old, unconstrained one back (repair and rejoin the terminals again).
 // Nothing changes before `stop`. Until `migrate` changes data, any failure
 // rolls the binaries back to the previous release automatically. Once a
 // migration may have changed data, the previous release cannot run on it
@@ -54,6 +60,7 @@ import {
     windowsContext,
 } from '../installer/install.mjs';
 import { MIN_FREE, avxPreflight, stopOrder } from '../installer/plan.mjs';
+import { REJOIN_NOTICE, ensureConstrainedRoot } from '../installer/root-ca.mjs';
 import { diagnose } from '../diagnostics/diagnose.mjs';
 import {
     MIGRATIONS,
@@ -85,6 +92,7 @@ export const STAGES = Object.freeze([
     'stop',
     'backup',
     'place',
+    'ca',
     'migrate',
     'switch',
     'ready',
@@ -680,6 +688,22 @@ export async function runUpgrade(options, ctx, log = () => {}) {
             await stage('place', async () => {
                 await placeRelease(bundle, loc.releasesDir, (l) => log(l));
             });
+            await stage('ca', async () => {
+                log('ca: name-constrained local certificate authority');
+                const ca = await (ctx.rootCa ?? ensureConstrainedRoot)(paths, {
+                    apiDir: ctx.apiDir(join(loc.releasesDir, to.version)),
+                    log: (l) => log(`  ${l}`),
+                });
+                if (ca.oldThumbprint) log(`warning: ${REJOIN_NOTICE}`);
+                return ca.oldThumbprint
+                    ? {
+                          rootCaReplaced: {
+                              oldThumbprint: ca.oldThumbprint,
+                              thumbprint: ca.thumbprint,
+                          },
+                      }
+                    : {};
+            });
             await stage('migrate', async () => {
                 const release = join(loc.releasesDir, to.version);
                 const plan = {
@@ -783,6 +807,12 @@ function summary(journal) {
         migrationsApplied: journal.migrationsApplied,
         dataChanged: journal.dataChanged,
         timings: journal.timings,
+        ...(journal.rootCaReplaced
+            ? {
+                  rootCaReplaced: journal.rootCaReplaced,
+                  notice: REJOIN_NOTICE,
+              }
+            : {}),
         ...(journal.error ? { error: journal.error } : {}),
     };
 }

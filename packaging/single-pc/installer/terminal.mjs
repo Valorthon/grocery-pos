@@ -16,6 +16,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { PORTS, layout, lanOrigin, parseLanIp } from '../runtime/layout.mjs';
 import { PRODUCT, caddyRootCertificate } from './plan.mjs';
+import { NAME_CONSTRAINTS_HEX, nameConstraintsOf } from './root-ca.mjs';
 
 export const TERMINAL_SCHEMA = 1;
 export const TERMINAL_MODES = Object.freeze(['join', 'rejoin', 'leave']);
@@ -28,6 +29,22 @@ export const PACKAGE_FILES = Object.freeze({
 /** Where a joined terminal records the root it trusted (for rejoin/leave). */
 export const TERMINAL_STATE_DIR = 'Valorthon\\GroceryPOS-Terminal';
 export const TERMINAL_SHORTCUT_NAME = `${PRODUCT}.lnk`;
+/** The terminal's one-click rejoin (#605): runs JoinTerminal.ps1 -Mode
+ *  rejoin, elevated, from the package folder it was made from. */
+export const REJOIN_SHORTCUT_NAME = `Rejoin ${PRODUCT}.lnk`;
+const NOT_CONSTRAINED =
+    "The local root is not name-constrained (made before Grocery POS limited it to this shop's addresses). Run the installer in repair mode on the main PC first, then make a new terminal package.";
+
+/**
+ * The root's nameConstraints, as JoinTerminal.ps1 reads it (raw extension
+ * bytes and the critical flag), must be the canonical blob (#605).
+ */
+export function constraintsMatch(constraints) {
+    return (
+        constraints?.critical === true &&
+        String(constraints.hex ?? '').toLowerCase() === NAME_CONSTRAINTS_HEX
+    );
+}
 const EXIT = { OK: 0, FAILED: 1, USAGE: 2, REFUSED: 3 };
 
 export class TerminalRefusedError extends Error {
@@ -66,6 +83,25 @@ export function terminalInfo(lanIp, rootBytes) {
             'The Caddy root file is not a CA certificate. Run "Check Grocery POS".',
         );
     }
+    let constraints = null;
+    try {
+        constraints = nameConstraintsOf(cert.raw);
+    } catch {
+        // Reported as not constrained.
+    }
+    if (
+        !constraintsMatch(
+            constraints && {
+                critical: constraints.critical,
+                hex: constraints.value.toString('hex'),
+            },
+        )
+    )
+        throw new TerminalRefusedError(NOT_CONSTRAINED);
+    if (Date.parse(cert.validTo) <= Date.now())
+        throw new TerminalRefusedError(
+            'The local root has expired. Run the installer in repair mode on the main PC first, then make a new terminal package.',
+        );
     return {
         schema: TERMINAL_SCHEMA,
         product: PRODUCT,
@@ -137,6 +173,7 @@ export function joinPlan({
         return [
             { kind: 'untrust', thumbprint: recorded.thumbprint },
             { kind: 'remove-shortcut' },
+            { kind: 'remove-rejoin-shortcut' },
             { kind: 'forget' },
         ];
     }
@@ -151,6 +188,9 @@ export function joinPlan({
         throw new TerminalRefusedError(
             'root.crt is not the CA certificate this package names (thumbprint differs). Make a new terminal package on the main PC.',
         );
+    }
+    if (!constraintsMatch(actualRoot?.nameConstraints)) {
+        throw new TerminalRefusedError(NOT_CONSTRAINED);
     }
     const replacing =
         recorded?.thumbprint && recorded.thumbprint !== thumbprint;
@@ -171,6 +211,7 @@ export function joinPlan({
         },
         ...timeSteps(info.lanIp),
         { kind: 'shortcut', url: `${info.serverUrl}/` },
+        { kind: 'rejoin-shortcut' },
         { kind: 'verify-tls', url: `${info.serverUrl}/` },
     ];
 }
@@ -250,9 +291,20 @@ export function readmeText(info) {
         'and time by hand first, then run the script again. If the main PC is',
         'off, the script warns that the clock could not sync yet.',
         '',
-        'After the main PC was replaced or its certificate changed, make a new',
-        'package and run it with -Mode rejoin. To stop using this terminal, run',
-        'it with -Mode leave.',
+        'Rejoin: joining also makes a "Rejoin Grocery POS" shortcut, which runs',
+        'the script beside it with -Mode rejoin (it asks for administrator',
+        'rights). After the main PC was upgraded, repaired with a new',
+        'certificate, restored from an older backup or replaced, the order is:',
+        '  1. upgrade or repair the main PC,',
+        '  2. make a new terminal package there,',
+        '  3. copy it over this folder (same place) on every terminal and',
+        '     double-click "Rejoin Grocery POS" on each, right away.',
+        'Terminals cannot connect between steps 1 and 3. A package older than',
+        "the main PC's certificate is refused (thumbprint differs): make a new",
+        'one. To stop using this terminal, run the script with -Mode leave.',
+        '',
+        'The certificate only vouches for this shop: localhost and private',
+        'network addresses. The script refuses a certificate without that limit.',
         '',
         'root.crt is public (no key). Keep the package anyway: it names the',
         'certificate this terminal will trust.',

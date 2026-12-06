@@ -412,6 +412,7 @@ test('recovery: binary rollback until data changed, then only restore or finish'
             'stop',
             'backup',
             'place',
+            'ca',
             'migrate',
             'switch',
             'ready',
