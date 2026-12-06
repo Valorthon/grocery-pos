@@ -1589,6 +1589,36 @@ evidence in `docs/DEPENDENCY_AUDIT.md`).
   `INVENTORY_HELP.reorderLevel` text via `StatTile`'s `help` prop; tile ⓘ
   triggers carry `-my-3` so every label row is one text line tall (#271).
 
+**Local root CA** (#605, owner decisions 2026-12-06)
+
+- Caddy's own `local_certs` root is unconstrained, so the installer makes
+  ours (`installer/root-ca.mjs`, `@peculiar/x509` loaded from the
+  release's `api\node_modules`; an apps/api dependency ignored by
+  depcheck): ECDSA P-256, CA, valid 3 years, critical nameConstraints
+  permitting only dNSName `localhost` and iPAddress 127.0.0.1/32, ::1/128,
+  10/8, 172.16/12, 192.168/16. Written over exactly
+  `tls\data\caddy\pki\authorities\local\root.{crt,key}` (intermediate and
+  `certificates\local` deleted); `app.caddy` names them as the `pki` root,
+  so Caddy never generates its own and refuses to start without them.
+- Install/repair (`ca` installer stage, before the services), upgrade (a
+  journaled `ca` stage after `place`, before `migrate`/`switch`) and
+  restore (where a root exists) replace a missing, unconstrained,
+  differently constrained, expired or within-90-days root; a valid one is
+  kept (idempotent). The old SHA-1 thumbprint goes into
+  `state\root-ca.json` (and the upgrade journal) before any write; the
+  installer's trust step removes recorded roots by thumbprint only. A
+  replacement prints "Rejoin every terminal": upgrade/repair the main PC,
+  make a new terminal package, rejoin every terminal right away.
+- `terminal.mjs package` and `JoinTerminal.ps1` refuse a root whose raw
+  nameConstraints value/critical flag isn't the canonical blob
+  (`NAME_CONSTRAINTS_HEX`, embedded in the script). Join/rejoin make a
+  "Rejoin Grocery POS" shortcut (run as administrator, `-Mode rejoin
+-Pause` from the package folder); leave removes it.
+- Diagnostics `caCertificate` (root.crt only): ok; warn within 90 days of
+  expiry or when a recorded old root is still in the Root store; fail when
+  missing/expired/not a CA/unconstrained/other constraints; unreadable or
+  access denied is unknown. Rollbacks keep the new root (same paths).
+
 **Single-PC backups** (#363, owner decisions 2026-11-14)
 
 - `packaging/single-pc/backup/`: `backup.mjs` create/verify/export/prune/status

@@ -631,6 +631,22 @@ export function trustSteps(paths) {
     ];
 }
 
+/**
+ * Removes replaced roots (#605) from the machine Root store by their SHA-1
+ * thumbprint only (never by name: every root has a similar CN). Already
+ * gone is not a failure, so a resumed run repeats them safely.
+ */
+export function untrustReplacedSteps(thumbprints) {
+    return thumbprints
+        .filter((t) => /^[0-9A-F]{40}$/.test(t))
+        .map((thumbprint) => ({
+            kind: 'exec',
+            file: 'certutil.exe',
+            args: ['-delstore', 'Root', thumbprint],
+            allowFailure: true,
+        }));
+}
+
 /** Removes the trust only when asked (`--remove-ca-trust`). */
 export function untrustSteps(serialNumber) {
     return [

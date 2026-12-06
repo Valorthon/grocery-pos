@@ -138,6 +138,34 @@ Signs: Chrome shows "Your connection is not private" on
    PC itself).
    LAN terminals use this PC's fixed LAN address instead (next section).
 
+## Local certificate authority
+
+Signs: the check shows **Local certificate authority** WARN or FAIL (#605).
+This PC's own certificate authority vouches for `https://localhost:1443`
+and the LAN address. It is limited to this shop (localhost and private
+network addresses only) and valid for 3 years.
+
+1. **FAIL** (missing, expired, or not limited to this shop, for example
+   after restoring an older backup): LAN terminals are exposed or cannot
+   connect. The vendor runs **repair**, which makes a new limited
+   certificate authority and removes the old one from this PC.
+2. **WARN, expires on a date** (within 90 days): before that date the
+   vendor runs **repair**, which makes a new one. Any repair or upgrade
+   inside those 90 days does the same, so every terminal must then rejoin
+   (step 4).
+3. **WARN, a replaced certificate is still trusted**: the vendor runs
+   **repair**, which removes it.
+4. After any of these, and after every upgrade from a release made before
+   this check: on this PC run **Make terminal package**, copy the new
+   package over the old one on every terminal and double-click **Rejoin
+   Grocery POS** there, right away. Terminals cannot connect in between.
+   A terminal refuses an old package ("thumbprint differs") or a
+   certificate that is not limited to this shop.
+5. Restoring a backup taken before this check brings back the old,
+   unlimited certificate authority on a replacement PC; restore replaces it
+   at once and says so. Then repair, make a new package and rejoin every
+   terminal, as in step 4.
+
 ## LAN terminals cannot connect
 
 Signs: the other tills cannot open Grocery POS, while this PC still can;

@@ -41,6 +41,7 @@ import {
     FIREWALL_RULE,
     MIN_FREE,
 } from '../installer/plan.mjs';
+import { inspectRoot, recordPath } from '../installer/root-ca.mjs';
 import {
     DB_USERS,
     HEALTH,
@@ -89,6 +90,7 @@ export const CHECK_IDS = Object.freeze([
     'database',
     'api',
     'proxy',
+    'caCertificate',
     'lanProxy',
     'lanNetwork',
     'timeServer',
@@ -221,6 +223,18 @@ export const GUIDANCE = Object.freeze({
     ],
     lanProxyMissing: [
         'LAN terminals are configured but their service is not installed. Ask your vendor to run the installer in repair mode.',
+    ],
+    // #605: the local root is not the name-constrained one.
+    caRootBad: [
+        'The local security certificate is not limited to this shop: LAN terminals are exposed or cannot connect. Ask your vendor to run the installer in repair mode.',
+        'Then make a new terminal package and rejoin every terminal right away. See RECOVERY.md "Local certificate authority".',
+    ],
+    caRootExpiring: [
+        'Ask your vendor to run the installer in repair mode before that date: it makes a new local certificate.',
+        'Then make a new terminal package and rejoin every terminal right away. See RECOVERY.md "Local certificate authority".',
+    ],
+    caOldRootTrusted: [
+        'A replaced local certificate is still trusted on this PC. Ask your vendor to run the installer in repair mode (it removes it). See RECOVERY.md "Local certificate authority".',
     ],
     certificate: [
         'The local security certificate is missing or expiring. Ask your vendor to run the installer in repair mode (it renews the local certificate and trusts it again).',
@@ -967,6 +981,99 @@ export async function checkProxy(ctx, paths, now) {
     );
 }
 
+/**
+ * #605: the proxies' root (root.crt only, never the key or secrets\) is
+ * ours: a CA with exactly the expected critical name constraints, not
+ * expired or near expiry, and no replaced root still trusted here.
+ */
+export async function checkCaCertificate(ctx, paths, now) {
+    const title = 'Local certificate authority';
+    let pem;
+    try {
+        pem = await ctx.readText(caddyRootCertificate(paths));
+    } catch (error) {
+        if (isAccessDenied(error))
+            return adminUnverified(
+                result(
+                    'caCertificate',
+                    title,
+                    'unknown',
+                    `The local root certificate could not be read (${UNVERIFIED_ADMIN}).`,
+                ),
+            );
+        if (error?.code !== 'ENOENT')
+            return result(
+                'caCertificate',
+                title,
+                'unknown',
+                'The local root certificate could not be read.',
+            );
+        pem = null;
+    }
+    const found = inspectRoot(pem, now);
+    const details = {
+        status: found.status,
+        thumbprint: found.thumbprint ?? null,
+        notAfter: found.notAfter ?? null,
+    };
+    if (found.status === 'unreadable')
+        return result(
+            'caCertificate',
+            title,
+            'unknown',
+            'The local root certificate could not be read.',
+            { details },
+        );
+    const failures = {
+        missing: 'The local root certificate is missing.',
+        expired: `The local root certificate expired on ${details.notAfter?.slice(0, 10)}.`,
+        'not-ca': 'The local root file is not a CA certificate.',
+        unconstrained:
+            'The local root certificate is not limited to this shop (no name constraints): terminals are exposed or cannot connect. Run Repair.',
+        'other-constraints':
+            'The local root certificate has other name constraints than expected: terminals are exposed or cannot connect. Run Repair.',
+    };
+    if (failures[found.status])
+        return result('caCertificate', title, 'fail', failures[found.status], {
+            details,
+            steps: GUIDANCE.caRootBad,
+        });
+    if (found.status === 'expiring')
+        return result(
+            'caCertificate',
+            title,
+            'warn',
+            `The local root certificate expires on ${details.notAfter.slice(0, 10)} (in ${found.daysLeft} days).`,
+            { details, steps: GUIDANCE.caRootExpiring },
+        );
+    const record = await readJson(ctx, recordPath(paths));
+    const replaced = (Array.isArray(record?.replaced) ? record.replaced : [])
+        .map((r) => r?.thumbprint)
+        .filter((t) => /^[0-9A-F]{40}$/.test(t ?? ''));
+    const stillTrusted = [];
+    for (const thumbprint of replaced)
+        if ((await ctx.rootStoreHas?.(thumbprint)) === true)
+            stillTrusted.push(thumbprint);
+    if (stillTrusted.length)
+        return result(
+            'caCertificate',
+            title,
+            'warn',
+            `A replaced local root certificate is still trusted on this PC (${stillTrusted.join(', ')}).`,
+            {
+                details: { ...details, oldRootsTrusted: stillTrusted },
+                steps: GUIDANCE.caOldRootTrusted,
+            },
+        );
+    return result(
+        'caCertificate',
+        title,
+        'ok',
+        `The local root certificate is limited to this shop and valid until ${details.notAfter.slice(0, 10)}.`,
+        { details },
+    );
+}
+
 export async function checkDisk(ctx, paths, programDir) {
     const targets = [['data', paths.root]];
     if (programDir) targets.push(['program', programDir]);
@@ -1359,6 +1466,7 @@ export async function diagnose(options, ctx = realContext()) {
         await checkDatabase(ctx, apiDir),
         await checkApi(ctx),
         await checkProxy(ctx, paths, now),
+        await checkCaCertificate(ctx, paths, now),
         await checkLanProxy(ctx, paths),
         await checkLanNetwork(ctx, paths),
         await checkTimeServer(ctx, paths),
@@ -1782,6 +1890,22 @@ export function realContext() {
             return parseFirewallProbe(code, stdout);
         },
         tlsHandshake,
+        async rootStoreHas(thumbprint) {
+            if (!windows) return null;
+            // Read-only: the machine Root store by thumbprint.
+            const { code, stdout } = await execCapture('powershell.exe', [
+                '-NoProfile',
+                '-NonInteractive',
+                '-Command',
+                `if (Test-Path -LiteralPath 'Cert:\\LocalMachine\\Root\\${thumbprint}') { 'yes' } else { 'no' }`,
+            ]);
+            if (code !== 0) return null;
+            return stdout.trim() === 'yes'
+                ? true
+                : stdout.trim() === 'no'
+                  ? false
+                  : null;
+        },
         async avx() {
             if (!windows) return null;
             return parseAvxProbe(

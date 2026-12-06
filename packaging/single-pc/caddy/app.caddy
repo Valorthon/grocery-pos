@@ -5,7 +5,8 @@
 # can only stop the LAN service, never the main PC's own register.
 # Caddy's state (internal CA, certificates) lives in its data directory
 # (XDG_DATA_HOME), the installer's persistent `tls` directory, shared by both
-# services: one root, which terminals trust and backups carry.
+# services: one root, which terminals trust and backups carry. The root
+# itself is the installer's name-constrained one (#605, below).
 {
 	# No local admin API (it would let any local process reconfigure the
 	# proxy) and no saved config to resume from.
@@ -16,6 +17,19 @@
 	# into the Windows trust store itself (#362), so Caddy never does.
 	local_certs
 	skip_install_trust
+	# The root is the installer's name-constrained one (#605:
+	# installer/root-ca.mjs, localhost and private addresses only), at
+	# Caddy's own storage paths. Naming it here means Caddy loads it and
+	# never generates an unconstrained root; without the files it refuses
+	# to start (repair makes them).
+	pki {
+		ca local {
+			root {
+				cert "{$XDG_DATA_HOME}/caddy/pki/authorities/local/root.crt"
+				key "{$XDG_DATA_HOME}/caddy/pki/authorities/local/root.key"
+			}
+		}
+	}
 	auto_https disable_redirects
 	# TCP only (#508): no HTTP/3 (QUIC over UDP 1443). The LAN firewall rule
 	# allows TCP 1443 alone, and loopback gains nothing from it, so neither

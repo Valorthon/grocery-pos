@@ -7,13 +7,16 @@
     services and no Node on the terminal. The steps are joinPlan in
     terminal.mjs:
 
-      join    verify root.crt's SHA-256, trust it (machine Root store, which
-              Chrome on Windows honours), take Windows time from the main
-              PC, create the "Grocery POS" Chrome shortcut, then check TLS
-              with a plain GET of the site root.
+      join    verify root.crt's SHA-256, thumbprint and name constraints
+              (#605: exactly the canonical blob below, critical), trust it
+              (machine Root store, which Chrome on Windows honours), take
+              Windows time from the main PC, create the "Grocery POS" Chrome
+              shortcut and the "Rejoin Grocery POS" shortcut (this script,
+              -Mode rejoin, elevated), then check TLS with a plain GET of
+              the site root.
       rejoin  the same, after deleting the previously trusted root by its
               recorded thumbprint (a new main PC or a new root).
-      leave   delete only the recorded root and the shortcut.
+      leave   delete only the recorded root and both shortcuts.
 
     It never calls /v1/health*, which the LAN site refuses (#394).
 .EXAMPLE
@@ -22,7 +25,9 @@
 [CmdletBinding()]
 param(
     [ValidateSet('join', 'rejoin', 'leave')]
-    [string]$Mode = 'join'
+    [string]$Mode = 'join',
+    # Set by the "Rejoin Grocery POS" shortcut: keep the window open at the end.
+    [switch]$Pause
 )
 
 Set-StrictMode -Version Latest
@@ -31,14 +36,25 @@ $ErrorActionPreference = 'Stop'
 # Windows PowerShell 5.1 may default to older TLS; Caddy needs 1.2 or later.
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
+function Exit-Script([int]$Code) {
+    if ($Pause) { Read-Host 'Press Enter to close' | Out-Null }
+    exit $Code
+}
 function Stop-Refused([string]$Text) {
     Write-Host "Refused: $Text Nothing was changed." -ForegroundColor Yellow
-    exit 3
+    Exit-Script 3
 }
 function Stop-Failed([string]$Text) {
     Write-Host "Failed: $Text" -ForegroundColor Red
-    exit 1
+    Exit-Script 1
 }
+
+# The only name constraints a Grocery POS root may carry (#605): the DER of
+# its nameConstraints extension (2.5.29.30), permitting dNSName localhost
+# and iPAddress 127.0.0.1/32, ::1/128, 10.0.0.0/8, 172.16.0.0/12 and
+# 192.168.0.0/16. Shipped here, not only in terminal.json. Must equal
+# NAME_CONSTRAINTS_HEX in root-ca.mjs (terminal.test.mjs pins it).
+$ExpectedNameConstraints = '3063a061300b82096c6f63616c686f7374300a87087f000001ffffffff3022872000000000000000000000000000000001ffffffffffffffffffffffffffffffff300a87080a000000ff000000300a8708ac100000fff00000300a8708c0a80000ffff0000'
 
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = New-Object Security.Principal.WindowsPrincipal($identity)
@@ -52,6 +68,10 @@ $stateFile = Join-Path $stateDir 'terminal.json'
 $shortcuts = @(
     (Join-Path $env:PUBLIC 'Desktop\Grocery POS.lnk'),
     (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Grocery POS.lnk')
+)
+$rejoinShortcuts = @(
+    (Join-Path $env:PUBLIC 'Desktop\Rejoin Grocery POS.lnk'),
+    (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Rejoin Grocery POS.lnk')
 )
 
 $recorded = $null
@@ -77,10 +97,10 @@ function Remove-Root([string]$Thumbprint) {
 if ($Mode -eq 'leave') {
     if (-not $recorded) { Stop-Refused 'This terminal is not joined to a Grocery POS main PC.' }
     Remove-Root $recorded.thumbprint
-    foreach ($link in $shortcuts) { Remove-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue }
+    foreach ($link in ($shortcuts + $rejoinShortcuts)) { Remove-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue }
     Remove-Item -LiteralPath $stateFile -Force
-    Write-Host 'Done. This terminal no longer trusts the main PC and its Grocery POS shortcut is gone.'
-    exit 0
+    Write-Host 'Done. This terminal no longer trusts the main PC and its Grocery POS shortcuts are gone.'
+    Exit-Script 0
 }
 
 # ---------------------------------------------------------------- join/rejoin
@@ -112,11 +132,20 @@ try {
     $basic = @($cert.Extensions | Where-Object {
             $_ -is [System.Security.Cryptography.X509Certificates.X509BasicConstraintsExtension] })
     $isCa = ($basic.Count -eq 1 -and $basic[0].CertificateAuthority)
+    # PowerShell 5.1 has no decoder for 2.5.29.30: compare the raw
+    # extension value and its critical flag with the shipped blob.
+    $nc = @($cert.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.30' })
+    $ncHex = ''
+    if ($nc.Count -eq 1) { $ncHex = (($nc[0].RawData | ForEach-Object { $_.ToString('x2') }) -join '') }
+    $isConstrained = ($nc.Count -eq 1 -and $nc[0].Critical -and $ncHex -ceq $ExpectedNameConstraints)
 } catch {
     Stop-Refused 'root.crt is not a certificate. Make a new terminal package on the main PC.'
 }
 if ($thumbprint -ne $info.rootThumbprint -or -not $isCa) {
     Stop-Refused 'root.crt is not the CA certificate this package names (thumbprint differs). Make a new terminal package on the main PC.'
+}
+if (-not $isConstrained) {
+    Stop-Refused "root.crt is not name-constrained to this shop's addresses (made before this check). Run the installer in repair mode on the main PC first, then make a new terminal package."
 }
 $replacing = $recorded -and ($recorded.thumbprint -ne $thumbprint)
 if ($Mode -eq 'join' -and $replacing) {
@@ -171,6 +200,24 @@ foreach ($link in $shortcuts) {
     $shortcut.Save()
 }
 
+# "Rejoin Grocery POS" (#605): this script from this package folder with
+# -Mode rejoin. Copying a new package over this folder makes the rejoin one
+# click. Marked "Run as administrator" (the .lnk RunAsUser flag, 0x20 in
+# the LinkFlags byte at offset 0x15), as the script needs.
+$powershellExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+foreach ($link in $rejoinShortcuts) {
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $link) | Out-Null
+    $shortcut = $shell.CreateShortcut($link)
+    $shortcut.TargetPath = $powershellExe
+    $shortcut.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $PSCommandPath + '" -Mode rejoin -Pause'
+    $shortcut.WorkingDirectory = $here
+    $shortcut.Description = 'Rejoin the Grocery POS main PC with the terminal package in ' + $here
+    $shortcut.Save()
+    $bytes = [IO.File]::ReadAllBytes($link)
+    $bytes[0x15] = $bytes[0x15] -bor 0x20
+    [IO.File]::WriteAllBytes($link, $bytes)
+}
+
 # A plain GET of the site root over TLS checked against the Windows Root
 # store: 200 means the main PC answers and its certificate is trusted.
 try {
@@ -182,4 +229,4 @@ try {
 }
 
 Write-Host ("Done. This terminal trusts the main PC and opens Grocery POS at $url" + $timeWarning)
-exit 0
+Exit-Script 0

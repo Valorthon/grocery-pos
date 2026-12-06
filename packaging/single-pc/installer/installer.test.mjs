@@ -19,6 +19,14 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { LAN_SERVICE, SERVICES, layout } from '../runtime/layout.mjs';
 import {
+    ensureConstrainedRoot,
+    inspectRoot,
+    loadX509,
+    readRecord,
+} from './root-ca.mjs';
+
+const X509 = loadX509(new URL('../../../apps/api', import.meta.url).pathname);
+import {
     MANIFEST,
     REQUIRED_RELEASE_FILES,
     RefusedError as BundleRefused,
@@ -290,6 +298,9 @@ async function fakeApp(release) {
     const files = {
         'api/package.json': '{"name":"grocery-pos-api","version":"0.0.1"}',
         'api/dist/main.js': '',
+        // #605: the root CA generator the tools load.
+        'api/node_modules/@peculiar/x509/package.json': '{}',
+        'api/node_modules/reflect-metadata/package.json': '{}',
         'api/dist/bootstrap/initial-admin.cli.js': '',
         'client/index.html': '<!doctype html>',
         'client/favicon.ico': '',
@@ -753,6 +764,8 @@ function recordingContext(dir, { failProvisionOnce = false } = {}) {
             log.push(['ready', name]);
         },
         async waitFile() {},
+        rootCa: (paths, options) =>
+            ensureConstrainedRoot(paths, { ...options, x509: X509 }),
         async createShortcuts(targets) {
             for (const path of targets) {
                 await mkdir(join(path, '..'), { recursive: true });
@@ -2077,4 +2090,86 @@ test('a hung probe ends at its timeout as unreadable (#489)', async () => {
     assert.ok(Date.now() - started < 5000);
     assert.notEqual(run.code, 0);
     assert.equal(parseAvxProbe(run), null);
+});
+
+/** A Caddy-style unconstrained root (pre-#605). */
+async function unconstrainedRoot() {
+    const alg = { name: 'ECDSA', namedCurve: 'P-256', hash: 'SHA-256' };
+    const keys = await crypto.subtle.generateKey(alg, true, ['sign', 'verify']);
+    const cert = await X509.X509CertificateGenerator.createSelfSigned({
+        serialNumber: '01',
+        name: 'CN=Caddy Local Authority - 2026 ECC Root',
+        notBefore: new Date(Date.now() - 86400000),
+        notAfter: new Date(Date.now() + 3650 * 86400000),
+        signingAlgorithm: alg,
+        keys,
+        extensions: [new X509.BasicConstraintsExtension(true, 1, true)],
+    });
+    return cert.toString('pem');
+}
+
+test('install makes a name-constrained root before Caddy starts; repair replaces an unconstrained one and untrusts it by thumbprint (#605)', async () => {
+    const dir = await scratch();
+    const bundle = await makeBundle(dir);
+    const pinned = await pin(bundle);
+    const ctx = recordingContext(dir);
+    const where = ctx.locations;
+    const fresh = await runInstaller(
+        { mode: 'install', ...pinned, adminUsername: 'owner' },
+        ctx,
+    );
+    const paths = layout(where.dataRoot);
+    const rootCrt = join(paths.caddyRoot, 'root.crt');
+    const first = inspectRoot(await readFile(rootCrt, 'utf8'));
+    assert.equal(first.status, 'ok');
+    assert.ok(first.daysLeft >= 3 * 365 - 1 && first.daysLeft <= 3 * 366);
+    assert.ok(await stat(join(paths.caddyRoot, 'root.key')));
+    assert.ok(!fresh.warnings.some((w) => /Rejoin every terminal/.test(w)));
+    let flat = ctx.log.map((e) => e.join(' '));
+    assert.ok(!flat.some((l) => l.startsWith('certutil.exe -delstore')));
+
+    // Repair keeps a valid constrained root (idempotent).
+    await runInstaller({ mode: 'repair', ...pinned }, ctx);
+    assert.equal(
+        inspectRoot(await readFile(rootCrt, 'utf8')).thumbprint,
+        first.thumbprint,
+    );
+    assert.deepEqual((await readRecord(paths)).replaced, []);
+
+    // An unconstrained root (a pre-#605 backup or installation) with its
+    // intermediate and leaves: replaced, recorded, untrusted, rejoin.
+    const old = await unconstrainedRoot();
+    const oldThumb = inspectRoot(old).thumbprint;
+    await writeFile(rootCrt, old);
+    await writeFile(join(paths.caddyRoot, 'intermediate.crt'), 'x');
+    await writeFile(join(paths.caddyRoot, 'intermediate.key'), 'x');
+    const leaves = join(paths.caddyData, 'caddy', 'certificates', 'local');
+    await mkdir(join(leaves, 'localhost'), { recursive: true });
+    await writeFile(join(leaves, 'localhost', 'localhost.crt'), 'x');
+    ctx.log.length = 0;
+    const repaired = await runInstaller({ mode: 'repair', ...pinned }, ctx);
+    assert.ok(repaired.warnings.some((w) => /Rejoin every terminal/.test(w)));
+    const now = inspectRoot(await readFile(rootCrt, 'utf8'));
+    assert.equal(now.status, 'ok');
+    assert.notEqual(now.thumbprint, first.thumbprint);
+    assert.equal(existsSync(join(paths.caddyRoot, 'intermediate.crt')), false);
+    assert.equal(existsSync(join(paths.caddyRoot, 'intermediate.key')), false);
+    assert.equal(existsSync(leaves), false);
+    assert.deepEqual(
+        (await readRecord(paths)).replaced.map((r) => [r.thumbprint, r.reason]),
+        [[oldThumb, 'unconstrained']],
+    );
+    flat = ctx.log.map((e) => e.join(' '));
+    const added = flat.findIndex((l) =>
+        /^certutil\.exe -addstore -f Root .*root\.crt$/.test(l),
+    );
+    const removed = flat.indexOf(`certutil.exe -delstore Root ${oldThumb}`);
+    assert.ok(
+        added >= 0 && removed > added,
+        'trust the new, then untrust the old',
+    );
+    assert.ok(
+        flat.findIndex((l) => /^start /.test(l)) > -1 &&
+            flat.indexOf(`start ${SERVICES.proxy}`) > -1,
+    );
 });
