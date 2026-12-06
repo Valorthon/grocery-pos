@@ -71,7 +71,9 @@ sales without `-AcceptNewerSales`. A restore ends every session (#363).
 
 ### The local root CA across rollbacks (#605)
 
-Both rollbacks keep the new, name-constrained root: it sits at Caddy's own
+A rollback, with or without `--restore-backup`, **keeps the new
+constrained root**; it never restores the old one (the issue text said
+otherwise). Both rollbacks keep the new, name-constrained root: it sits at Caddy's own
 storage paths, which the previous release's `local_certs` also uses, and a
 restore onto an existing installation leaves `tls\` alone, so the main PC
 keeps working and the rejoined terminals keep trusting it. Only restoring a

@@ -195,7 +195,10 @@ thumbprint is recorded in `state\root-ca.json` first, then `root.key` and
 and Caddy's `intermediate.{crt,key}` and its local leaf certificates
 (`tls\data\caddy\certificates\local`) are deleted so it re-issues them
 under the new root. A valid root is kept (a resumed run never makes a
-second one). `app.caddy` names the files as the `pki` root, so Caddy never
+second one). **Rotation:** a repair or upgrade run within 90 days of the
+root's expiry replaces it, so every terminal must then rejoin; plan it
+like an upgrade. The current root is never removed from the Root store,
+even if it was recorded as replaced earlier (a restore brought it back). `app.caddy` names the files as the `pki` root, so Caddy never
 generates an unconstrained root of its own and refuses to start without
 them. Replacing a root that terminals trusted prints **"Rejoin every
 terminal"**: upgrade or repair the main PC, make a new terminal package,

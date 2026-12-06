@@ -150,7 +150,9 @@ network addresses only) and valid for 3 years.
    connect. The vendor runs **repair**, which makes a new limited
    certificate authority and removes the old one from this PC.
 2. **WARN, expires on a date** (within 90 days): before that date the
-   vendor runs **repair**, which makes a new one.
+   vendor runs **repair**, which makes a new one. Any repair or upgrade
+   inside those 90 days does the same, so every terminal must then rejoin
+   (step 4).
 3. **WARN, a replaced certificate is still trusted**: the vendor runs
    **repair**, which removes it.
 4. After any of these, and after every upgrade from a release made before

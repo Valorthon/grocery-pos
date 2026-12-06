@@ -26,6 +26,7 @@ import {
     loadX509,
     nameConstraintsOf,
     readRecord,
+    replacedThumbprints,
 } from './root-ca.mjs';
 
 const X509 = loadX509(new URL('../../../apps/api', import.meta.url).pathname);
@@ -278,5 +279,27 @@ test('ensureConstrainedRoot makes, keeps, records and replaces; a crash between 
         inspectRoot(await readFile(join(paths.caddyRoot, 'root.crt'), 'utf8'))
             .status,
         'ok',
+    );
+});
+
+test('a recorded root that comes back valid (a restore) is kept trusted and dropped from the record', async () => {
+    const paths = await scratch();
+    const a = await ensureConstrainedRoot(paths, { x509: X509 });
+    const crt = await readFile(join(paths.caddyRoot, 'root.crt'), 'utf8');
+    const key = await readFile(join(paths.caddyRoot, 'root.key'), 'utf8');
+    // A is replaced (its key went missing), then a restore brings A back.
+    await rm(join(paths.caddyRoot, 'root.key'));
+    await ensureConstrainedRoot(paths, { x509: X509 });
+    assert.ok((await replacedThumbprints(paths)).includes(a.thumbprint));
+    await writeFile(join(paths.caddyRoot, 'root.crt'), crt);
+    await writeFile(join(paths.caddyRoot, 'root.key'), key);
+    // Before any run, the current root is never offered for removal.
+    assert.ok(!(await replacedThumbprints(paths)).includes(a.thumbprint));
+    const kept = await ensureConstrainedRoot(paths, { x509: X509 });
+    assert.deepEqual([kept.replaced, kept.thumbprint], [false, a.thumbprint]);
+    assert.ok(
+        !(await readRecord(paths)).replaced.some(
+            (r) => r.thumbprint === a.thumbprint,
+        ),
     );
 });

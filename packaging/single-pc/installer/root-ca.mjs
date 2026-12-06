@@ -308,9 +308,27 @@ async function remember(paths, entry) {
     );
 }
 
-/** Thumbprints of replaced roots, oldest first. */
+/** Thumbprints of replaced roots, oldest first, never the current root's
+ *  (a restore may bring a recorded root back: it must stay trusted). */
 export async function replacedThumbprints(paths) {
-    return (await readRecord(paths)).replaced.map((r) => r.thumbprint);
+    const pem = await readFile(rootFiles(paths.caddyRoot).cert, 'utf8').catch(
+        () => null,
+    );
+    const current = inspectRoot(pem).thumbprint;
+    return (await readRecord(paths)).replaced
+        .map((r) => r.thumbprint)
+        .filter((t) => t !== current);
+}
+
+/** Drops a thumbprint from the record (the root is in use again). */
+async function forget(paths, thumbprint) {
+    const record = await readRecord(paths);
+    const kept = record.replaced.filter((r) => r.thumbprint !== thumbprint);
+    if (kept.length === record.replaced.length) return;
+    await writeAtomic(
+        recordPath(paths),
+        JSON.stringify({ replaced: kept }, null, 2) + '\n',
+    );
 }
 
 /**
@@ -330,13 +348,15 @@ export async function ensureConstrainedRoot(
     const pem = await readFile(files.cert, 'utf8').catch(() => null);
     const keyPem = await readFile(files.key, 'utf8').catch(() => null);
     const found = inspectRoot(pem, now);
-    if (found.status === 'ok' && keyPem && keyMatches(pem, keyPem))
+    if (found.status === 'ok' && keyPem && keyMatches(pem, keyPem)) {
+        await forget(paths, found.thumbprint);
         return {
             replaced: false,
             reason: 'ok',
             thumbprint: found.thumbprint,
             notAfter: found.notAfter,
         };
+    }
     const reason =
         found.status === 'ok'
             ? keyPem
