@@ -37,6 +37,27 @@ export const TERMINAL_PACKAGE_SHORTCUT_NAME = 'Make terminal package.lnk';
 /** On the main PC: renews the local root CA on demand (#607). */
 export const RENEW_CA_SHORTCUT_NAME = 'Renew local certificate.lnk';
 export const HELP_SHORTCUT_NAME = `${PRODUCT} help.lnk`;
+/**
+ * Shortcut icons (#610): original artwork in installer/icons (SVG source +
+ * generated multi-size .ico, scripts/generate-icons.mjs), shipped in the
+ * release under tools/installer/icons. One per shortcut, none shared.
+ */
+export const SHORTCUT_ICONS = Object.freeze({
+    app: 'grocery-pos.ico',
+    backup: 'back-up-to-usb.ico',
+    check: 'check-grocery-pos.ico',
+    terminalPackage: 'make-terminal-package.ico',
+    renewCa: 'renew-local-certificate.ico',
+    help: 'grocery-pos-help.ico',
+    ownerGuide: 'owner-guide.ico',
+    rejoin: 'rejoin-grocery-pos.ico',
+});
+
+/** The release path of a shortcut icon. */
+export function shortcutIcon(release, key) {
+    return join(release, 'tools', 'installer', 'icons', SHORTCUT_ICONS[key]);
+}
+
 /** The owner's handover guide (owner decision on #366). */
 export const OWNER_GUIDE_SHORTCUT_NAME = `${PRODUCT} owner guide.lnk`;
 /** Releases kept by repair: the current one and the newest other one. */
@@ -901,7 +922,7 @@ export function shortcutSpec(release) {
         arguments: launch.args.map(quote).join(' '),
         workingDirectory: release,
         description: `Open ${PRODUCT} in Google Chrome`,
-        icon: join(release, 'client', 'favicon.ico'),
+        icon: shortcutIcon(release, 'app'),
     };
 }
 
@@ -920,7 +941,7 @@ export function backupShortcutSpec(paths, release) {
         arguments: run.args.map(quote).join(' '),
         workingDirectory: release,
         description: `Back up ${PRODUCT} to a USB drive`,
-        icon: join(release, 'client', 'favicon.ico'),
+        icon: shortcutIcon(release, 'backup'),
     };
 }
 
@@ -940,7 +961,7 @@ export function checkShortcutSpec(paths, release) {
         arguments: run.args.map(quote).join(' '),
         workingDirectory: release,
         description: `Check ${PRODUCT} and show what to do`,
-        icon: join(release, 'client', 'favicon.ico'),
+        icon: shortcutIcon(release, 'check'),
     };
 }
 
@@ -958,7 +979,7 @@ export function terminalPackageShortcutSpec(paths, release) {
         arguments: run.args.map(quote).join(' '),
         workingDirectory: release,
         description: `Make the package that joins a LAN terminal to ${PRODUCT}`,
-        icon: join(release, 'client', 'favicon.ico'),
+        icon: shortcutIcon(release, 'terminalPackage'),
     };
 }
 
@@ -977,7 +998,7 @@ export function renewCaShortcutSpec(paths, release) {
         arguments: run.args.map(quote).join(' '),
         workingDirectory: release,
         description: `Renew the local certificate of ${PRODUCT}`,
-        icon: join(release, 'client', 'favicon.ico'),
+        icon: shortcutIcon(release, 'renewCa'),
     };
 }
 
@@ -988,7 +1009,7 @@ export function helpShortcutSpec(release) {
         arguments: quote(join(release, 'help', 'RECOVERY.md')),
         workingDirectory: release,
         description: `${PRODUCT}: what to do when something goes wrong`,
-        icon: join(release, 'client', 'favicon.ico'),
+        icon: shortcutIcon(release, 'help'),
     };
 }
 
@@ -999,7 +1020,7 @@ export function ownerGuideShortcutSpec(release) {
         arguments: quote(join(release, 'help', 'HANDOVER.md')),
         workingDirectory: release,
         description: `${PRODUCT}: owner guide`,
-        icon: join(release, 'client', 'favicon.ico'),
+        icon: shortcutIcon(release, 'ownerGuide'),
     };
 }
 

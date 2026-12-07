@@ -197,6 +197,7 @@ foreach ($link in $shortcuts) {
     $shortcut.TargetPath = $chrome
     $shortcut.Arguments = '--profile-directory=Default --new-window ' + $url
     $shortcut.Description = 'Open Grocery POS in Google Chrome'
+    $shortcut.IconLocation = (Join-Path $here 'grocery-pos.ico') + ',0'
     $shortcut.Save()
 }
 
@@ -212,6 +213,7 @@ foreach ($link in $rejoinShortcuts) {
     $shortcut.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $PSCommandPath + '" -Mode rejoin -Pause'
     $shortcut.WorkingDirectory = $here
     $shortcut.Description = 'Rejoin the Grocery POS main PC with the terminal package in ' + $here
+    $shortcut.IconLocation = (Join-Path $here 'rejoin-grocery-pos.ico') + ',0'
     $shortcut.Save()
     $bytes = [IO.File]::ReadAllBytes($link)
     $bytes[0x15] = $bytes[0x15] -bor 0x20
