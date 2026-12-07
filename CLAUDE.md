@@ -1614,6 +1614,16 @@ evidence in `docs/DEPENDENCY_AUDIT.md`).
   (`NAME_CONSTRAINTS_HEX`, embedded in the script). Join/rejoin make a
   "Rejoin Grocery POS" shortcut (run as administrator, `-Mode rejoin
 -Pause` from the package folder); leave removes it.
+- "Renew local certificate" (#607, owner decision 2026-12-07; common
+  Start menu, elevated `RenewCertificate.ps1` running
+  `installer/renew-ca.mjs renew`) makes a new root every run (`ensureConstrainedRoot` `force`,
+  reason `renewed`). A still-valid root (ok, key matching) first asks,
+  naming its expiry (exit 4 without `--confirm`; No changes nothing);
+  others renew at once. Refuses, unchanged, on an open shift or active
+  lease (checked, proxies stopped, checked again), then trusts the new
+  root, untrusts replaced ones by thumbprint, restarts `GroceryPOS-Proxy`
+  (+ `-ProxyLan`) and prints next steps. Uninstall removes it; diagnostics
+  and RECOVERY.md name it (repair stays the fallback).
 - Diagnostics `caCertificate` (root.crt only): ok; warn within 90 days of
   expiry or when a recorded old root is still in the Root store; fail when
   missing/expired/not a CA/unconstrained/other constraints; unreadable or

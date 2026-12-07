@@ -34,6 +34,8 @@ export const BACKUP_SHORTCUT_NAME = 'Back up to USB drive.lnk';
 export const CHECK_SHORTCUT_NAME = `Check ${PRODUCT}.lnk`;
 /** On the main PC: writes the LAN terminal package (#397). */
 export const TERMINAL_PACKAGE_SHORTCUT_NAME = 'Make terminal package.lnk';
+/** On the main PC: renews the local root CA on demand (#607). */
+export const RENEW_CA_SHORTCUT_NAME = 'Renew local certificate.lnk';
 export const HELP_SHORTCUT_NAME = `${PRODUCT} help.lnk`;
 /** The owner's handover guide (owner decision on #366). */
 export const OWNER_GUIDE_SHORTCUT_NAME = `${PRODUCT} owner guide.lnk`;
@@ -115,6 +117,8 @@ export function locations(env) {
         terminalPackageShortcuts: [
             startMenu(programData, TERMINAL_PACKAGE_SHORTCUT_NAME),
         ],
+        // Common Start menu only, beside it (#607): rarely used.
+        renewCaShortcuts: [startMenu(programData, RENEW_CA_SHORTCUT_NAME)],
         // The guide: common Start menu only (owner decision 2026-11-15).
         helpShortcuts: [startMenu(programData, HELP_SHORTCUT_NAME)],
         // Next to it, common Start menu only (owner decision, #366).
@@ -142,6 +146,7 @@ export function allShortcuts(loc) {
         ...loc.backupShortcuts,
         ...loc.checkShortcuts,
         ...loc.terminalPackageShortcuts,
+        ...loc.renewCaShortcuts,
         ...loc.helpShortcuts,
         ...loc.ownerGuideShortcuts,
     ];
@@ -953,6 +958,25 @@ export function terminalPackageShortcutSpec(paths, release) {
         arguments: run.args.map(quote).join(' '),
         workingDirectory: release,
         description: `Make the package that joins a LAN terminal to ${PRODUCT}`,
+        icon: join(release, 'client', 'favicon.ico'),
+    };
+}
+
+/**
+ * "Renew local certificate": RenewCertificate.ps1 asks for elevation, asks
+ * the owner to confirm when the root is still valid, and runs `renew-ca.mjs
+ * renew` (#607).
+ */
+export function renewCaShortcutSpec(paths, release) {
+    const run = powershellFile(
+        join(release, 'tools', 'installer', 'RenewCertificate.ps1'),
+        ['-DataRoot', paths.root, '-Release', release],
+    );
+    return {
+        target: run.file,
+        arguments: run.args.map(quote).join(' '),
+        workingDirectory: release,
+        description: `Renew the local certificate of ${PRODUCT}`,
         icon: join(release, 'client', 'favicon.ico'),
     };
 }
