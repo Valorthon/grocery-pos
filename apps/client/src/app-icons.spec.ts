@@ -52,4 +52,20 @@ describe('app icons', () => {
             }
         }
     });
+
+    it('the offline shell precaches every icon file', () => {
+        const config = readFileSync(
+            resolve(__dirname, '..', 'vite.config.ts'),
+            'utf8',
+        );
+        for (const file of [
+            '/favicon.svg',
+            '/favicon.ico',
+            '/apple-touch-icon.png',
+            '/icon-192.png',
+            '/icon-512.png',
+            '/icon-maskable-512.png',
+        ])
+            expect(config).toContain(`'${file}'`);
+    });
 });

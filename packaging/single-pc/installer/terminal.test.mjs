@@ -356,7 +356,19 @@ test('package writes the public root, info, script and readme from the stored LA
     // #610: both terminal shortcuts carry their icon from the package.
     assert.match(
         script,
-        /\$shortcut\.IconLocation = \(Join-Path \$here 'grocery-pos\.ico'\) \+ ',0'/,
+        /\$appIcon = Join-Path \$stateDir 'grocery-pos\.ico'[\s\S]*Remove-Item -LiteralPath \$appIcon[\s\S]*Copy-Item -LiteralPath \$packageIcon -Destination \$appIcon[\s\S]*\$shortcut\.IconLocation = \$appIcon \+ ',0'/,
+    );
+    assert.match(script, /\$info\.iconSha256\.PSObject\.Properties/);
+    assert.deepEqual(
+        info.iconSha256,
+        Object.fromEntries(
+            await Promise.all(
+                ['grocery-pos.ico', 'rejoin-grocery-pos.ico'].map(async (f) => [
+                    f,
+                    sha(await readFile(join(dir, f))),
+                ]),
+            ),
+        ),
     );
     assert.match(
         script,

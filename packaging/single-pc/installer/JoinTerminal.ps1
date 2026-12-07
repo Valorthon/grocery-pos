@@ -65,6 +65,9 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 $here = Split-Path -Parent $PSCommandPath
 $stateDir = Join-Path $env:ProgramData 'Valorthon\GroceryPOS-Terminal'
 $stateFile = Join-Path $stateDir 'terminal.json'
+# The app icon is kept here (#610), so the shortcut keeps it once the
+# package folder or USB drive is gone.
+$appIcon = Join-Path $stateDir 'grocery-pos.ico'
 $shortcuts = @(
     (Join-Path $env:PUBLIC 'Desktop\Grocery POS.lnk'),
     (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Grocery POS.lnk')
@@ -99,6 +102,7 @@ if ($Mode -eq 'leave') {
     Remove-Root $recorded.thumbprint
     foreach ($link in ($shortcuts + $rejoinShortcuts)) { Remove-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue }
     Remove-Item -LiteralPath $stateFile -Force
+    Remove-Item -LiteralPath $appIcon -Force -ErrorAction SilentlyContinue
     Write-Host 'Done. This terminal no longer trusts the main PC and its Grocery POS shortcuts are gone.'
     Exit-Script 0
 }
@@ -123,6 +127,17 @@ if (-not $infoOk) { Stop-Refused 'terminal.json is not valid.' }
 $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $rootFile).Hash.ToLowerInvariant()
 if ($actual -ne $info.rootSha256) {
     Stop-Refused 'root.crt does not match this package (SHA-256 differs). Make a new terminal package on the main PC.'
+}
+# The shortcut icons (#610), when terminal.json lists them (older
+# packages have none), must be the ones the package was made with.
+if ($info.iconSha256) {
+    foreach ($entry in $info.iconSha256.PSObject.Properties) {
+        $iconFile = Join-Path $here $entry.Name
+        if ($entry.Name -notmatch '^[a-z-]+\.ico$' -or -not (Test-Path -LiteralPath $iconFile) -or
+            (Get-FileHash -Algorithm SHA256 -LiteralPath $iconFile).Hash.ToLowerInvariant() -ne $entry.Value) {
+            Stop-Refused ($entry.Name + ' does not match this package (SHA-256 differs). Make a new terminal package on the main PC.')
+        }
+    }
 }
 # The file itself must be the CA certificate terminal.json names; the
 # thumbprint recorded is the certificate's own.
@@ -164,6 +179,8 @@ if ($LASTEXITCODE -ne 0) { Stop-Failed 'Could not add the Grocery POS certificat
 New-Item -ItemType Directory -Force -Path $stateDir | Out-Null
 @{ thumbprint = $thumbprint; serverUrl = $info.serverUrl } |
     ConvertTo-Json | Set-Content -LiteralPath $stateFile -Encoding UTF8
+$packageIcon = Join-Path $here 'grocery-pos.ico'
+if (Test-Path -LiteralPath $packageIcon) { Copy-Item -LiteralPath $packageIcon -Destination $appIcon -Force }
 
 # Windows time from the main PC (it serves NTP since #398). w32time is
 # trigger-start on workgroup PCs, so it starts automatically from now on,
@@ -197,7 +214,7 @@ foreach ($link in $shortcuts) {
     $shortcut.TargetPath = $chrome
     $shortcut.Arguments = '--profile-directory=Default --new-window ' + $url
     $shortcut.Description = 'Open Grocery POS in Google Chrome'
-    $shortcut.IconLocation = (Join-Path $here 'grocery-pos.ico') + ',0'
+    $shortcut.IconLocation = $appIcon + ',0'
     $shortcut.Save()
 }
 

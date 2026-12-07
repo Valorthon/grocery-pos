@@ -331,6 +331,14 @@ export async function writePackage({ dataRoot, to, lanIp, scriptDir }) {
         );
     });
     const info = terminalInfo(lanIp, rootBytes);
+    // #610: JoinTerminal.ps1 checks the icons like root.crt.
+    const icons = [PACKAGE_FILES.appIcon, PACKAGE_FILES.rejoinIcon];
+    const iconBytes = await Promise.all(
+        icons.map((icon) => readFile(join(scriptDir, 'icons', icon))),
+    );
+    info.iconSha256 = Object.fromEntries(
+        icons.map((icon, i) => [icon, sha256(iconBytes[i])]),
+    );
     const dir = join(resolve(to), `GroceryPOS-terminal-${info.lanIp}`);
     const partial = `${dir}.partial`;
     await rm(partial, { recursive: true, force: true });
@@ -344,8 +352,8 @@ export async function writePackage({ dataRoot, to, lanIp, scriptDir }) {
         join(scriptDir, PACKAGE_FILES.script),
         join(partial, PACKAGE_FILES.script),
     );
-    for (const icon of [PACKAGE_FILES.appIcon, PACKAGE_FILES.rejoinIcon])
-        await cp(join(scriptDir, 'icons', icon), join(partial, icon));
+    for (const [i, icon] of icons.entries())
+        await writeFile(join(partial, icon), iconBytes[i]);
     await writeFile(join(partial, PACKAGE_FILES.readme), readmeText(info));
     await rm(dir, { recursive: true, force: true });
     await rename(partial, dir);
