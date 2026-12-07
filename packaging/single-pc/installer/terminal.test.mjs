@@ -327,6 +327,19 @@ test('package writes the public root, info, script and readme from the stored LA
         /never clear the browsing or site data for\r\nhttps:\/\//,
     );
     assert.match(readme, /Ctrl\+Shift\+Delete/);
+    // #608: an expired main-PC root shows on every terminal at once.
+    assert.match(
+        readme,
+        /every terminal shows "Your connection is not private"/,
+    );
+    assert.match(
+        readme,
+        /run "Check Grocery POS", then "Renew local certificate"/,
+    );
+    assert.match(
+        readme,
+        /ask the vendor for a repair\), make a new terminal package/,
+    );
     const script = await readFile(join(here, 'JoinTerminal.ps1'), 'utf8');
     assert.match(
         script,
