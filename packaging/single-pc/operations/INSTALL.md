@@ -91,6 +91,8 @@ Most stores run Windows 10 Home. Before installing:
    every line should be OK (Backups may say no backup yet).
 5. Double-click **Grocery POS**. Chrome opens `https://localhost:1443` with
    no certificate warning. Never click through a warning; run repair instead.
+6. Other tills (LAN terminals) or an admin phone: see
+   [LAN-TERMINALS.md](LAN-TERMINALS.md) (fixed LAN address, `-LanIp`, joining).
 
 ## Handing over the first administrator
 
