@@ -60,8 +60,8 @@ node packaging/single-pc/installer/bundle.mjs --out <new folder> [--cache <dir>]
    Native addons
    must be Windows x64 prebuilds (argon2); other platforms' prebuilds are
    removed.
-4. The packaging scripts (no tests), `Caddyfile`, `help\RECOVERY.md`,
-   `help\HANDOVER.md` (the owner guide, #366), `notices\COMPONENTS.md`
+4. The packaging scripts (no tests), `Caddyfile`, the local HTML help `help\`
+   (#614: `index.html`, one page per guide, `help.css`; built by `help-build.mjs` with the pinned `marked`), `notices\COMPONENTS.md`
    (versions, licenses, sources, archive hashes, the MongoDB SSPL source
    location), `api-dependencies.json`, `client-dependencies.json` and
    `VERSION.json` are added.
@@ -233,10 +233,11 @@ Shortcuts "Check Grocery POS" (Public Desktop + common Start menu,
 `CheckHealth.ps1`: elevation prompt, partial check if declined, the
 plain-language result, "Open help" and "Save support file…") and
 "Grocery POS help" (common Start menu, the release's
-`help\RECOVERY.md` in Notepad) are created with the others (owner
+`help\index.html` straight from disk in Chrome via `OpenHelp.ps1`, else the
+default browser, #614) are created with the others (owner
 decisions 2026-11-15, see [../diagnostics/](../diagnostics/README.md)).
-"Grocery POS owner guide" (common Start menu, next to the help entry,
-the release's `help\HANDOVER.md` in Notepad; owner decision, #366). 11. **Shortcut** "Grocery POS" on the Public Desktop and the common Start
+Install and repair (so upgrades too) delete the former "Grocery POS owner
+guide" shortcut (#614). 11. **Shortcut** "Grocery POS" on the Public Desktop and the common Start
 menu: hidden `powershell.exe -File Launch.ps1`, which polls
 `https://localhost:1443/v1/health/ready` (TLS 1.2, up to 180 s) and only
 then opens Chrome (`App Paths\chrome.exe`) with `--new-window`; otherwise

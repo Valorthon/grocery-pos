@@ -1719,9 +1719,7 @@ evidence in `docs/DEPENDENCY_AUDIT.md`).
   `GroceryPOS-support-<time>.json` (check report + last 200 redacted lines per
   log; cookies, secrets, tokens, connection strings, e-mails, user names,
   quoted text and IPs removed; no DB contents, sales or secrets) where the
-  owner chooses, never inside the data root, never uploaded. RECOVERY.md
-  ships as `release\help\RECOVERY.md` with a "Grocery POS help" Start menu
-  entry. The installer's `\GroceryPOS\Nightly log rotation` task (SYSTEM,
+  owner chooses, never inside the data root, never uploaded. The installer's `\GroceryPOS\Nightly log rotation` task (SYSTEM,
   backup time + 30 min) runs `rotate-logs` (keeps 5 rotated mongod logs).
 - LAN terminals (#399): `lanNetwork` checks the LAN IP is still on an
   adapter, its network is Private, the `GroceryPOS-LAN-HTTPS` rule is on and
@@ -1741,6 +1739,22 @@ evidence in `docs/DEPENDENCY_AUDIT.md`).
   when unelevated, with start-it/Repair steps); `diagnose` reads service states once
   per run; `app.caddy` sets `servers { protocols h1 h2 }` for both sites
   (no HTTP/3 on UDP 1443; the firewall rule is TCP only).
+
+**Single-PC local help** (#614, owner decisions 2026-12-07)
+
+- `bundle.mjs` turns HANDOVER, RECOVERY, MAINTENANCE, LAN-TERMINALS,
+  REPLACEMENT-PC and INSTALL (`help-build.mjs` `GUIDES`, that order) into
+  static pages in `release\help\` plus `index.html` and `help.css`, with
+  the pinned root dev dependency `marked` (imported only while building).
+  No JS, fonts or outside links; links to other guides become their pages,
+  other links plain text, raw HTML text; one slug rule; LF input, no
+  dates/paths (byte-identical builds, `help.test.mjs`). The files are in
+  `REQUIRED_RELEASE_FILES` and the manifest.
+- "Grocery POS help" (Start menu) runs `OpenHelp.ps1`: `help\index.html`
+  from disk in Chrome (App Paths, as `Launch.ps1`), else the default
+  browser; Check's "Open help" opens `RECOVERY.html` the same way. The
+  "Grocery POS owner guide" shortcut is gone; install/repair (so upgrade)
+  delete it (`obsoleteShortcuts`). Shipped guides carry no issue numbers.
 
 **Single-PC upgrades** (#364, `packaging/single-pc/upgrade/`)
 

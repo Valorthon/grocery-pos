@@ -49,7 +49,6 @@ export const SHORTCUT_ICONS = Object.freeze({
     terminalPackage: 'make-terminal-package.ico',
     renewCa: 'renew-local-certificate.ico',
     help: 'grocery-pos-help.ico',
-    ownerGuide: 'owner-guide.ico',
     rejoin: 'rejoin-grocery-pos.ico',
 });
 
@@ -58,7 +57,10 @@ export function shortcutIcon(release, key) {
     return join(release, 'tools', 'installer', 'icons', SHORTCUT_ICONS[key]);
 }
 
-/** The owner's handover guide (owner decision on #366). */
+/**
+ * The former owner guide shortcut (#366): the help contents page covers it
+ * now (#614), so install, repair and upgrade delete it.
+ */
 export const OWNER_GUIDE_SHORTCUT_NAME = `${PRODUCT} owner guide.lnk`;
 /** Releases kept by repair: the current one and the newest other one. */
 export const KEEP_RELEASES = 2;
@@ -142,10 +144,8 @@ export function locations(env) {
         renewCaShortcuts: [startMenu(programData, RENEW_CA_SHORTCUT_NAME)],
         // The guide: common Start menu only (owner decision 2026-11-15).
         helpShortcuts: [startMenu(programData, HELP_SHORTCUT_NAME)],
-        // Next to it, common Start menu only (owner decision, #366).
-        ownerGuideShortcuts: [
-            startMenu(programData, OWNER_GUIDE_SHORTCUT_NAME),
-        ],
+        // Shortcuts of older releases, deleted by install/repair (#614).
+        obsoleteShortcuts: [startMenu(programData, OWNER_GUIDE_SHORTCUT_NAME)],
     };
 }
 
@@ -169,7 +169,7 @@ export function allShortcuts(loc) {
         ...loc.terminalPackageShortcuts,
         ...loc.renewCaShortcuts,
         ...loc.helpShortcuts,
-        ...loc.ownerGuideShortcuts,
+        ...loc.obsoleteShortcuts,
     ];
 }
 
@@ -1002,25 +1002,21 @@ export function renewCaShortcutSpec(paths, release) {
     };
 }
 
-/** "Grocery POS help": the recovery guide in Notepad (plain text). */
+/**
+ * "Grocery POS help": the local HTML help contents page in Chrome, straight
+ * from disk (#614), so it opens while the services are down.
+ */
 export function helpShortcutSpec(release) {
+    const run = powershellFile(
+        join(release, 'tools', 'installer', 'OpenHelp.ps1'),
+        ['-Release', release],
+    );
     return {
-        target: 'notepad.exe',
-        arguments: quote(join(release, 'help', 'RECOVERY.md')),
+        target: run.file,
+        arguments: run.args.map(quote).join(' '),
         workingDirectory: release,
-        description: `${PRODUCT}: what to do when something goes wrong`,
+        description: `${PRODUCT}: guides and what to do when something goes wrong`,
         icon: shortcutIcon(release, 'help'),
-    };
-}
-
-/** "Grocery POS owner guide": the handover guide in Notepad (#366). */
-export function ownerGuideShortcutSpec(release) {
-    return {
-        target: 'notepad.exe',
-        arguments: quote(join(release, 'help', 'HANDOVER.md')),
-        workingDirectory: release,
-        description: `${PRODUCT}: owner guide`,
-        icon: shortcutIcon(release, 'ownerGuide'),
     };
 }
 

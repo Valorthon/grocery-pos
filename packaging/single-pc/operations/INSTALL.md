@@ -1,12 +1,12 @@
 # Vendor installation guide (single-PC edition)
 
-For the vendor who installs Grocery POS on a store PC (owner decision #357:
-the vendor installs, the store owner keeps the credentials). The details of
-each step are in [../installer/README.md](../installer/README.md); this guide
+For the vendor who installs Grocery POS on a store PC (the
+vendor installs, the store owner keeps the credentials). The details of
+each step are in [the installer README](../installer/README.md); this guide
 is the order to do them in.
 
 **Status:** not yet performed on Windows 10 or 11. The first run is RUNBOOK B1
-([../acceptance/RUNBOOK.md](../acceptance/RUNBOOK.md)); fix this guide where
+([the acceptance runbook](../acceptance/RUNBOOK.md)); fix this guide where
 it differs from what you see (B15).
 
 ## Before the visit
@@ -92,7 +92,7 @@ Most stores run Windows 10 Home. Before installing:
 5. Double-click **Grocery POS**. Chrome opens `https://localhost:1443` with
    no certificate warning. Never click through a warning; run repair instead.
 6. Other tills (LAN terminals) or an admin phone: see
-   [LAN-TERMINALS.md](LAN-TERMINALS.md) (fixed LAN address, `-LanIp`, joining).
+   [the LAN terminals guide](LAN-TERMINALS.md) (fixed LAN address, `-LanIp`, joining).
 
 ## Handing over the first administrator
 
@@ -108,8 +108,8 @@ Most stores run Windows 10 Home. Before installing:
     powershell -ExecutionPolicy Bypass -File .\Install.ps1 -ManifestSha256 <hash> -Mode handover-done
     ```
 
-4. Walk the owner through [HANDOVER.md](HANDOVER.md) (it is also on the PC
-   in the Start menu as **Grocery POS owner guide**).
+4. Walk the owner through [the owner handover guide](HANDOVER.md) (it is also on the PC
+   in **Grocery POS help** in the Start menu).
 5. Make the first backup and USB export together ("Back up to USB drive").
    Tell the owner the drive holds the store's keys (database passwords,
    sign-in secret, the local HTTPS root key): keep it locked away like a key,
@@ -126,5 +126,5 @@ Most stores run Windows 10 Home. Before installing:
 - Reinstall over kept data: `-Mode install` again; the existing
   administrator and data are used.
 
-Upgrades are in [MAINTENANCE.md](MAINTENANCE.md); a new PC in
-[REPLACEMENT-PC.md](REPLACEMENT-PC.md).
+Upgrades are in [the maintenance guide](MAINTENANCE.md); a new PC in
+[the replacement-PC guide](REPLACEMENT-PC.md).
