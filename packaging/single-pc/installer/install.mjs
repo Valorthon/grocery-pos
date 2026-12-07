@@ -88,7 +88,6 @@ import {
     helpShortcutSpec,
     installerLogName,
     resumeCommand,
-    ownerGuideShortcutSpec,
     allShortcuts,
     serviceSteps,
     backupShortcutSpec,
@@ -774,10 +773,9 @@ async function installOrRepair(options, ctx, log) {
             renewCaShortcutSpec(paths, release),
         );
         await ctx.createShortcuts(loc.helpShortcuts, helpShortcutSpec(release));
-        await ctx.createShortcuts(
-            loc.ownerGuideShortcuts,
-            ownerGuideShortcutSpec(release),
-        );
+        // The owner guide shortcut of older releases (#614).
+        for (const path of loc.obsoleteShortcuts)
+            await rm(path, { force: true });
         await done('shortcut');
 
         // Disk use stays bounded: keep this release and the newest other.

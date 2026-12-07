@@ -646,8 +646,9 @@ Steps: "Check Grocery POS": accept elevation (full check), decline it
 (partial check that says what it could not see); "Save support file…" to a
 USB stick; "Grocery POS help" opens the guide; repeat as a standard user.
 
-Also open **Grocery POS owner guide** (Start menu, next to the help
-entry): Notepad shows `help\HANDOVER.md`; uninstall removes the entry.
+**Grocery POS help** opens the contents page (`help\index.html`) in Chrome
+with the services stopped too; links between guides work; no **Grocery
+POS owner guide** entry remains after an upgrade (#614).
 
 Expected: as diagnostics README; the support file holds no sales data,
 passwords or names; a brief console flash is a known gap.

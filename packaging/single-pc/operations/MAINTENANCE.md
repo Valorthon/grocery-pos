@@ -1,10 +1,10 @@
 # Maintenance and upgrade procedure (single-PC edition)
 
 For the vendor during the agreed maintenance period, and for the owner's
-daily routine. Upgrades are manual and offline (owner decisions #357: no
+daily routine. Upgrades are manual and offline (no
 automatic updates; all shifts closed and pending receipts synchronized
 first; a 30-minute maintenance window target). Tool details:
-[../upgrade/README.md](../upgrade/README.md).
+[the upgrade README](../upgrade/README.md).
 
 **Status:** not yet performed on Windows 10 or 11 (RUNBOOK B8–B10, C7). The
 30-minute target has not been measured on a realistic database.
@@ -38,7 +38,7 @@ Book the window with the owner (outside opening hours). Then, in order:
    Backups OK (the upgrade refuses otherwise and also takes its own
    pre-upgrade backup).
 5. **Close every Grocery POS tab in Chrome** on the PC and on every LAN
-   terminal (#399), after each terminal shows no pending offline cash.
+   terminal, after each terminal shows no pending offline cash.
 6. Note the time: the window starts now.
 
 ## Upgrade

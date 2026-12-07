@@ -1,12 +1,12 @@
 # Vendor installation guide (single-PC edition)
 
-For the vendor who installs Grocery POS on a store PC (owner decision #357:
-the vendor installs, the store owner keeps the credentials). The details of
-each step are in [../installer/README.md](../installer/README.md); this guide
+For the vendor who installs Grocery POS on a store PC (the
+vendor installs, the store owner keeps the credentials). The details of
+each step are in [the installer README](../installer/README.md); this guide
 is the order to do them in.
 
 **Status:** not yet performed on Windows 10 or 11. The first run is RUNBOOK B1
-([../acceptance/RUNBOOK.md](../acceptance/RUNBOOK.md)); fix this guide where
+([the acceptance runbook](../acceptance/RUNBOOK.md)); fix this guide where
 it differs from what you see (B15).
 
 ## Before the visit
@@ -109,7 +109,7 @@ Most stores run Windows 10 Home. Before installing:
     ```
 
 4. Walk the owner through [HANDOVER.md](HANDOVER.md) (it is also on the PC
-   in the Start menu as **Grocery POS owner guide**).
+   in **Grocery POS help** in the Start menu).
 5. Make the first backup and USB export together ("Back up to USB drive").
    Tell the owner the drive holds the store's keys (database passwords,
    sign-in secret, the local HTTPS root key): keep it locked away like a key,

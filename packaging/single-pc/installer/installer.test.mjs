@@ -70,7 +70,6 @@ import {
     terminalPackageShortcutSpec,
     renewCaShortcutSpec,
     helpShortcutSpec,
-    ownerGuideShortcutSpec,
     logRotationTaskXml,
     releasesToPrune,
     backupTaskXml,
@@ -850,7 +849,10 @@ test('install, repair, uninstall and reinstall keep data, secrets and the releas
     );
     assert.equal(state.complete, true);
     assert.equal(state.adminUsername, 'owner');
-    for (const path of allShortcuts(where)) assert.ok(await stat(path));
+    for (const path of allShortcuts(where))
+        if (where.obsoleteShortcuts.includes(path))
+            assert.equal(existsSync(path), false, path);
+        else assert.ok(await stat(path));
     assert.equal(await classifyDataRoot(where.dataRoot), 'ours');
 
     // Install again is refused (services exist); repair stops in reverse
@@ -863,7 +865,11 @@ test('install, repair, uninstall and reinstall keep data, secrets and the releas
         /use repair/,
     );
     ctx.log.length = 0;
+    // An older release's owner guide shortcut is deleted by repair (#614);
+    // upgrade's switch runs the same repair.
+    await writeFile(where.obsoleteShortcuts[0], 'lnk');
     await runInstaller({ mode: 'repair', ...pinned }, ctx);
+    assert.equal(existsSync(where.obsoleteShortcuts[0]), false);
     assert.deepEqual(
         ctx.log.filter((e) => e[0] === 'stop').map((e) => e[1]),
         [SERVICES.proxy, SERVICES.api, SERVICES.mongo],
@@ -1615,20 +1621,30 @@ test('"Check Grocery POS" and "Grocery POS help" shortcuts (owner decisions 2026
         loc.shortcuts.map((p) => p.split('/').slice(0, -1).join('/')),
     );
     const help = helpShortcutSpec('/r');
-    assert.equal(help.target, 'notepad.exe');
-    assert.equal(help.arguments, '/r/help/RECOVERY.md');
+    // #614: the HTML contents page in Chrome via OpenHelp.ps1, from disk.
+    assert.equal(help.target, 'powershell.exe');
+    assert.match(help.arguments, /OpenHelp\.ps1 -Release \/r$/);
+    assert.ok(REQUIRED_RELEASE_FILES.includes('tools/installer/OpenHelp.ps1'));
+    assert.ok(REQUIRED_RELEASE_FILES.includes('help/index.html'));
+    const opener = await readFile(
+        join(new URL('.', import.meta.url).pathname, 'OpenHelp.ps1'),
+        'utf8',
+    );
+    assert.match(opener, /\$Page = 'index\.html'/);
+    assert.match(opener, /App Paths\\chrome\.exe/);
+    assert.match(opener, /Start-Process -FilePath \$index/);
+    assert.doesNotMatch(opener, /https?:|1443/);
     // Start menu only.
     assert.equal(loc.helpShortcuts.length, 1);
     assert.match(
         loc.helpShortcuts[0],
         /Start Menu\/Programs\/Grocery POS help\.lnk$/,
     );
-    const guide = ownerGuideShortcutSpec('/r');
-    assert.equal(guide.target, 'notepad.exe');
-    assert.equal(guide.arguments, '/r/help/HANDOVER.md');
-    assert.equal(loc.ownerGuideShortcuts.length, 1);
+    // #614: the owner guide shortcut is gone; install/repair delete it.
+    assert.equal(loc.ownerGuideShortcuts, undefined);
+    assert.equal(loc.obsoleteShortcuts.length, 1);
     assert.match(
-        loc.ownerGuideShortcuts[0],
+        loc.obsoleteShortcuts[0],
         /Start Menu\/Programs\/Grocery POS owner guide\.lnk$/,
     );
     assert.equal(allShortcuts(loc).length, 10);
@@ -1645,7 +1661,9 @@ test('"Check Grocery POS" and "Grocery POS help" shortcuts (owner decisions 2026
     assert.match(ps, /'check', '--data-root'/);
     assert.match(ps, /'export', '--data-root'/);
     assert.match(ps, /FolderBrowserDialog/);
-    assert.match(ps, /help\\RECOVERY\.md/);
+    assert.match(ps, /OpenHelp\.ps1/);
+    assert.match(ps, /'-Page', 'RECOVERY\.html'/);
+    assert.doesNotMatch(ps, /notepad|RECOVERY\.md/);
 });
 
 test('nightly log rotation runs as SYSTEM right after the backup and only rotates logs', () => {
@@ -2219,7 +2237,6 @@ test('every shortcut has its own multi-size icon in the release (#610)', async (
         terminalPackageShortcutSpec(paths, '/r'),
         renewCaShortcutSpec(paths, '/r'),
         helpShortcutSpec('/r'),
-        ownerGuideShortcutSpec('/r'),
     ];
     const icons = specs.map((s) => s.icon);
     assert.equal(new Set(icons).size, icons.length, 'no two share an icon');

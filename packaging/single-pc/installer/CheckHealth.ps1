@@ -41,7 +41,7 @@ if (-not $NoElevation -and -not $principal.IsInRole([Security.Principal.WindowsB
 
 $node = Join-Path $Release 'node\node.exe'
 $script = Join-Path $Release 'tools\diagnostics\diagnose.mjs'
-$guide = Join-Path $Release 'help\RECOVERY.md'
+$opener = Join-Path $Release 'tools\installer\OpenHelp.ps1'
 
 function Invoke-Diagnose([string[]]$Arguments) {
     $out = [System.IO.Path]::GetTempFileName()
@@ -84,7 +84,8 @@ $help = New-Object System.Windows.Forms.Button
 $help.Text = 'Open help'
 $help.SetBounds(12, 494, 120, 34)
 $help.Anchor = 'Bottom, Left'
-$help.Add_Click({ Start-Process -FilePath 'notepad.exe' -ArgumentList ('"' + $guide + '"') })
+# The recovery guide of the local HTML help, from disk (#614).
+$help.Add_Click({ Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $opener + '"'), '-Release', ('"' + $Release + '"'), '-Page', 'RECOVERY.html') })
 $save = New-Object System.Windows.Forms.Button
 $save.Text = 'Save support file...'
 $save.SetBounds(142, 494, 170, 34)

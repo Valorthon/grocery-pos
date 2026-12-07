@@ -28,7 +28,7 @@ Rules that apply everywhere:
   `https://localhost:1443`.
 - Restoring a backup replaces the data and is done only with the protected
   restore tool, with its confirmation (see
-  [../backup/README.md](../backup/README.md) "Restore"). Do not restore to fix
+  [the backup README](../backup/README.md) "Restore"). Do not restore to fix
   a problem this guide fixes another way.
 
 ## The database or API does not start
@@ -145,7 +145,7 @@ local certificate authority has probably expired (or is missing). Run
 
 ## Local certificate authority
 
-Signs: the check shows **Local certificate authority** WARN or FAIL (#605).
+Signs: the check shows **Local certificate authority** WARN or FAIL.
 This PC's own certificate authority vouches for `https://localhost:1443`
 and the LAN address. It is limited to this shop (localhost and private
 network addresses only) and valid for 3 years.
@@ -207,7 +207,7 @@ services are running", when the LAN service is stopped).
 ## LAN address changed
 
 Signs: **LAN network** WARN "this PC no longer has" its address, usually
-after a router change or a DHCP lease moved (#399).
+after a router change or a DHCP lease moved.
 
 1. Give this PC its fixed address back (router reservation or static IP);
    nothing else changes and terminals reconnect by themselves.
@@ -266,7 +266,7 @@ language (turn on "Set time automatically" if the PC is online), then restart
 the PC. Do not sell while the clock is wrong: sales would land on the wrong
 day.
 
-With LAN terminals the main PC is their clock (#398): the shop network has no
+With LAN terminals the main PC is their clock: the shop network has no
 internet time, so check the main PC's date and time against a phone once a
 week and after a power cut. A terminal follows it by itself (about every
 17 minutes to 9 hours); a terminal more than 15 hours off (Windows'
@@ -308,7 +308,7 @@ from the new release's bundle folder: `Install.ps1 -ManifestSha256 <hash>
 -Mode upgrade-status`. Re-running `-Mode upgrade` resumes it; if the status
 says a restore is required, `-Mode upgrade-rollback -RestoreBackup <id>`
 restores the pre-upgrade backup and the previous release. See the upgrade
-README (#364). Every install, repair, upgrade or handover-done run writes
+README. Every install, repair, upgrade or handover-done run writes
 `state\installer-<UTC time>.log` in the data folder and prints its path
 as `Installer log:`; keep it with any failure report. Before an upgrade, close every Grocery POS tab in Chrome. If a page shows
 "Grocery POS was updated", press Reload; the basket and queued cash sales
