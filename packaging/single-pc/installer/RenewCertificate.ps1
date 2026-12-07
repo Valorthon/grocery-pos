@@ -66,9 +66,11 @@ function Invoke-Renew([string[]]$Extra) {
 $run = Invoke-Renew @()
 if ($run.Code -eq 4) {
     # Still valid: renew only when the owner says yes (owner decision 2026-12-07).
-    $date = (@($run.Out | Where-Object { $_ -match '^Confirm: ' })[-1]).Substring(9)
+    $confirm = @($run.Out | Where-Object { $_ -match '^Confirm: ' })
+    $valid = 'The local certificate is still valid.'
+    if ($confirm.Count) { $valid = 'The local certificate is still valid until ' + $confirm[-1].Substring(9) + '.' }
     $answer = [System.Windows.Forms.MessageBox]::Show(
-        ("The local certificate is still valid until $date.`n`n" +
+        ("$valid`n`n" +
             'Renewing it now means every LAN terminal must rejoin right away ' +
             '(until then they cannot connect).' + "`n`nRenew it anyway?"),
         $title,

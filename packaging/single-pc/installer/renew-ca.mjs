@@ -132,20 +132,25 @@ export async function renewRoot(
     const proxies = [LAN_SERVICE, SERVICES.proxy].filter((name) =>
         installed.includes(name),
     );
-    for (const name of proxies) await ctx.stopService(name);
+    // From the first stop on, the proxies always start again, whatever
+    // fails (a stop timeout, the database unreachable, the replacement).
+    // Starting a running service is a no-op.
     const restart = async () => {
-        for (const name of [...proxies].reverse()) await ctx.startService(name);
+        let failed;
+        for (const name of [...proxies].reverse())
+            await ctx.startService(name).catch((error) => {
+                failed ??= error;
+            });
+        return failed;
     };
-    blockers = blockerList(
-        await ctx.lanChangeBlockers(paths, release, UNCHANGED),
-    );
-    if (blockers.length) {
-        await restart();
-        throw refuse(blockers);
-    }
-
     let ca;
+    let ok = false;
     try {
+        for (const name of proxies) await ctx.stopService(name);
+        blockers = blockerList(
+            await ctx.lanChangeBlockers(paths, release, UNCHANGED),
+        );
+        if (blockers.length) throw refuse(blockers);
         log('ca: making a new name-constrained local certificate authority');
         ca = await (ctx.rootCa ?? ensureConstrainedRoot)(paths, {
             apiDir: join(release, 'api'),
@@ -161,12 +166,22 @@ export async function renewRoot(
             untrustReplacedSteps(await replacedThumbprints(paths)),
             ctx,
         );
+        ok = true;
     } finally {
-        await restart();
+        const failed = await restart();
+        if (ok && failed) throw failed;
     }
     const warnings = [];
-    if (proxies.includes(SERVICES.proxy))
-        await ctx.waitReady(SERVICES.proxy, paths, { trusted: true });
+    // Renewed from here on: a slow proxy is a warning, never "not renewed".
+    if (proxies.includes(SERVICES.proxy)) {
+        try {
+            await ctx.waitReady(SERVICES.proxy, paths, { trusted: true });
+        } catch {
+            warnings.push(
+                `Renewed, but ${SERVICES.proxy} is not answering yet. Wait a minute, then run "Check Grocery POS"; restart the PC if it stays down.`,
+            );
+        }
+    }
     if (proxies.includes(LAN_SERVICE) && lanIp) {
         try {
             await ctx.waitReady(LAN_SERVICE, paths, { lanIp });

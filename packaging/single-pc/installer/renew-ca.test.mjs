@@ -202,6 +202,56 @@ test('a failure while replacing still restarts the proxies', async () => {
     );
 });
 
+test('a failing second check or stop still restarts the proxies', async () => {
+    const { root, paths } = await scratch();
+    await ensureConstrainedRoot(paths, { x509: X509 });
+    const ctx = fakeCtx();
+    let call = 0;
+    ctx.lanChangeBlockers = async () => {
+        if (call++) {
+            const e = new Error('database not running');
+            e.name = 'RefusedError';
+            throw e;
+        }
+        return {};
+    };
+    await assert.rejects(
+        renewRoot({ dataRoot: root, release: '/r', confirm: true }, ctx),
+        /database not running/,
+    );
+    assert.deepEqual(
+        ctx.log.filter((e) => e[0] === 'start').map((e) => e[1]),
+        [SERVICES.proxy, LAN_SERVICE],
+    );
+
+    const stopping = fakeCtx();
+    stopping.stopService = async (name) => {
+        stopping.log.push(['stop', name]);
+        if (name === SERVICES.proxy) throw new Error('stop timeout');
+    };
+    await assert.rejects(
+        renewRoot({ dataRoot: root, release: '/r', confirm: true }, stopping),
+        /stop timeout/,
+    );
+    assert.deepEqual(
+        stopping.log.filter((e) => e[0] === 'start').map((e) => e[1]),
+        [SERVICES.proxy, LAN_SERVICE],
+    );
+    assert.ok(!stopping.log.some((e) => e[0] === 'exec'));
+});
+
+test('a proxy slow to answer after renewal is a warning, not a failure', async () => {
+    const { root } = await scratch({ lanIp: '192.168.1.10' });
+    const ctx = fakeCtx();
+    ctx.waitReady = async () => {
+        throw new Error('not ready');
+    };
+    const result = await renewRoot({ dataRoot: root, release: '/r' }, ctx);
+    assert.ok(result.thumbprint);
+    assert.match(result.warnings.join(' '), /Renewed, but/);
+    assert.match(result.nextSteps.join(' '), /Rejoin Grocery POS/);
+});
+
 test('arguments and next steps', () => {
     assert.deepEqual(
         parseArgs(['renew', '--data-root', 'd', '--release', 'r']),
