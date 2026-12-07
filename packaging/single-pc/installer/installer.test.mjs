@@ -63,6 +63,7 @@ import {
     TASKS,
     aclSteps,
     backupShortcutSpec,
+    SHORTCUT_ICONS,
     addMinutes,
     allShortcuts,
     checkShortcutSpec,
@@ -2190,4 +2191,49 @@ test('install makes a name-constrained root before Caddy starts; repair replaces
         flat.findIndex((l) => /^start /.test(l)) > -1 &&
             flat.indexOf(`start ${SERVICES.proxy}`) > -1,
     );
+});
+
+/** Sizes in a .ico's directory (0 means 256). */
+function icoSizes(bytes) {
+    assert.equal(bytes.readUInt16LE(2), 1, 'an icon file');
+    const sizes = [];
+    for (let i = 0; i < bytes.readUInt16LE(4); i++) {
+        const at = 6 + i * 16;
+        const [w, h] = [bytes[at] || 256, bytes[at + 1] || 256];
+        assert.equal(w, h);
+        const offset = bytes.readUInt32LE(at + 12);
+        const png = bytes.subarray(offset, offset + bytes.readUInt32LE(at + 8));
+        assert.equal(png.subarray(1, 4).toString('latin1'), 'PNG');
+        assert.equal(png.readUInt32BE(16), w, 'the image matches its entry');
+        sizes.push(w);
+    }
+    return sizes;
+}
+
+test('every shortcut has its own multi-size icon in the release (#610)', async () => {
+    const paths = layout('/pd/data');
+    const specs = [
+        shortcutSpec('/r'),
+        backupShortcutSpec(paths, '/r'),
+        checkShortcutSpec(paths, '/r'),
+        terminalPackageShortcutSpec(paths, '/r'),
+        renewCaShortcutSpec(paths, '/r'),
+        helpShortcutSpec('/r'),
+        ownerGuideShortcutSpec('/r'),
+    ];
+    const icons = specs.map((s) => s.icon);
+    assert.equal(new Set(icons).size, icons.length, 'no two share an icon');
+    for (const icon of icons) {
+        const rel = icon.slice('/r/'.length).replaceAll('\\', '/');
+        assert.match(rel, /^tools\/installer\/icons\/[a-z-]+\.ico$/);
+        assert.ok(REQUIRED_RELEASE_FILES.includes(rel), rel);
+    }
+    const here = new URL('.', import.meta.url).pathname;
+    for (const file of Object.values(SHORTCUT_ICONS)) {
+        const bytes = await readFile(join(here, 'icons', file));
+        assert.deepEqual(icoSizes(bytes), [16, 24, 32, 48, 64, 256], file);
+        assert.ok(
+            existsSync(join(here, 'icons', file.replace('.ico', '.svg'))),
+        );
+    }
 });

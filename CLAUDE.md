@@ -1695,6 +1695,14 @@ evidence in `docs/DEPENDENCY_AUDIT.md`).
   Uninstall removes services, tasks, the LAN firewall rule, shortcuts and releases only; data root,
   secrets, TLS, backups, handover, CA trust (unless `-RemoveCaTrust`) and
   Chrome profiles stay. Windows execution is unproven until #357/#366.
+- Icons (#610, owner decisions 2026-12-07): original SVG artwork in
+  `packaging/single-pc/installer/icons/` (no icon sets), one family; each
+  shortcut has its own `.ico` (`SHORTCUT_ICONS` in `plan.mjs`, 16–256 px,
+  shipped as `tools/installer/icons/`), the terminal package carries the
+  app and rejoin icons for `JoinTerminal.ps1`'s `IconLocation`. Client
+  favicons, PNG 192/512, maskable and Apple touch icon come from the same
+  sources. Outputs are committed; `node scripts/generate-icons.mjs`
+  (Playwright, deterministic) regenerates them after an SVG edit.
 
 **Single-PC diagnostics** (#365, `packaging/single-pc/diagnostics/`)
 

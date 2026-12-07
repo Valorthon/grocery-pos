@@ -15,7 +15,7 @@ import { cp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { PORTS, layout, lanOrigin, parseLanIp } from '../runtime/layout.mjs';
-import { PRODUCT, caddyRootCertificate } from './plan.mjs';
+import { PRODUCT, SHORTCUT_ICONS, caddyRootCertificate } from './plan.mjs';
 import { NAME_CONSTRAINTS_HEX, nameConstraintsOf } from './root-ca.mjs';
 
 export const TERMINAL_SCHEMA = 1;
@@ -25,6 +25,9 @@ export const PACKAGE_FILES = Object.freeze({
     info: 'terminal.json',
     script: 'JoinTerminal.ps1',
     readme: 'README.txt',
+    // Shortcut icons (#610): JoinTerminal.ps1 sets them as IconLocation.
+    appIcon: SHORTCUT_ICONS.app,
+    rejoinIcon: SHORTCUT_ICONS.rejoin,
 });
 /** Where a joined terminal records the root it trusted (for rejoin/leave). */
 export const TERMINAL_STATE_DIR = 'Valorthon\\GroceryPOS-Terminal';
@@ -328,6 +331,14 @@ export async function writePackage({ dataRoot, to, lanIp, scriptDir }) {
         );
     });
     const info = terminalInfo(lanIp, rootBytes);
+    // #610: JoinTerminal.ps1 checks the icons like root.crt.
+    const icons = [PACKAGE_FILES.appIcon, PACKAGE_FILES.rejoinIcon];
+    const iconBytes = await Promise.all(
+        icons.map((icon) => readFile(join(scriptDir, 'icons', icon))),
+    );
+    info.iconSha256 = Object.fromEntries(
+        icons.map((icon, i) => [icon, sha256(iconBytes[i])]),
+    );
     const dir = join(resolve(to), `GroceryPOS-terminal-${info.lanIp}`);
     const partial = `${dir}.partial`;
     await rm(partial, { recursive: true, force: true });
@@ -341,6 +352,8 @@ export async function writePackage({ dataRoot, to, lanIp, scriptDir }) {
         join(scriptDir, PACKAGE_FILES.script),
         join(partial, PACKAGE_FILES.script),
     );
+    for (const [i, icon] of icons.entries())
+        await writeFile(join(partial, icon), iconBytes[i]);
     await writeFile(join(partial, PACKAGE_FILES.readme), readmeText(info));
     await rm(dir, { recursive: true, force: true });
     await rename(partial, dir);

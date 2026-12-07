@@ -305,9 +305,16 @@ test('package writes the public root, info, script and readme from the stored LA
     assert.deepEqual((await readdir(dir)).sort(), [
         'JoinTerminal.ps1',
         'README.txt',
+        'grocery-pos.ico',
+        'rejoin-grocery-pos.ico',
         'root.crt',
         'terminal.json',
     ]);
+    // #610: the shortcuts' icons travel with the package.
+    assert.deepEqual(
+        await readFile(join(dir, 'grocery-pos.ico')),
+        await readFile(join(here, 'icons', 'grocery-pos.ico')),
+    );
     assert.deepEqual(await readFile(join(dir, 'root.crt')), rootA);
     const info = JSON.parse(await readFile(join(dir, 'terminal.json'), 'utf8'));
     assert.equal(info.rootSha256, sha(rootA));
@@ -346,6 +353,27 @@ test('package writes the public root, info, script and readme from the stored LA
         /\$shortcut\.Arguments = '--profile-directory=Default --new-window ' \+ \$url/,
     );
     assert.doesNotMatch(script, /--guest|--incognito/i);
+    // #610: both terminal shortcuts carry their icon from the package.
+    assert.match(
+        script,
+        /\$appIcon = Join-Path \$stateDir 'grocery-pos\.ico'[\s\S]*Remove-Item -LiteralPath \$appIcon[\s\S]*Copy-Item -LiteralPath \$packageIcon -Destination \$appIcon[\s\S]*\$shortcut\.IconLocation = \$appIcon \+ ',0'/,
+    );
+    assert.match(script, /\$info\.iconSha256\.PSObject\.Properties/);
+    assert.deepEqual(
+        info.iconSha256,
+        Object.fromEntries(
+            await Promise.all(
+                ['grocery-pos.ico', 'rejoin-grocery-pos.ico'].map(async (f) => [
+                    f,
+                    sha(await readFile(join(dir, f))),
+                ]),
+            ),
+        ),
+    );
+    assert.match(
+        script,
+        /\$shortcut\.IconLocation = \(Join-Path \$here 'rejoin-grocery-pos\.ico'\) \+ ',0'/,
+    );
     assert.deepEqual(await readdir(to), ['GroceryPOS-terminal-192.168.1.10']);
     await assert.rejects(
         writePackage({ dataRoot, to, lanIp: null, scriptDir: here }),

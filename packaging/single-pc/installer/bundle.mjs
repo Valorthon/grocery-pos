@@ -26,6 +26,7 @@ import {
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readZip } from './zip.mjs';
+import { SHORTCUT_ICONS } from './plan.mjs';
 import { dataCompatibility } from '../upgrade/migrations.mjs';
 
 export const EXIT = { OK: 0, FAILED: 1, USAGE: 2, REFUSED: 3 };
@@ -90,6 +91,8 @@ export const REQUIRED_RELEASE_FILES = Object.freeze([
     'help/RECOVERY.md',
     // The owner's handover guide (#366).
     'help/HANDOVER.md',
+    // Shortcut icons, one per shortcut (#610).
+    ...Object.values(SHORTCUT_ICONS).map((f) => `tools/installer/icons/${f}`),
     'notices/COMPONENTS.md',
     // Apache-2.0 §4(a): Caddy's license text ships with it.
     'notices/proxy/LICENSE',
@@ -311,6 +314,12 @@ export async function copyTools(release) {
             );
         }
     }
+    // Shortcut icons (#610); JoinTerminal.ps1's package copies two of them.
+    for (const file of Object.values(SHORTCUT_ICONS))
+        await cp(
+            join(SINGLE_PC, 'installer', 'icons', file),
+            join(release, 'tools', 'installer', 'icons', file),
+        );
     // provision.mjs and backup.mjs import its bounded wait.
     await cp(
         join(SINGLE_PC, 'proof', 'policy.mjs'),
