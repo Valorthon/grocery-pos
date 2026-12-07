@@ -138,6 +138,11 @@ Signs: Chrome shows "Your connection is not private" on
    PC itself).
    LAN terminals use this PC's fixed LAN address instead (next section).
 
+If this PC and every LAN terminal show the warning at the same time, the
+local certificate authority has probably expired (or is missing). Run
+**Check Grocery POS**: when **Local certificate authority** is FAIL, follow
+"Local certificate authority" below instead of the steps above.
+
 ## Local certificate authority
 
 Signs: the check shows **Local certificate authority** WARN or FAIL (#605).
