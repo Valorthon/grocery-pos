@@ -2,8 +2,8 @@
 
 For the store owner and the vendor. The main PC is the store PC where Grocery
 POS is installed. A **terminal** is another Windows PC with Google Chrome on
-the shop network that sells through the main PC. A **phone** only opens the
-admin side (reports, products, settings); it never sells or runs a shift.
+the shop network that sells through the main PC. Use a **phone** only for the
+admin side (reports, products, settings), never for selling.
 
 Steps marked **(vendor)** need the installer bundle; everything else the
 owner can do.
@@ -89,7 +89,8 @@ Every terminal must rejoin, right away, after:
 - **Renew local certificate** was run on the main PC;
 - an upgrade or repair that printed **"Rejoin every terminal"**;
 - a change of the main PC's LAN address (section 2);
-- a replacement main PC, or a restore from a backup.
+- a replacement main PC, or a restore that printed **"Rejoin every
+  terminal"**.
 
 Terminals cannot connect until they rejoin. Steps:
 
@@ -115,7 +116,9 @@ its shifts and let its offline cash sync first. The clock setting stays.
 
 ## 6. Phone for admin access (Android)
 
-A phone only opens the admin side: it never sells and cannot open a shift.
+Use a phone only for the admin side. Never save a terminal label in Store
+settings on a phone, so it cannot open a shift, and never log in on it with
+a selling (cashier) account.
 Menu names differ between phone makers and Android versions; look for
 similar words (use the Settings search for "certificate").
 
