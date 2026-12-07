@@ -78,6 +78,8 @@ the services by hand while an upgrade is unfinished.
   Reload; the basket and queued cash sales are kept.
 - Make a backup and a USB export.
 - `releases\` keeps the current and the previous release (for rollback).
+- If it printed "Rejoin every terminal", rejoin every terminal and admin
+  phone now ([LAN-TERMINALS.md](LAN-TERMINALS.md#4-rejoin-terminals)).
 
 ## Windows 10 end of updates (owner and vendor)
 

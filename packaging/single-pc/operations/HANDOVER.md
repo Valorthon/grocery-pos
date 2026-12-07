@@ -29,6 +29,9 @@ Always open the app with the **Grocery POS** shortcut. The address is
 `https://localhost:1443`. Never click through a certificate warning; run
 **Check Grocery POS** instead.
 
+To add, rejoin or remove another till, or open the admin side from a phone,
+see [LAN-TERMINALS.md](LAN-TERMINALS.md).
+
 ## Every day
 
 - Switch the PC on; the system starts by itself. Use the shortcut.
