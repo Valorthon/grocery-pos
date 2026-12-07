@@ -145,26 +145,33 @@ This PC's own certificate authority vouches for `https://localhost:1443`
 and the LAN address. It is limited to this shop (localhost and private
 network addresses only) and valid for 3 years.
 
+**Renew local certificate** (Start menu, asks for administrator
+permission) makes a new one whenever it is run. It refuses while a shift
+is open or an offline lease is active: close every shift and let every
+terminal synchronize first. When the current one is still valid it first
+asks, naming its expiry date; **No** changes nothing. If it fails, the
+vendor runs **repair**, which does the same.
+
 1. **FAIL** (missing, expired, or not limited to this shop, for example
    after restoring an older backup): LAN terminals are exposed or cannot
-   connect. The vendor runs **repair**, which makes a new limited
-   certificate authority and removes the old one from this PC.
-2. **WARN, expires on a date** (within 90 days): before that date the
-   vendor runs **repair**, which makes a new one. Any repair or upgrade
-   inside those 90 days does the same, so every terminal must then rejoin
-   (step 4).
-3. **WARN, a replaced certificate is still trusted**: the vendor runs
-   **repair**, which removes it.
+   connect. Run **Renew local certificate**. It also removes the old one
+   from this PC.
+2. **WARN, expires on a date** (within 90 days): before that date run
+   **Renew local certificate**. Any repair or upgrade inside those 90 days
+   makes a new one too, so every terminal must then rejoin (step 4).
+3. **WARN, a replaced certificate is still trusted**: run **Renew local
+   certificate** (or the vendor runs **repair**), which removes it.
 4. After any of these, and after every upgrade from a release made before
    this check: on this PC run **Make terminal package**, copy the new
    package over the old one on every terminal and double-click **Rejoin
    Grocery POS** there, right away. Terminals cannot connect in between.
    A terminal refuses an old package ("thumbprint differs") or a
-   certificate that is not limited to this shop.
+   certificate that is not limited to this shop. Then run **Check Grocery
+   POS**: **Local certificate authority** shows OK.
 5. Restoring a backup taken before this check brings back the old,
    unlimited certificate authority on a replacement PC; restore replaces it
-   at once and says so. Then repair, make a new package and rejoin every
-   terminal, as in step 4.
+   at once and says so. Then make a new package and rejoin every terminal,
+   as in step 4.
 
 ## LAN terminals cannot connect
 

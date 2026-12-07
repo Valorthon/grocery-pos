@@ -241,7 +241,7 @@ export async function generateRoot(x509, now = new Date()) {
     return { cert: cert.toString('pem') + '\n', key };
 }
 
-function keyMatches(certPem, keyPem) {
+export function keyMatches(certPem, keyPem) {
     try {
         const fromKey = createPublicKey(createPrivateKey(keyPem)).export({
             type: 'spki',
@@ -338,17 +338,21 @@ async function forget(paths, thumbprint) {
  * interrupted run still knows which trust to remove. Idempotent: a resumed
  * run finds the new root valid and keeps it.
  *
+ * `force` (#607, "Renew local certificate") replaces a valid root too,
+ * with reason `renewed`.
+ *
  * Returns `{ replaced, reason, oldThumbprint?, thumbprint, notAfter }`.
  */
 export async function ensureConstrainedRoot(
     paths,
-    { apiDir, x509, now = new Date(), log = () => {} } = {},
+    { apiDir, x509, now = new Date(), log = () => {}, force = false } = {},
 ) {
     const files = rootFiles(paths.caddyRoot);
     const pem = await readFile(files.cert, 'utf8').catch(() => null);
     const keyPem = await readFile(files.key, 'utf8').catch(() => null);
     const found = inspectRoot(pem, now);
-    if (found.status === 'ok' && keyPem && keyMatches(pem, keyPem)) {
+    const valid = found.status === 'ok' && keyPem && keyMatches(pem, keyPem);
+    if (valid && !force) {
         await forget(paths, found.thumbprint);
         return {
             replaced: false,
@@ -357,12 +361,13 @@ export async function ensureConstrainedRoot(
             notAfter: found.notAfter,
         };
     }
-    const reason =
-        found.status === 'ok'
-            ? keyPem
-                ? 'key-mismatch'
-                : 'no-key'
-            : found.status;
+    const reason = valid
+        ? 'renewed'
+        : found.status === 'ok'
+          ? keyPem
+              ? 'key-mismatch'
+              : 'no-key'
+          : found.status;
     if (found.thumbprint)
         await remember(paths, {
             thumbprint: found.thumbprint,

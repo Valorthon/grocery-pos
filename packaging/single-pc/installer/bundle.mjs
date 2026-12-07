@@ -81,6 +81,9 @@ export const REQUIRED_RELEASE_FILES = Object.freeze([
     // The name-constrained local root CA (#605): the module, and the
     // generator it loads from the API's hoisted node_modules.
     'tools/installer/root-ca.mjs',
+    // "Renew local certificate" (#607).
+    'tools/installer/renew-ca.mjs',
+    'tools/installer/RenewCertificate.ps1',
     'api/node_modules/@peculiar/x509/package.json',
     'api/node_modules/reflect-metadata/package.json',
     // The recovery guide ("Grocery POS help", #365).

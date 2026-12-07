@@ -301,6 +301,16 @@ rollback by #364); older releases and every `*.damaged-*` and
   its stored IP and refuses `-LanIp` naming another: change it afterwards
   with `-Mode repair -LanIp`. `-LanIp` is refused in upgrade modes; the
   upgrade keeps the IP and warns in preflight if it is absent.
+- "Renew local certificate" (#607; common Start menu,
+  `RenewCertificate.ps1`, elevated) runs `renew-ca.mjs renew` with
+  `--data-root`, `--release` and, once the owner agreed, `--confirm`: a
+  new name-constrained root every time. A still-valid root exits 4
+  without `--confirm` and the script asks first (naming its expiry; No
+  changes nothing). It refuses, changing nothing, while a shift is open
+  or an offline lease is active, then trusts the new root, removes
+  replaced roots by thumbprint, restarts `GroceryPOS-Proxy` and
+  `GroceryPOS-ProxyLan` and names the next steps (make a terminal
+  package, rejoin every terminal).
 - Joining a Windows terminal (#397; Windows 10 or Windows 11 with Chrome,
   `JoinTerminal.ps1` has no OS version check): the common Start menu shortcut
   "Make terminal package" (`MakeTerminalPackage.ps1`, elevated) runs

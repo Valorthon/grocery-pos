@@ -98,6 +98,7 @@ import {
     trustSteps,
     uninstallSteps,
     untrustReplacedSteps,
+    renewCaShortcutSpec,
     untrustSteps,
 } from './plan.mjs';
 import {
@@ -768,6 +769,10 @@ async function installOrRepair(options, ctx, log) {
             loc.terminalPackageShortcuts,
             terminalPackageShortcutSpec(paths, release),
         );
+        await ctx.createShortcuts(
+            loc.renewCaShortcuts,
+            renewCaShortcutSpec(paths, release),
+        );
         await ctx.createShortcuts(loc.helpShortcuts, helpShortcutSpec(release));
         await ctx.createShortcuts(
             loc.ownerGuideShortcuts,
@@ -1170,10 +1175,15 @@ export function windowsContext(env = process.env, out) {
             };
         },
         // Open shifts and active offline leases block a LAN IP change (#396).
-        async lanChangeBlockers(paths, release) {
+        // Also before renewing the local root (#607), with its own wording.
+        async lanChangeBlockers(
+            paths,
+            release,
+            unchanged = 'The LAN IP was not changed.',
+        ) {
             if (!release)
                 throw new RefusedError(
-                    'The installed release is unknown, so open shifts and offline leases cannot be checked; the LAN IP was not changed.',
+                    `The installed release is unknown, so open shifts and offline leases cannot be checked. ${unchanged}`,
                 );
             let root;
             try {
@@ -1193,7 +1203,7 @@ export function windowsContext(env = process.env, out) {
             } catch (error) {
                 if (error?.name === 'RefusedError') throw error;
                 throw new RefusedError(
-                    'The database is not running, so open shifts and offline leases cannot be checked; start Grocery POS and retry. The LAN IP was not changed.',
+                    `The database is not running, so open shifts and offline leases cannot be checked; start Grocery POS and retry. ${unchanged}`,
                 );
             } finally {
                 await root?.close().catch(() => {});

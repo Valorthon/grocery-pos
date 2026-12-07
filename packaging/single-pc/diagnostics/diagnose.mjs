@@ -226,15 +226,15 @@ export const GUIDANCE = Object.freeze({
     ],
     // #605: the local root is not the name-constrained one.
     caRootBad: [
-        'The local security certificate is not limited to this shop: LAN terminals are exposed or cannot connect. Ask your vendor to run the installer in repair mode.',
+        'The local security certificate is missing, expired or not limited to this shop: LAN terminals are exposed or cannot connect. Run "Renew local certificate" from the Start menu (no shift open); if it fails, ask your vendor to run the installer in repair mode.',
         'Then make a new terminal package and rejoin every terminal right away. See RECOVERY.md "Local certificate authority".',
     ],
     caRootExpiring: [
-        'Ask your vendor to run the installer in repair mode before that date: it makes a new local certificate.',
+        'Before that date, run "Renew local certificate" from the Start menu (no shift open): it makes a new local certificate.',
         'Then make a new terminal package and rejoin every terminal right away. See RECOVERY.md "Local certificate authority".',
     ],
     caOldRootTrusted: [
-        'A replaced local certificate is still trusted on this PC. Ask your vendor to run the installer in repair mode (it removes it). See RECOVERY.md "Local certificate authority".',
+        'A replaced local certificate is still trusted on this PC. Run "Renew local certificate" from the Start menu (it removes it; terminals then rejoin), or ask your vendor to run the installer in repair mode. See RECOVERY.md "Local certificate authority".',
     ],
     certificate: [
         'The local security certificate is missing or expiring. Ask your vendor to run the installer in repair mode (it renews the local certificate and trusts it again).',

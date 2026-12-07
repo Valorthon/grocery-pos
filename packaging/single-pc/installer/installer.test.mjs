@@ -67,6 +67,7 @@ import {
     allShortcuts,
     checkShortcutSpec,
     terminalPackageShortcutSpec,
+    renewCaShortcutSpec,
     helpShortcutSpec,
     ownerGuideShortcutSpec,
     logRotationTaskXml,
@@ -1435,6 +1436,7 @@ test('the PowerShell scripts are strict, offline and never run downloaded code',
         'BackupToUsb.ps1',
         'CheckHealth.ps1',
         'MakeTerminalPackage.ps1',
+        'RenewCertificate.ps1',
         'JoinTerminal.ps1',
     ]) {
         const text = await readFile(new URL(name, here), 'utf8');
@@ -1628,7 +1630,7 @@ test('"Check Grocery POS" and "Grocery POS help" shortcuts (owner decisions 2026
         loc.ownerGuideShortcuts[0],
         /Start Menu\/Programs\/Grocery POS owner guide\.lnk$/,
     );
-    assert.equal(allShortcuts(loc).length, 9);
+    assert.equal(allShortcuts(loc).length, 10);
     const steps = uninstallSteps({
         installedServices: [],
         shortcuts: allShortcuts(loc),
@@ -1729,6 +1731,22 @@ test('"Make terminal package" is a Start menu shortcut removed on uninstall (#39
         /Start Menu.*Make terminal package\.lnk$/,
     );
     assert.ok(allShortcuts(loc).includes(loc.terminalPackageShortcuts[0]));
+});
+
+test('"Renew local certificate" is a Start menu shortcut removed on uninstall (#607)', () => {
+    const loc = locations({ ProgramData: '/pd', PUBLIC: '/pub' });
+    const spec = renewCaShortcutSpec(layout('/pd/data'), '/r');
+    assert.equal(spec.target, 'powershell.exe');
+    assert.match(
+        spec.arguments,
+        /RenewCertificate\.ps1 -DataRoot \/pd\/data -Release \/r$/,
+    );
+    assert.equal(loc.renewCaShortcuts.length, 1);
+    assert.match(
+        loc.renewCaShortcuts[0],
+        /Start Menu.*Renew local certificate\.lnk$/,
+    );
+    assert.ok(allShortcuts(loc).includes(loc.renewCaShortcuts[0]));
 });
 
 // ------------------------------------------------------------ #412
