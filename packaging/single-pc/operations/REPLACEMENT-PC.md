@@ -12,7 +12,7 @@ Windows order below is not yet performed (RUNBOOK B7).
 
 ## What you need
 
-- A PC that meets [INSTALL.md](INSTALL.md) "Before the visit", with **no**
+- A PC that meets [the installation guide](INSTALL.md) "Before the visit", with **no**
   earlier Grocery POS installation (`C:\ProgramData\Valorthon\GroceryPOS`
   absent or empty).
 - The owner's USB drive with a `GroceryPOS-backup-<id>` folder (the newest
@@ -62,14 +62,14 @@ its own (a reinstall) and keeps the restored users.
     `-Confirm` must repeat the backup id exactly. The tool places the
     backup's identity and secrets, provisions the database, restores, and
     takes older data forward to this release. If it stops part-way, re-run
-    the same command (RECOVERY.md "A restore stopped part-way").
+    the same command ([the recovery guide, "A restore stopped part-way"](../diagnostics/RECOVERY.md#a-restore-stopped-part-way-vendor)).
     With LAN terminals it also brings back the local CA root, so
     joined terminals keep trusting the new PC, and prints the LAN address
     they use: give the new PC that fixed IP (or router reservation) before
     step 3. Otherwise install, then run `-Mode repair -LanIp <new IP>` and
     re-join every terminal, or `-LanIp none`. A backup from a release without LAN terminals has no root: every terminal re-joins.
 
-3. Install over the restored data root as in [INSTALL.md](INSTALL.md)
+3. Install over the restored data root as in [the installation guide](INSTALL.md)
    ("At the store", step 3, with the store's existing administrator
    username). The installer reports the first administrator as already
    present; no handover password is created.
@@ -96,4 +96,4 @@ refuses while that folder exists and leaves it untouched. If a check was
 killed, restart the PC to stop its test database, then as an administrator
 delete only `GroceryPOS-Verify` and retry. Never delete `GroceryPOS` itself.
 The folder contains a scratch copy of the store and stays protected until
-removed. See RECOVERY.md, "Checking a USB backup stopped part-way".
+removed. See [the recovery guide, "Checking a USB backup stopped part-way"](../diagnostics/RECOVERY.md#checking-a-usb-backup-stopped-part-way-vendor).

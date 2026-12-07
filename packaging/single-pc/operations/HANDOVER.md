@@ -29,7 +29,7 @@ Always open the app with the **Grocery POS** shortcut. The address is
 **Check Grocery POS** instead.
 
 To add, rejoin or remove another till, or open the admin side from a phone,
-see [LAN-TERMINALS.md](LAN-TERMINALS.md).
+see [the LAN terminals guide](LAN-TERMINALS.md).
 
 ## Every day
 

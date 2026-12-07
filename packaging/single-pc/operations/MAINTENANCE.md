@@ -67,7 +67,7 @@ the target can be revisited with the owner.
 
 ## If the upgrade stops
 
-Follow RECOVERY.md "After an interrupted or failed upgrade": re-run
+Follow [the recovery guide, "After an interrupted or failed upgrade"](../diagnostics/RECOVERY.md#after-an-interrupted-or-failed-upgrade-vendor): re-run
 `-Mode upgrade` (it resumes), or, if the status says a restore is required,
 `-Mode upgrade-rollback -RestoreBackup <pre-upgrade backup id>`. Never start
 the services by hand while an upgrade is unfinished.
@@ -79,7 +79,7 @@ the services by hand while an upgrade is unfinished.
 - Make a backup and a USB export.
 - `releases\` keeps the current and the previous release (for rollback).
 - If it printed "Rejoin every terminal", rejoin every terminal and admin
-  phone now ([LAN-TERMINALS.md](LAN-TERMINALS.md#4-rejoin-terminals)).
+  phone now ([the LAN terminals guide](LAN-TERMINALS.md#4-rejoin-terminals)).
 
 ## Windows 10 end of updates (owner and vendor)
 
@@ -87,7 +87,7 @@ Windows 10 gets security updates only through Extended Security Updates
 (ESU); the consumer programme reportedly runs to October 2027, but check
 Microsoft's current date. As that date nears, move the store PC to Windows 11
 if the PC is eligible (PC Health Check tells you); otherwise plan a
-replacement PC ([REPLACEMENT-PC.md](REPLACEMENT-PC.md)).
+replacement PC ([the replacement-PC guide](REPLACEMENT-PC.md)).
 
 ## Upgrading the store PC to Windows 11
 

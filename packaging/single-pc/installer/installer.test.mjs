@@ -1661,8 +1661,10 @@ test('"Check Grocery POS" and "Grocery POS help" shortcuts (owner decisions 2026
     assert.match(ps, /'check', '--data-root'/);
     assert.match(ps, /'export', '--data-root'/);
     assert.match(ps, /FolderBrowserDialog/);
-    assert.match(ps, /OpenHelp\.ps1/);
-    assert.match(ps, /'-Page', 'RECOVERY\.html'/);
+    // Elevated window: explorer.exe opens the page de-elevated (#614).
+    assert.match(ps, /\$Release\.TrimEnd\('\\'\) 'help'\) 'RECOVERY\.html'/);
+    assert.match(ps, /-FilePath 'explorer\.exe'/);
+    assert.doesNotMatch(ps, /OpenHelp|chrome/i);
     assert.doesNotMatch(ps, /notepad|RECOVERY\.md/);
 });
 

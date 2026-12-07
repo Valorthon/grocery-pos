@@ -92,7 +92,7 @@ Most stores run Windows 10 Home. Before installing:
 5. Double-click **Grocery POS**. Chrome opens `https://localhost:1443` with
    no certificate warning. Never click through a warning; run repair instead.
 6. Other tills (LAN terminals) or an admin phone: see
-   [LAN-TERMINALS.md](LAN-TERMINALS.md) (fixed LAN address, `-LanIp`, joining).
+   [the LAN terminals guide](LAN-TERMINALS.md) (fixed LAN address, `-LanIp`, joining).
 
 ## Handing over the first administrator
 
@@ -108,7 +108,7 @@ Most stores run Windows 10 Home. Before installing:
     powershell -ExecutionPolicy Bypass -File .\Install.ps1 -ManifestSha256 <hash> -Mode handover-done
     ```
 
-4. Walk the owner through [HANDOVER.md](HANDOVER.md) (it is also on the PC
+4. Walk the owner through [the owner handover guide](HANDOVER.md) (it is also on the PC
    in **Grocery POS help** in the Start menu).
 5. Make the first backup and USB export together ("Back up to USB drive").
    Tell the owner the drive holds the store's keys (database passwords,
@@ -126,5 +126,5 @@ Most stores run Windows 10 Home. Before installing:
 - Reinstall over kept data: `-Mode install` again; the existing
   administrator and data are used.
 
-Upgrades are in [MAINTENANCE.md](MAINTENANCE.md); a new PC in
-[REPLACEMENT-PC.md](REPLACEMENT-PC.md).
+Upgrades are in [the maintenance guide](MAINTENANCE.md); a new PC in
+[the replacement-PC guide](REPLACEMENT-PC.md).

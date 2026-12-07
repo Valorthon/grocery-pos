@@ -94,7 +94,22 @@ test('links resolve between pages (anchors too) and nothing leaves help/', async
     assert.doesNotMatch(css, /https?:|@import|url\(|@font-face/);
 });
 
+test('shipped pages name no Markdown files to the owner', async () => {
+    for (const f of await build())
+        assert.doesNotMatch(
+            f.content.replace(/<[^>]*>/g, ''),
+            /\b[A-Z-]+\.md\b/,
+            f.path,
+        );
+});
+
 test('the slug rule and link rewriting are fixed', () => {
+    // GitHub's rule: lowercase, punctuation but - and _ dropped, each space a -.
+    assert.equal(
+        slug('A restore stopped part-way (vendor)'),
+        'a-restore-stopped-part-way-vendor',
+    );
+    assert.equal(slug('Foo -- bar_baz'), 'foo----bar_baz');
     assert.equal(slug('4. Rejoin terminals'), '4-rejoin-terminals');
     assert.equal(
         slug('Terminal lost its label, or offline cash'),
