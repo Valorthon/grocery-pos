@@ -3,6 +3,7 @@ import {
     BARCODE_MESSAGES,
     NUMERIC_LIMITS,
     STRING_LIMITS,
+    UnitOfMeasure,
 } from '@grocery-pos/contracts';
 import {
     barcodeFieldError,
@@ -18,6 +19,7 @@ import {
     passwordError,
     PASSWORDS_DIFFER,
     productPickError,
+    quantityError,
     REQUIRED,
     textError,
 } from './rules';
@@ -239,5 +241,27 @@ describe('productNameError (#483)', () => {
         expect(
             productNameError('A'.repeat(STRING_LIMITS.PRODUCT_NAME + 1)),
         ).toBe(`At most ${STRING_LIMITS.PRODUCT_NAME} characters`);
+    });
+});
+
+describe('quantityError for weights (#638)', () => {
+    it.each(['.2', '0.2', '0.200', '2.', '.75'])('accepts %s kg', (text) => {
+        expect(quantityError(text, UnitOfMeasure.KG)).toBe('');
+    });
+    it.each(['.', '-.'])('refuses %s with the decimals message', (text) => {
+        expect(quantityError(text, UnitOfMeasure.KG)).toBe(
+            'Enter a quantity with up to 3 decimals',
+        );
+    });
+    it('still refuses 0, negatives and too many decimals', () => {
+        expect(quantityError('0', UnitOfMeasure.KG)).toBe(
+            'Enter a positive quantity',
+        );
+        expect(quantityError('-.2', UnitOfMeasure.KG)).toBe(
+            'Enter a positive quantity',
+        );
+        expect(quantityError('.0001', UnitOfMeasure.KG)).toBe(
+            'Enter a quantity with up to 3 decimals',
+        );
     });
 });
