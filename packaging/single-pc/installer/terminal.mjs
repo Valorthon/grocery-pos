@@ -314,7 +314,7 @@ export function readmeText(info) {
         '',
         'A terminal that opened Grocery POS before may show no warning at all:',
         'Chrome keeps the app, and it says it "could not reach the server" or',
-        '"can\'t reach the main PC" although the main PC is on. If the',
+        '"Can\'t reach the main PC" although the main PC is on. If the',
         'certificate was renewed, rejoin that terminal (a Guest or Incognito',
         'window shows "Your connection is not private").',
         '',

@@ -15,6 +15,18 @@ import { LOGIN_ERRORS, loginErrorMessage } from './login-error';
 import { env } from '@/config/env';
 import { SINGLE_PC_NETWORK_ERROR_MESSAGE } from '@/utils/api-error';
 
+// jsdom's hostname is fixed at localhost; tests set this one (#623).
+const host = vi.hoisted(() => ({ name: 'localhost' }));
+vi.mock('@/settings/presentation', async (importOriginal) => {
+    const real =
+        await importOriginal<typeof import('@/settings/presentation')>();
+    return {
+        ...real,
+        isLanTerminal: (appEnv?: string, hostname = host.name) =>
+            real.isLanTerminal(appEnv, hostname),
+    };
+});
+
 const auth = vi.hoisted(() => ({
     login: vi.fn(),
     logout: vi.fn(),
@@ -312,23 +324,38 @@ describe('loginErrorMessage', () => {
         );
     });
 
-    it('names a renewed certificate on a single-pc network failure (#623)', () => {
-        const stage = env.VITE_APP_ENV;
-        env.VITE_APP_ENV = 'single-pc';
-        try {
-            expect(
-                loginErrorMessage(
-                    new AxiosError('Network Error', AxiosError.ERR_NETWORK),
-                ),
-            ).toBe(SINGLE_PC_NETWORK_ERROR_MESSAGE);
-            // A 5xx got an answer: the main PC is reachable.
-            expect(
-                loginErrorMessage(httpError(500, { error: 'INTERNAL_001' })),
-            ).toBe(LOGIN_ERRORS.unreachable);
-        } finally {
-            env.VITE_APP_ENV = stage;
-        }
-    });
+    it.each([
+        ['a single-pc LAN terminal', 'single-pc', '192.168.1.8', true],
+        ['the single-pc main PC (localhost)', 'single-pc', 'localhost', false],
+        ['a cloud build', 'prod', 'pos.example.com', false],
+    ])(
+        'names a renewed certificate on a network failure only on %s (#623)',
+        (_label, stage, hostname, lan) => {
+            const before = env.VITE_APP_ENV;
+            env.VITE_APP_ENV = stage as typeof env.VITE_APP_ENV;
+            host.name = hostname;
+            try {
+                expect(
+                    loginErrorMessage(
+                        new AxiosError('Network Error', AxiosError.ERR_NETWORK),
+                    ),
+                ).toBe(
+                    lan
+                        ? SINGLE_PC_NETWORK_ERROR_MESSAGE
+                        : LOGIN_ERRORS.unreachable,
+                );
+                // A 5xx got an answer: the main PC is reachable.
+                expect(
+                    loginErrorMessage(
+                        httpError(500, { error: 'INTERNAL_001' }),
+                    ),
+                ).toBe(LOGIN_ERRORS.unreachable);
+            } finally {
+                env.VITE_APP_ENV = before;
+                host.name = 'localhost';
+            }
+        },
+    );
 });
 
 describe('Login hero photo (#26)', () => {

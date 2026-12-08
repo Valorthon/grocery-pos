@@ -1,6 +1,7 @@
 import { isAxiosError } from 'axios';
 import { type AppErrorResponse, ErrorCode } from '@grocery-pos/contracts';
 import { env } from '@/config/env';
+import { isLanTerminal } from '@/settings/presentation';
 
 export const NETWORK_ERROR_MESSAGE =
     'Could not reach the server. Check the connection and try again.';
@@ -14,9 +15,13 @@ export const NETWORK_ERROR_MESSAGE =
 export const SINGLE_PC_NETWORK_ERROR_MESSAGE =
     "Can't reach the main PC. If its certificate was renewed, this device needs to rejoin.";
 
-/** What a request that got no response says, for this build's stage. */
+/**
+ * What a request that got no response says: the rejoin hint on a
+ * single-pc LAN terminal only; the main PC (localhost) and the cloud keep
+ * the plain text.
+ */
 export function networkErrorMessage(): string {
-    return env.VITE_APP_ENV === 'single-pc'
+    return isLanTerminal(env.VITE_APP_ENV)
         ? SINGLE_PC_NETWORK_ERROR_MESSAGE
         : NETWORK_ERROR_MESSAGE;
 }

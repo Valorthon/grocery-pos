@@ -11,6 +11,19 @@ import {
     SINGLE_PC_NETWORK_ERROR_MESSAGE,
 } from './api-error';
 import { env } from '@/config/env';
+
+// jsdom's hostname is fixed at localhost; tests set this one (#623).
+const host = vi.hoisted(() => ({ name: 'localhost' }));
+vi.mock('@/settings/presentation', async (importOriginal) => {
+    const real =
+        await importOriginal<typeof import('@/settings/presentation')>();
+    return {
+        ...real,
+        isLanTerminal: (appEnv?: string, hostname = host.name) =>
+            real.isLanTerminal(appEnv, hostname),
+    };
+});
+
 import { newProductLines } from './payloads';
 
 /** An axios error carrying `data` as the response body. */
@@ -109,24 +122,38 @@ describe('apiErrorMessages', () => {
         expect(apiErrorMessages(error)).toEqual([NETWORK_ERROR_MESSAGE]);
     });
 
-    it('names a renewed certificate on a single-pc network error (#623)', () => {
-        const stage = env.VITE_APP_ENV;
-        env.VITE_APP_ENV = 'single-pc';
-        try {
-            const error = new AxiosError('Network Error', 'ERR_NETWORK');
-            expect(apiErrorMessages(error)).toEqual([
-                SINGLE_PC_NETWORK_ERROR_MESSAGE,
-            ]);
-            expect(SINGLE_PC_NETWORK_ERROR_MESSAGE).toBe(
-                "Can't reach the main PC. If its certificate was renewed, this device needs to rejoin.",
-            );
-            // An answered failure keeps its own message.
-            expect(apiErrorMessages(httpError(400, body('Bad input')))).toEqual(
-                ['Bad input'],
-            );
-        } finally {
-            env.VITE_APP_ENV = stage;
-        }
+    it.each([
+        ['a single-pc LAN terminal', 'single-pc', '192.168.1.8', true],
+        ['the single-pc main PC (localhost)', 'single-pc', 'localhost', false],
+        ['a cloud build', 'prod', 'pos.example.com', false],
+    ])(
+        'names a renewed certificate on a network error only on %s (#623)',
+        (_label, stage, hostname, lan) => {
+            const before = env.VITE_APP_ENV;
+            env.VITE_APP_ENV = stage as typeof env.VITE_APP_ENV;
+            host.name = hostname;
+            try {
+                const error = new AxiosError('Network Error', 'ERR_NETWORK');
+                expect(apiErrorMessages(error)).toEqual([
+                    lan
+                        ? SINGLE_PC_NETWORK_ERROR_MESSAGE
+                        : NETWORK_ERROR_MESSAGE,
+                ]);
+                // An answered failure keeps its own message.
+                expect(
+                    apiErrorMessages(httpError(400, body('Bad input'))),
+                ).toEqual(['Bad input']);
+            } finally {
+                env.VITE_APP_ENV = before;
+                host.name = 'localhost';
+            }
+        },
+    );
+
+    it('pins the owner wording (#623)', () => {
+        expect(SINGLE_PC_NETWORK_ERROR_MESSAGE).toBe(
+            "Can't reach the main PC. If its certificate was renewed, this device needs to rejoin.",
+        );
     });
 
     it('uses the fallback for a body without a message', () => {
