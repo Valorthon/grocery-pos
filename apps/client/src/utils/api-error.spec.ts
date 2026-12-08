@@ -10,16 +10,18 @@ import {
     NETWORK_ERROR_MESSAGE,
     SINGLE_PC_NETWORK_ERROR_MESSAGE,
 } from './api-error';
-import { env } from '@/config/env';
 
 // jsdom's hostname is fixed at localhost; tests set this one (#623).
-const host = vi.hoisted(() => ({ name: 'localhost' }));
+const host = vi.hoisted(() => ({
+    env: undefined as string | undefined,
+    name: 'localhost',
+}));
 vi.mock('@/settings/presentation', async (importOriginal) => {
     const real =
         await importOriginal<typeof import('@/settings/presentation')>();
     return {
         ...real,
-        isLanTerminal: (appEnv?: string, hostname = host.name) =>
+        isLanTerminal: (appEnv = host.env, hostname = host.name) =>
             real.isLanTerminal(appEnv, hostname),
     };
 });
@@ -129,8 +131,7 @@ describe('apiErrorMessages', () => {
     ])(
         'names a renewed certificate on a network error only on %s (#623)',
         (_label, stage, hostname, lan) => {
-            const before = env.VITE_APP_ENV;
-            env.VITE_APP_ENV = stage as typeof env.VITE_APP_ENV;
+            host.env = stage;
             host.name = hostname;
             try {
                 const error = new AxiosError('Network Error', 'ERR_NETWORK');
@@ -144,7 +145,7 @@ describe('apiErrorMessages', () => {
                     apiErrorMessages(httpError(400, body('Bad input'))),
                 ).toEqual(['Bad input']);
             } finally {
-                env.VITE_APP_ENV = before;
+                host.env = undefined;
                 host.name = 'localhost';
             }
         },

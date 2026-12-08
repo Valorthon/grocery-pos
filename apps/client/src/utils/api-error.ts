@@ -1,6 +1,5 @@
 import { isAxiosError } from 'axios';
 import { type AppErrorResponse, ErrorCode } from '@grocery-pos/contracts';
-import { env } from '@/config/env';
 import { isLanTerminal } from '@/settings/presentation';
 
 export const NETWORK_ERROR_MESSAGE =
@@ -21,7 +20,7 @@ export const SINGLE_PC_NETWORK_ERROR_MESSAGE =
  * the plain text.
  */
 export function networkErrorMessage(): string {
-    return isLanTerminal(env.VITE_APP_ENV)
+    return isLanTerminal()
         ? SINGLE_PC_NETWORK_ERROR_MESSAGE
         : NETWORK_ERROR_MESSAGE;
 }

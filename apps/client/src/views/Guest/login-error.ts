@@ -1,5 +1,4 @@
 import { isAxiosError } from 'axios';
-import { env } from '@/config/env';
 import { SINGLE_PC_NETWORK_ERROR_MESSAGE } from '@/utils/api-error';
 import { isLanTerminal } from '@/settings/presentation';
 
@@ -50,7 +49,7 @@ export function loginErrorMessage(err: unknown): string {
     }
 
     // single-pc LAN terminal (#623): no answer may be a renewed certificate.
-    if (isLanTerminal(env.VITE_APP_ENV) && isAxiosError(err) && !err.response)
+    if (isLanTerminal() && isAxiosError(err) && !err.response)
         return SINGLE_PC_NETWORK_ERROR_MESSAGE;
 
     return LOGIN_ERRORS.unreachable;

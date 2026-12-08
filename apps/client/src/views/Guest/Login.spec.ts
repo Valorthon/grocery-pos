@@ -12,17 +12,19 @@ import { Role } from '@grocery-pos/contracts';
 import Login from './Login.vue';
 import { stubMatchMedia } from '@/testing/match-media';
 import { LOGIN_ERRORS, loginErrorMessage } from './login-error';
-import { env } from '@/config/env';
 import { SINGLE_PC_NETWORK_ERROR_MESSAGE } from '@/utils/api-error';
 
 // jsdom's hostname is fixed at localhost; tests set this one (#623).
-const host = vi.hoisted(() => ({ name: 'localhost' }));
+const host = vi.hoisted(() => ({
+    env: undefined as string | undefined,
+    name: 'localhost',
+}));
 vi.mock('@/settings/presentation', async (importOriginal) => {
     const real =
         await importOriginal<typeof import('@/settings/presentation')>();
     return {
         ...real,
-        isLanTerminal: (appEnv?: string, hostname = host.name) =>
+        isLanTerminal: (appEnv = host.env, hostname = host.name) =>
             real.isLanTerminal(appEnv, hostname),
     };
 });
@@ -331,8 +333,7 @@ describe('loginErrorMessage', () => {
     ])(
         'names a renewed certificate on a network failure only on %s (#623)',
         (_label, stage, hostname, lan) => {
-            const before = env.VITE_APP_ENV;
-            env.VITE_APP_ENV = stage as typeof env.VITE_APP_ENV;
+            host.env = stage;
             host.name = hostname;
             try {
                 expect(
@@ -351,7 +352,7 @@ describe('loginErrorMessage', () => {
                     ),
                 ).toBe(LOGIN_ERRORS.unreachable);
             } finally {
-                env.VITE_APP_ENV = before;
+                host.env = undefined;
                 host.name = 'localhost';
             }
         },
