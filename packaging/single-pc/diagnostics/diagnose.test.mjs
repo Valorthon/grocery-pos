@@ -1106,6 +1106,37 @@ describe('diagnose', () => {
         }
     });
 
+    test('database is unverified, not a failure, when the record is denied (#646)', async () => {
+        const run = (readError) =>
+            diagnose(
+                { dataRoot: root },
+                healthy({
+                    readText: async (path) => {
+                        if (path.endsWith('installer.json')) throw readError;
+                        return readFile(path, 'utf8');
+                    },
+                    mongoHello: async (apiDir) =>
+                        apiDir
+                            ? { setName: 'rs0', isWritablePrimary: true }
+                            : { error: 'release not found' },
+                }),
+            );
+        const denied = byId(
+            await run(Object.assign(new Error('EACCES'), { code: 'EACCES' })),
+            'database',
+        );
+        assert.equal(denied.status, 'unknown');
+        assert.match(denied.summary, /unverified \(run as administrator\)/);
+        assert.deepEqual(denied.steps ?? [], []);
+        // A missing record is still a real failure.
+        const missing = byId(
+            await run(Object.assign(new Error('ENOENT'), { code: 'ENOENT' })),
+            'database',
+        );
+        assert.equal(missing.status, 'fail');
+        assert.match(missing.summary, /release not found/);
+    });
+
     const ADMIN_FOOTER =
         'Some checks need administrator rights; run as administrator for a full check.';
     const ATTENTION_FOOTER =

@@ -818,7 +818,19 @@ export async function checkLanNetwork(ctx, paths) {
     );
 }
 
-export async function checkDatabase(ctx, apiDir) {
+export async function checkDatabase(ctx, apiDir, { recordDenied } = {}) {
+    // #646: without the installation record (not elevated) there is no
+    // release to ask with; that is unverified, never a database failure.
+    if (!apiDir && recordDenied) {
+        return adminUnverified(
+            result(
+                'database',
+                'Database',
+                'unknown',
+                `The installation record could not be read: ${UNVERIFIED_ADMIN}.`,
+            ),
+        );
+    }
     const hello = await ctx.mongoHello(apiDir);
     if (hello.error) {
         // #489: an old CPU without AVX cannot run the database at all.
@@ -1314,7 +1326,15 @@ export async function checkClockSync(ctx) {
 /** The clock must not be behind anything this installation recorded. */
 export async function checkClock(ctx, paths, now) {
     const stamps = [];
-    const state = await readJson(ctx, join(paths.dirs.state, 'installer.json'));
+    let state;
+    let recordDenied = false;
+    try {
+        state = JSON.parse(
+            await ctx.readText(join(paths.dirs.state, 'installer.json')),
+        );
+    } catch (error) {
+        recordDenied = isAccessDenied(error);
+    }
     for (const at of Object.values(state?.stages ?? {})) stamps.push(at);
     const status = await readJson(ctx, paths.backupStatus);
     if (status?.updatedAt) stamps.push(status.updatedAt);
@@ -1455,7 +1475,15 @@ export async function diagnose(options, ctx = realContext()) {
     }
     const paths = layout(resolve(options.dataRoot));
     const now = ctx.now();
-    const state = await readJson(ctx, join(paths.dirs.state, 'installer.json'));
+    let state;
+    let recordDenied = false;
+    try {
+        state = JSON.parse(
+            await ctx.readText(join(paths.dirs.state, 'installer.json')),
+        );
+    } catch (error) {
+        recordDenied = isAccessDenied(error);
+    }
     const release = options.release ?? state?.release;
     const apiDir = options.api ?? (release ? join(release, 'api') : undefined);
     const programDir = release ? dirname(dirname(release)) : undefined;
@@ -1463,7 +1491,7 @@ export async function diagnose(options, ctx = realContext()) {
         await checkVersions(ctx, paths, options.release),
         await checkServices(ctx, paths),
         await checkPorts(ctx, paths),
-        await checkDatabase(ctx, apiDir),
+        await checkDatabase(ctx, apiDir, { recordDenied }),
         await checkApi(ctx),
         await checkProxy(ctx, paths, now),
         await checkCaCertificate(ctx, paths, now),
