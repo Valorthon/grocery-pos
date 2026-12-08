@@ -1175,9 +1175,12 @@ test('the LAN IP is stored, kept by repair and changed only without open shifts 
         ),
     );
 
+    assert.ok(!result.warnings.some((w) => /LAN address changed/.test(w)));
+
     // Repair without --lan-ip keeps it and checks nothing.
     ctx.log.length = 0;
-    await runInstaller({ mode: 'repair', ...pinned }, ctx);
+    const same = await runInstaller({ mode: 'repair', ...pinned }, ctx);
+    assert.ok(!same.warnings.some((w) => /Rejoin every terminal/.test(w)));
     assert.equal(ctx.factsLanIp, '192.168.1.10');
     assert.ok(
         ctx.log.some(
@@ -1233,7 +1236,7 @@ test('the LAN IP is stored, kept by repair and changed only without open shifts 
     ctx.lanFacts = { lanIpPresent: false };
     await assert.rejects(
         runInstaller({ mode: 'repair', ...pinned, lanIp: '192.168.1.20' }, ctx),
-        /not an address of this PC\. /,
+        /not an address of this PC\. .*choose another with -LanIp\./,
     );
     // The kept IP missing (router off) does not block a repair; the LAN
     // service is still registered and started, without waiting for it.
@@ -1263,16 +1266,68 @@ test('the LAN IP is stored, kept by repair and changed only without open shifts 
     ctx.lanFacts = { lanIpPresent: true };
     ctx.blockers = { openShifts: 0, activeLeases: 0 };
     ctx.log.length = 0;
-    await runInstaller(
+    const changed = await runInstaller(
         { mode: 'repair', ...pinned, lanIp: '192.168.1.20' },
         ctx,
     );
     assert.equal((await state()).lanIp, '192.168.1.20');
+    // #621: the operator is told to rejoin every terminal.
+    const rejoin = changed.warnings.filter((w) =>
+        /LAN address changed to https:\/\/192\.168\.1\.20:1443\. Rejoin every terminal: make a new terminal package \("Make terminal package"\), copy it over the old package folder on each terminal and double-click "Rejoin Grocery POS"/.test(
+            w,
+        ),
+    );
+    assert.equal(rejoin.length, 1);
+    assert.match(rejoin[0], /copy it over the old package folder/);
+    assert.equal((await state()).lanIpChange, undefined);
+
+    // A change whose run fails after the new IP is stored: the resumed
+    // repair (no -LanIp) still checks shifts and leases and still says
+    // rejoin; a CA replaced in that run makes it one combined notice.
+    const realRootCa = ctx.rootCa;
+    ctx.rootCa = async () => {
+        throw new Error('disk full');
+    };
+    await assert.rejects(
+        runInstaller({ mode: 'repair', ...pinned, lanIp: '192.168.1.30' }, ctx),
+        /disk full/,
+    );
+    assert.equal((await state()).lanIp, '192.168.1.30');
+    assert.deepEqual((await state()).lanIpChange, { from: '192.168.1.20' });
+    ctx.rootCa = realRootCa;
+    ctx.blockers = { openShifts: 1, activeLeases: 0 };
+    await assert.rejects(
+        runInstaller({ mode: 'repair', ...pinned }, ctx),
+        /The LAN IP cannot change now: 1 shift/,
+    );
+    ctx.blockers = { openShifts: 0, activeLeases: 0 };
+    ctx.rootCa = async (paths, options) => ({
+        ...(await realRootCa(paths, options)),
+        oldThumbprint: 'AB',
+    });
+    const resumed = await runInstaller({ mode: 'repair', ...pinned }, ctx);
+    ctx.rootCa = realRootCa;
+    const rejoins = resumed.warnings.filter((w) =>
+        /Rejoin every terminal/.test(w),
+    );
+    assert.equal(rejoins.length, 1);
+    assert.match(
+        rejoins[0],
+        /certificate authority was replaced and the LAN address changed to https:\/\/192\.168\.1\.30:1443/,
+    );
+    assert.equal((await state()).lanIpChange, undefined);
+    // Finished: the next plain repair says nothing.
+    const after = await runInstaller({ mode: 'repair', ...pinned }, ctx);
+    assert.ok(!after.warnings.some((w) => /Rejoin every terminal/.test(w)));
     assert.ok(netsh().some((l) => l.includes('localip=192.168.1.20')));
 
     // `none` turns LAN terminals off: the LAN service and rule are removed.
     ctx.log.length = 0;
-    await runInstaller({ mode: 'repair', ...pinned, lanIp: null }, ctx);
+    const off = await runInstaller(
+        { mode: 'repair', ...pinned, lanIp: null },
+        ctx,
+    );
+    assert.ok(!off.warnings.some((w) => /LAN address changed/.test(w)));
     assert.ok(!ctx.services.has(LAN_SERVICE));
     for (const ext of ['exe', 'xml'])
         assert.ok(

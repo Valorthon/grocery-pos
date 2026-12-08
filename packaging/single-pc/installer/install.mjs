@@ -419,6 +419,15 @@ function handoverNote(username) {
     ].join('\r\n');
 }
 
+/** What install/repair print after the LAN address changed (#621), with
+ *  the certificate authority replaced in the same run too, as one notice. */
+export function lanChangedNotice(origin, { caReplaced = false } = {}) {
+    const what = caReplaced
+        ? `The local certificate authority was replaced and the LAN address changed to ${origin}.`
+        : `The LAN address changed to ${origin}.`;
+    return `${what} Rejoin every terminal: make a new terminal package ("Make terminal package"), copy it over the old package folder on each terminal and double-click "Rejoin Grocery POS" there now ("Join Grocery POS.cmd" in the new package if it has no such shortcut); until then they cannot connect.`;
+}
+
 // ------------------------------------------------------------ modes
 
 async function installOrRepair(options, ctx, log) {
@@ -439,12 +448,20 @@ async function installOrRepair(options, ctx, log) {
             ? await readStoredLanIp(layout(loc.dataRoot))
             : null;
     const lanIp = options.lanIp !== undefined ? options.lanIp : storedLanIp;
+    // #621: a change an earlier run started but did not finish (its new IP
+    // may already be stored) still counts as a change from the old IP.
+    const pending =
+        dataState === 'ours'
+            ? (await readState(layout(loc.dataRoot)))?.lanIpChange
+            : undefined;
+    const changeFrom = pending ? pending.from : storedLanIp;
+    const lanIpChanged = lanIp !== storedLanIp || lanIp !== changeFrom;
     const facts = await ctx.facts({ loc, bundle, dataState, lanIp });
     const { refusals, warnings } = evaluatePreflight(
         {
             ...facts,
             lanIp,
-            lanIpChanged: lanIp !== storedLanIp,
+            lanIpChanged,
             dataRoot: dataState,
             releaseBytes: bundle.releaseBytes,
         },
@@ -492,7 +509,7 @@ async function installOrRepair(options, ctx, log) {
         // once the proxy and API are stopped (mongod still up), so no shift
         // can open in between. Install over an existing data root cannot
         // check (its database is not running): it refuses the change.
-        if (lanIp !== storedLanIp && dataState === 'ours') {
+        if (lanIpChanged && dataState === 'ours') {
             if (options.mode !== 'repair')
                 throw new RefusedError(
                     `This installation is set up for LAN IP ${storedLanIp ?? 'none'}. Install with that setting (omit -LanIp), then change it with -Mode repair -LanIp, which first checks that no shift is open and no offline lease is active.`,
@@ -539,7 +556,15 @@ async function installOrRepair(options, ctx, log) {
         const release = await placeRelease(bundle, loc.releasesDir, log);
         const bin = releaseLayout(release, { windows: ctx.windows });
         const stages = {};
-        let extra = {};
+        // Recorded before anything writes the new IP, cleared on completion.
+        let extra = lanIpChanged ? { lanIpChange: { from: changeFrom } } : {};
+        const lanNotice =
+            changeFrom && lanIp && lanIp !== changeFrom
+                ? (caReplaced) =>
+                      lanChangedNotice(lanOrigin(lanIp), { caReplaced })
+                : null;
+        if (lanIpChanged && dataState === 'ours')
+            await writeState(paths, { ...previous, ...extra });
         const done = async (stage, more) => {
             stages[stage] = new Date().toISOString();
             if (more) extra = { ...extra, ...more };
@@ -591,8 +616,9 @@ async function installOrRepair(options, ctx, log) {
             log: (l) => log(`  ${l}`),
         });
         if (ca.oldThumbprint) {
-            warnings.push(REJOIN_NOTICE);
-            log(`warning: ${REJOIN_NOTICE}`);
+            const notice = lanNotice ? lanNotice(true) : REJOIN_NOTICE;
+            warnings.push(notice);
+            log(`warning: ${notice}`);
         }
         await done('ca');
 
@@ -795,7 +821,14 @@ async function installOrRepair(options, ctx, log) {
             log(`release: removed old ${name}`);
         }
 
-        const state = await readState(paths);
+        // #621: a changed LAN origin strands the terminals like a new root.
+        if (lanNotice && !ca.oldThumbprint) {
+            const notice = lanNotice(false);
+            warnings.push(notice);
+            log(`warning: ${notice}`);
+        }
+
+        const { lanIpChange: _done, ...state } = await readState(paths);
         await writeState(paths, { ...state, complete: true });
         return {
             mode: options.mode,
