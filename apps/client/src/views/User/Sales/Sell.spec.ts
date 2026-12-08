@@ -2545,6 +2545,44 @@ describe('Sell offline sale notice (#641)', () => {
         await flush();
         expect(notice()).toBeNull();
     });
+
+    it('keeps it while this sale stays queued (#641 review)', async () => {
+        withMilkOnTicket();
+        serve(() => Promise.resolve([]));
+        mount();
+        const offline = useOfflineStore();
+        offline.setConnection(false);
+        vi.spyOn(offline, 'hasQueued').mockResolvedValue(true);
+        const other = { ...RECEIPT, _id: 's2' };
+        vi.spyOn(offline, 'queue').mockImplementation(() => {
+            offline.pending = [
+                { owner: 'u1', receipt: other },
+                { owner: 'u1', receipt: RECEIPT },
+            ] as unknown as OfflinePendingSale[];
+            return Promise.resolve(RECEIPT as unknown as Receipt);
+        });
+        await clickButton(buttonNamed('Tender & Charge'));
+        const amount = document.activeElement as HTMLInputElement;
+        amount.value = '100';
+        amount.dispatchEvent(new Event('input'));
+        amount.form!.dispatchEvent(
+            new Event('submit', { bubbles: true, cancelable: true }),
+        );
+        await settleTransitions();
+        expect(notice()).toContain('pending server sync');
+        // Another receipt syncs: this one is still queued.
+        offline.pending = [
+            { owner: 'u1', receipt: RECEIPT },
+        ] as unknown as OfflinePendingSale[];
+        await flush();
+        expect(notice()).toContain('pending server sync');
+        // Blocked: still queued, the notice stays.
+        offline.pending = [
+            { owner: 'u1', receipt: RECEIPT, blocked: 'outdated' },
+        ] as unknown as OfflinePendingSale[];
+        await flush();
+        expect(notice()).toContain('pending server sync');
+    });
 });
 
 describe('Sell checkout across a reload (#23 review)', () => {
@@ -4344,9 +4382,49 @@ describe('weighed items: one line per piece, weight first (#547)', () => {
         await press('F9');
         await settleTransitions();
         expect(text('scan-alert')).toContain('Enter the weight for RICE first');
-        useCartStore().clear();
-        await flush();
+        expect(document.activeElement).toBe(qtyInputs()[0]);
+        await press('Delete');
+        expect(useCartStore().items).toHaveLength(0);
         expect(text('scan-alert')).not.toContain('Enter the weight');
+    });
+
+    it('keeps the stock warning of a weight above stock (#641 review)', async () => {
+        serve(
+            () => Promise.resolve([]),
+            () => Promise.resolve({ ...weighed(UnitOfMeasure.KG), stock: 100 }),
+        );
+        mount();
+        await scanBox(MILK.EAN);
+        await press('Escape');
+        await press('F9');
+        await settleTransitions();
+        expect(text('scan-alert')).toContain('Enter the weight for RICE first');
+        await typeQty(qtyInputs()[0], '0.2');
+        await press('Enter');
+        expect(useCartStore().items[0].quantity).toBe(200);
+        expect(text('scan-alert')).not.toContain('Enter the weight');
+        expect(
+            document.querySelector('[data-testid="stock-warning"]')
+                ?.textContent,
+        ).toBeTruthy();
+    });
+
+    it("weighing another line keeps the named line's refusal (#641 review)", async () => {
+        serveWeighed();
+        mount();
+        await scanBox(MILK.EAN);
+        await typeQty(qtyInputs()[0], '0.5');
+        await press('Enter');
+        await scanBox(MILK.EAN);
+        await press('Escape');
+        await press('F9');
+        await settleTransitions();
+        expect(text('scan-alert')).toContain('Enter the weight for RICE first');
+        // Re-weigh line A: line B still waits.
+        await typeQty(qtyInputs()[0], '0.6');
+        await press('Enter');
+        expect(useCartStore().items[0].quantity).toBe(600);
+        expect(text('scan-alert')).toContain('Enter the weight for RICE first');
     });
 
     it('Tender & Charge and F9 are held until every line has a weight', async () => {

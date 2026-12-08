@@ -1168,7 +1168,12 @@ watch(
         return !item || !weightMissing(item);
     },
     (resolved) => {
-        if (resolved) clearFeedback();
+        // Only the refusal: a #422 stock warning from the weight stays.
+        if (!resolved) return;
+        if (feedbackTimer) clearTimeout(feedbackTimer);
+        feedbackTimer = undefined;
+        scanFeedback.value = null;
+        weightRefusalLine.value = null;
     },
 );
 
