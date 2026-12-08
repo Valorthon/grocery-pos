@@ -1273,11 +1273,52 @@ test('the LAN IP is stored, kept by repair and changed only without open shifts 
     assert.equal((await state()).lanIp, '192.168.1.20');
     // #621: the operator is told to rejoin every terminal.
     const rejoin = changed.warnings.filter((w) =>
-        /LAN address changed to https:\/\/192\.168\.1\.20:1443\. Rejoin every terminal: make a new terminal package \("Make terminal package"\) and double-click "Rejoin Grocery POS"/.test(
+        /LAN address changed to https:\/\/192\.168\.1\.20:1443\. Rejoin every terminal: make a new terminal package \("Make terminal package"\), copy it over the old package folder on each terminal and double-click "Rejoin Grocery POS"/.test(
             w,
         ),
     );
     assert.equal(rejoin.length, 1);
+    assert.match(rejoin[0], /copy it over the old package folder/);
+    assert.equal((await state()).lanIpChange, undefined);
+
+    // A change whose run fails after the new IP is stored: the resumed
+    // repair (no -LanIp) still checks shifts and leases and still says
+    // rejoin; a CA replaced in that run makes it one combined notice.
+    const realRootCa = ctx.rootCa;
+    ctx.rootCa = async () => {
+        throw new Error('disk full');
+    };
+    await assert.rejects(
+        runInstaller({ mode: 'repair', ...pinned, lanIp: '192.168.1.30' }, ctx),
+        /disk full/,
+    );
+    assert.equal((await state()).lanIp, '192.168.1.30');
+    assert.deepEqual((await state()).lanIpChange, { from: '192.168.1.20' });
+    ctx.rootCa = realRootCa;
+    ctx.blockers = { openShifts: 1, activeLeases: 0 };
+    await assert.rejects(
+        runInstaller({ mode: 'repair', ...pinned }, ctx),
+        /The LAN IP cannot change now: 1 shift/,
+    );
+    ctx.blockers = { openShifts: 0, activeLeases: 0 };
+    ctx.rootCa = async (paths, options) => ({
+        ...(await realRootCa(paths, options)),
+        oldThumbprint: 'AB',
+    });
+    const resumed = await runInstaller({ mode: 'repair', ...pinned }, ctx);
+    ctx.rootCa = realRootCa;
+    const rejoins = resumed.warnings.filter((w) =>
+        /Rejoin every terminal/.test(w),
+    );
+    assert.equal(rejoins.length, 1);
+    assert.match(
+        rejoins[0],
+        /certificate authority was replaced and the LAN address changed to https:\/\/192\.168\.1\.30:1443/,
+    );
+    assert.equal((await state()).lanIpChange, undefined);
+    // Finished: the next plain repair says nothing.
+    const after = await runInstaller({ mode: 'repair', ...pinned }, ctx);
+    assert.ok(!after.warnings.some((w) => /Rejoin every terminal/.test(w)));
     assert.ok(netsh().some((l) => l.includes('localip=192.168.1.20')));
 
     // `none` turns LAN terminals off: the LAN service and rule are removed.
