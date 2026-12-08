@@ -43,7 +43,9 @@ import {
     checkExitCode,
     onlyAdminUnverified,
     EXIT,
+    guidePath,
 } from './diagnose.mjs';
+import { HELP_FILES } from '../installer/help-build.mjs';
 import {
     ROOT_CA_WARN_DAYS,
     generateRoot,
@@ -1644,8 +1646,8 @@ describe('review fixes and owner decisions (#365)', () => {
                 'steps',
             ]);
         }
-        assert.equal(report.guide, join(release, 'help', 'RECOVERY.md'));
-        assert.match(renderText(report), /Recovery guide: .*RECOVERY\.md/);
+        assert.equal(report.guide, join(release, 'help', 'RECOVERY.html'));
+        assert.match(renderText(report), /Recovery guide: .*RECOVERY\.html/);
     });
 
     test('support export: report + redacted log lines, nothing else', async () => {
@@ -2012,5 +2014,35 @@ describe('caCertificate (#605)', () => {
         );
         assert.equal(denied.status, 'unknown');
         assert.equal((await run('not a certificate')).status, 'unknown');
+    });
+});
+
+describe('recovery guide references (#619)', () => {
+    test('the printed guide path is a page the release ships', () => {
+        const rel = join('R');
+        const p = guidePath(rel);
+        assert.equal(p, join(rel, 'help', 'RECOVERY.html'));
+        assert.ok(HELP_FILES.includes('RECOVERY.html'));
+    });
+
+    test('no user-facing step names a .md file, and each named section exists', () => {
+        const recovery = readFileSync(
+            new URL('../diagnostics/RECOVERY.md', import.meta.url),
+            'utf8',
+        );
+        const headings = new Set(
+            [...recovery.matchAll(/^#+\s+(.+)$/gm)].map((m) => m[1].trim()),
+        );
+        for (const [key, steps] of Object.entries(GUIDANCE)) {
+            for (const step of steps) {
+                assert.doesNotMatch(step, /\.md\b/, key);
+                for (const m of step.matchAll(/the help: [^"]*"([^"]+)"/g))
+                    assert.ok(headings.has(m[1]), `${key}: ${m[1]}`);
+            }
+        }
+        assert.doesNotMatch(
+            renderText({ guide: guidePath('R'), checks: [], notObserved: [] }),
+            /\.md\b/,
+        );
     });
 });
