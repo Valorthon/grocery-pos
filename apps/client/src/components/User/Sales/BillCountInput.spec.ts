@@ -331,6 +331,19 @@ describe('BillCountInput (issue #25)', () => {
             }
         });
 
+        it('ignores ↑ with a modifier or mid-composition', async () => {
+            const { counts } = await mount({ '200': 1 });
+            field('200').focus();
+            expect(
+                key('200', 'ArrowUp', { shiftKey: true }).defaultPrevented,
+            ).toBe(false);
+            key('200', 'ArrowUp', { ctrlKey: true });
+            key('200', 'ArrowUp', { isComposing: true });
+            await flush();
+            expect(document.activeElement).toBe(field('200'));
+            expect(counts.value['200']).toBe(1);
+        });
+
         it('ignores ↓ with a modifier or mid-composition', async () => {
             const { counts } = await mount({ '200': 1 });
             field('200').focus();
