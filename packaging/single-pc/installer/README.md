@@ -318,7 +318,10 @@ rollback by #364); older releases and every `*.damaged-*` and
   `terminal.mjs package --data-root <dir> --to <folder>` into a folder the
   owner picks. It writes `GroceryPOS-terminal-<IP>\` with the public Caddy
   root `root.crt` (never the key), `terminal.json` (server URL, the root's
-  SHA-256 and SHA-1 thumbprint), `JoinTerminal.ps1` and `README.txt`;
+  SHA-256 and SHA-1 thumbprint, `madeAt`), `JoinTerminal.ps1`, the
+  double-click launcher `Join Grocery POS.cmd` (#636: runs `-Mode join
+-Pause -Elevate`; the script names the package folder, then asks for
+  administrator rights) and `README.txt`;
   without a LAN IP it is refused. On the terminal (no services, no Node),
   an administrator runs `JoinTerminal.ps1 -Mode join|rejoin|leave`
   (`joinPlan` in `terminal.mjs` is its tested specification): join checks
@@ -333,16 +336,20 @@ rollback by #364); older releases and every `*.damaged-*` and
   own thumbprint equals `terminal.json`'s and it is a CA; it prints the
   thumbprint to compare with the one "Make terminal package" showed
   (display only). Join with a
-  different recorded root is refused; rejoin deletes the old root by its
-  recorded thumbprint (never by name: every Caddy root has a similar CN)
-  first. Since #605 it also refuses a root whose nameConstraints
+  different recorded root deletes the old root by its recorded thumbprint
+  (never by name: every Caddy root has a similar CN) first; `rejoin` is an
+  alias of join (#636). With the same root already recorded and trusted it
+  first GETs the site root: a TLS trust failure means the package is out of
+  date ("Copy the new terminal package over <folder>…", exit 1, nothing
+  changed), another failure changes nothing either, and with every
+  shortcut in place it prints "Already joined to <URL>; nothing changed." Since #605 it also refuses a root whose nameConstraints
   extension (its raw bytes and critical flag) is not exactly the canonical
   blob shipped in the script (`$ExpectedNameConstraints`, equal to
   `NAME_CONSTRAINTS_HEX` in `root-ca.mjs`), and `terminal.mjs package`
   refuses such a root on the main PC. Join also makes a **Rejoin Grocery
   POS** shortcut (Public Desktop and common Start menu, marked Run as
   administrator) that runs this script from its package folder with
-  `-Mode rejoin -Pause`, so after copying a new package over the folder
+  `-Mode join -Pause`, so after copying a new package over the folder
   the rejoin is one click; rejoin refreshes it. Leave deletes only the
   recorded root and both shortcuts; Windows
   time keeps its setting. Windows execution is pending (#401).

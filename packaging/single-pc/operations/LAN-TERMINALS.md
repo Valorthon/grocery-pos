@@ -58,14 +58,10 @@ On the **terminal** (Windows with Google Chrome):
 
 1. Copy the package folder (`GroceryPOS-terminal-<LAN IP>`) to the terminal,
    for example to `C:\GroceryPOS-terminal`. Keep it there: rejoining uses it.
-2. Right-click Start, open **Terminal (Admin)** or **Windows PowerShell
-   (Admin)**, and run:
-
-    ```powershell
-    cd C:\GroceryPOS-terminal
-    powershell -ExecutionPolicy Bypass -File .\JoinTerminal.ps1 -Mode join
-    ```
-
+2. In that folder, double-click **Join Grocery POS.cmd** and answer Yes.
+   Its first line names the package folder. The same step joins a new
+   terminal, rejoins one after a new certificate, and changes nothing on a
+   terminal that is already up to date.
 3. The script shows the certificate thumbprint before trusting it. It must
    be **exactly the same** as the one the main PC showed. If it differs,
    stop and make a new package.
@@ -99,9 +95,11 @@ Terminals cannot connect until they rejoin. Steps:
    place), then double-click **Rejoin Grocery POS** and answer Yes. Compare
    the thumbprint as when joining.
 
-Without the shortcut, run the script yourself in an administrator window:
-`powershell -ExecutionPolicy Bypass -File .\JoinTerminal.ps1 -Mode rejoin`.
-An old package is refused ("thumbprint differs"): make a new one.
+A terminal without the **Rejoin Grocery POS** shortcut (joined before it
+existed) double-clicks **Join Grocery POS.cmd** in the new package instead.
+If the package is older than the main PC's certificate, the script says
+"This package is out of date" and names the folder to copy the new package
+over; nothing is changed.
 
 ## 5. Remove a terminal
 

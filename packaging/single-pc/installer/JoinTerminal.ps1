@@ -8,15 +8,22 @@
     terminal.mjs:
 
       join    verify root.crt's SHA-256, thumbprint and name constraints
-              (#605: exactly the canonical blob below, critical), trust it
-              (machine Root store, which Chrome on Windows honours), take
-              Windows time from the main PC, create the "Grocery POS" Chrome
-              shortcut and the "Rejoin Grocery POS" shortcut (this script,
-              -Mode rejoin, elevated), then check TLS with a plain GET of
-              the site root.
-      rejoin  the same, after deleting the previously trusted root by its
-              recorded thumbprint (a new main PC or a new root).
+              (#605: exactly the canonical blob below, critical), delete a
+              different previously trusted root by its recorded thumbprint
+              (a new main PC or a new root), trust this one (machine Root
+              store, which Chrome on Windows honours), take Windows time
+              from the main PC, create the "Grocery POS" Chrome shortcut and
+              the "Rejoin Grocery POS" shortcut (this script, -Mode join,
+              elevated), then check TLS with a plain GET of the site root.
+              With the same root already trusted (#636) it first checks the
+              main PC: a certificate that does not chain to this root means
+              the package is out of date (refused, nothing changed); with
+              everything in place it changes nothing.
+      rejoin  an alias of join, for older docs and shortcuts.
       leave   delete only the recorded root and both shortcuts.
+
+    "Join Grocery POS.cmd" in the package runs -Mode join -Pause -Elevate:
+    the script names the package folder, then asks for administrator rights.
 
     It never calls /v1/health*, which the LAN site refuses (#394).
 .EXAMPLE
@@ -27,7 +34,9 @@ param(
     [ValidateSet('join', 'rejoin', 'leave')]
     [string]$Mode = 'join',
     # Set by the "Rejoin Grocery POS" shortcut: keep the window open at the end.
-    [switch]$Pause
+    [switch]$Pause,
+    # Set by "Join Grocery POS.cmd" (#636): ask for administrator rights.
+    [switch]$Elevate
 )
 
 Set-StrictMode -Version Latest
@@ -56,13 +65,38 @@ function Stop-Failed([string]$Text) {
 # NAME_CONSTRAINTS_HEX in root-ca.mjs (terminal.test.mjs pins it).
 $ExpectedNameConstraints = '3063a061300b82096c6f63616c686f7374300a87087f000001ffffffff3022872000000000000000000000000000000001ffffffffffffffffffffffffffffffff300a87080a000000ff000000300a8708ac100000fff00000300a8708c0a80000ffff0000'
 
+$here = Split-Path -Parent $PSCommandPath
+
+# #636: name the package before anything else (and before UAC), so the
+# operator sees which package a shortcut uses.
+if ($Mode -ne 'leave') {
+    $made = ''
+    try {
+        $madeAt = (Get-Content -LiteralPath (Join-Path $here 'terminal.json') -Raw | ConvertFrom-Json).madeAt
+        if ($madeAt) {
+            $made = ', made ' + [DateTimeOffset]::Parse($madeAt, [Globalization.CultureInfo]::InvariantCulture).ToLocalTime().ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture)
+        }
+    } catch {
+        # Checked properly below.
+    }
+    Write-Host "Using the terminal package in $here$made"
+}
+
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = New-Object Security.Principal.WindowsPrincipal($identity)
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    if ($Elevate) {
+        $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $PSCommandPath + '"'), '-Mode', $Mode, '-Pause')
+        try {
+            Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList $arguments
+        } catch {
+            Stop-Refused 'Administrator rights are needed (the prompt was declined).'
+        }
+        exit 0
+    }
     Stop-Refused 'Run this from an administrator PowerShell window.'
 }
 
-$here = Split-Path -Parent $PSCommandPath
 $stateDir = Join-Path $env:ProgramData 'Valorthon\GroceryPOS-Terminal'
 $stateFile = Join-Path $stateDir 'terminal.json'
 # The app icon is kept here (#610), so the shortcut keeps it once the
@@ -162,9 +196,81 @@ if ($thumbprint -ne $info.rootThumbprint -or -not $isCa) {
 if (-not $isConstrained) {
     Stop-Refused "root.crt is not name-constrained to this shop's addresses (made before this check). Run the installer in repair mode on the main PC first, then make a new terminal package."
 }
+$url = $info.serverUrl + '/'
+# The package root's key id: a chain the main PC presents was issued by it
+# when an element is this root or names this key as its authority (every
+# Grocery POS root has the same subject, so names prove nothing).
+$rootSki = ''
+$skiExt = @($cert.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.14' })
+if ($skiExt.Count -eq 1) { $rootSki = ([System.Security.Cryptography.X509Certificates.X509SubjectKeyIdentifierExtension]$skiExt[0]).SubjectKeyIdentifier.ToLowerInvariant() }
+$script:issuedByPackageRoot = $false
+# Records the presented chain; validation itself is unchanged (only a
+# chain without policy errors is accepted).
+[Net.ServicePointManager]::ServerCertificateValidationCallback = {
+    param($sender, $certificate, $chain, $errors)
+    try {
+        if ($chain) {
+            foreach ($element in $chain.ChainElements) {
+                if ($element.Certificate.Thumbprint -eq $thumbprint) { $script:issuedByPackageRoot = $true }
+                foreach ($ext in $element.Certificate.Extensions) {
+                    if ($rootSki -and $ext.Oid.Value -eq '2.5.29.35' -and
+                        (($ext.RawData | ForEach-Object { $_.ToString('x2') }) -join '').Contains($rootSki)) {
+                        $script:issuedByPackageRoot = $true
+                    }
+                }
+            }
+        }
+    } catch {
+        # Unknown issuer: treated as not this package's root.
+    }
+    return $errors -eq [Net.Security.SslPolicyErrors]::None
+}
+function Get-TrustFailureText([bool]$FreshJoin) {
+    if (-not $script:issuedByPackageRoot) {
+        if ($FreshJoin) {
+            return "The certificate from this package was installed, but the main PC now uses a newer one. Copy the new terminal package over $here and run Rejoin Grocery POS."
+        }
+        return $staleText
+    }
+    return "The main PC's certificate could not be verified. This PC's date and time: $(Get-Date). Check this PC's date and time, then run this again."
+}
+
+# A TLS failure because the certificate is not trusted (not an unreachable
+# main PC): WebException status TrustFailure.
+function Test-TrustFailure($ErrorRecord) {
+    $e = $ErrorRecord.Exception
+    while ($e) {
+        if ($e -is [System.Net.WebException] -and $e.Status -eq [System.Net.WebExceptionStatus]::TrustFailure) { return $true }
+        $e = $e.InnerException
+    }
+    return $false
+}
+$staleText = "This package is out of date: the main PC's certificate was renewed. Copy the new terminal package over $here and run Rejoin Grocery POS again."
+
+# #636: join and rejoin are one step. A different recorded root is replaced;
+# the same root already trusted is checked against the main PC first.
 $replacing = $recorded -and ($recorded.thumbprint -ne $thumbprint)
-if ($Mode -eq 'join' -and $replacing) {
-    Stop-Refused 'This terminal already trusts another Grocery POS root. Use -Mode rejoin to replace it.'
+$rootTrusted = Test-Path -LiteralPath "Cert:\LocalMachine\Root\$thumbprint"
+if ($recorded -and -not $replacing -and $rootTrusted) {
+    try {
+        $response = Invoke-WebRequest -UseBasicParsing -TimeoutSec 15 -Uri $url
+        if ($response.StatusCode -ne 200) { throw "HTTP $($response.StatusCode)" }
+    } catch {
+        if (Test-TrustFailure $_) {
+            Write-Host "Failed: $(Get-TrustFailureText $false) Nothing was changed." -ForegroundColor Red
+            Exit-Script 1
+        }
+        Stop-Failed ("The main PC did not answer at $url ($($_.Exception.Message)). Nothing was changed.`n" +
+            'Check that the main PC is on and on the same network; then run this again.')
+    }
+    $complete = $true
+    foreach ($link in ($shortcuts + $rejoinShortcuts)) {
+        if (-not (Test-Path -LiteralPath $link)) { $complete = $false }
+    }
+    if ($complete) {
+        Write-Host "Already joined to $($info.serverUrl); nothing changed."
+        Exit-Script 0
+    }
 }
 
 if ($replacing) { Remove-Root $recorded.thumbprint }
@@ -206,7 +312,6 @@ foreach ($hive in 'HKLM:', 'HKCU:') {
     }
 }
 if (-not $chrome) { Stop-Failed 'Google Chrome is not installed. Install it, then run this again.' }
-$url = $info.serverUrl + '/'
 $shell = New-Object -ComObject WScript.Shell
 foreach ($link in $shortcuts) {
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $link) | Out-Null
@@ -219,7 +324,7 @@ foreach ($link in $shortcuts) {
 }
 
 # "Rejoin Grocery POS" (#605): this script from this package folder with
-# -Mode rejoin. Copying a new package over this folder makes the rejoin one
+# -Mode join (#636; join replaces another root by itself). Copying a new package over this folder makes the rejoin one
 # click. Marked "Run as administrator" (the .lnk RunAsUser flag, 0x20 in
 # the LinkFlags byte at offset 0x15), as the script needs.
 $powershellExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
@@ -227,7 +332,7 @@ foreach ($link in $rejoinShortcuts) {
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $link) | Out-Null
     $shortcut = $shell.CreateShortcut($link)
     $shortcut.TargetPath = $powershellExe
-    $shortcut.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $PSCommandPath + '" -Mode rejoin -Pause'
+    $shortcut.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $PSCommandPath + '" -Mode join -Pause'
     $shortcut.WorkingDirectory = $here
     $shortcut.Description = 'Rejoin the Grocery POS main PC with the terminal package in ' + $here
     $shortcut.IconLocation = (Join-Path $here 'rejoin-grocery-pos.ico') + ',0'
@@ -243,6 +348,7 @@ try {
     $response = Invoke-WebRequest -UseBasicParsing -TimeoutSec 15 -Uri $url
     if ($response.StatusCode -ne 200) { throw "HTTP $($response.StatusCode)" }
 } catch {
+    if (Test-TrustFailure $_) { Stop-Failed (Get-TrustFailureText (-not $recorded -or $replacing)) }
     Stop-Failed ("Joined, but the main PC did not answer securely at $url ($($_.Exception.Message)).`n" +
         'Check that the main PC is on, on the same network, and that its date and time are right; then run this again.')
 }
