@@ -474,6 +474,16 @@ describe('sales errors (issue #18)', () => {
         );
         for (const shown of ['Sale #', 'Amount', 'Status'])
             expect(classes(th(shown))).not.toContain('hidden');
+        // #627: date, cashier and payment under the sale number.
+        const meta = document.querySelector('[data-testid="row-meta"]')!;
+        expect(meta.className).toContain('lg:hidden');
+        // Cashier until its column shows (md), payment until sm.
+        const cashier = meta.querySelector('[data-testid="row-cashier"]')!;
+        expect(cashier.className).toBe('md:hidden');
+        expect(cashier.textContent).toContain('ana');
+        expect(
+            meta.querySelector('[data-testid="row-payment"]')!.className,
+        ).toBe('sm:hidden');
         document.querySelector<HTMLElement>('tbody tr.cursor-pointer')!.click();
         await flush();
         expect(

@@ -57,6 +57,12 @@
                 <template #cell-restockedBy="{ item }">{{
                     item.restockedBy ?? 'N/A'
                 }}</template>
+                <!-- #627: a date stays on one line. -->
+                <template #cell-date="{ value }"
+                    ><span class="whitespace-nowrap">{{
+                        value
+                    }}</span></template
+                >
             </BaseTable>
         </PageCard>
     </PageFrame>

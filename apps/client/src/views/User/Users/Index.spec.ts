@@ -402,7 +402,10 @@ describe('own account (issue #61)', () => {
 
     async function editRow(name: string) {
         const row = [...document.querySelectorAll('tbody tr')].find(
-            (tr) => tr.querySelector('td')?.textContent?.trim() === name,
+            (tr) =>
+                tr
+                    .querySelector('[data-testid="user-name"]')
+                    ?.textContent?.trim() === name,
         )!;
         row.querySelector<HTMLElement>('td')!.click();
         await flush();
@@ -529,7 +532,10 @@ describe('renaming users (issue #106)', () => {
 
     async function editRow(name: string) {
         const row = [...document.querySelectorAll('tbody tr')].find(
-            (tr) => tr.querySelector('td')?.textContent?.trim() === name,
+            (tr) =>
+                tr
+                    .querySelector('[data-testid="user-name"]')
+                    ?.textContent?.trim() === name,
         )!;
         row.querySelector<HTMLElement>('td')!.click();
         await flush();
@@ -975,6 +981,14 @@ describe('users list at 375px (issue #208)', () => {
         await mount();
         expect(narrowHeaders()).toEqual(['Name', 'Status', 'Actions']);
     });
+
+    it('shows the roles under the name on phones (#627)', async () => {
+        api.get.mockResolvedValue({ data: USERS });
+        await mount();
+        const meta = document.querySelector('[data-testid="row-meta"]')!;
+        expect(meta.className).toContain('sm:hidden');
+        expect(meta.textContent).toContain('Seller');
+    });
 });
 
 describe('column help (#263)', () => {
@@ -1159,7 +1173,10 @@ describe('step-up re-auth (#310)', () => {
 
     async function editAna() {
         const row = [...document.querySelectorAll('tbody tr')].find(
-            (tr) => tr.querySelector('td')?.textContent?.trim() === 'ana',
+            (tr) =>
+                tr
+                    .querySelector('[data-testid="user-name"]')
+                    ?.textContent?.trim() === 'ana',
         )!;
         row.querySelector<HTMLElement>('td')!.click();
         await flush();

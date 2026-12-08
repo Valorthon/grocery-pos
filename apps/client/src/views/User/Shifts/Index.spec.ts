@@ -278,8 +278,15 @@ describe('Shifts table design (#243)', () => {
         expect(headerClasses('Terminal')).toEqual(
             expect.arrayContaining(['hidden', 'md:table-cell']),
         );
-        for (const shown of ['Cashier', 'Status', 'Opened'])
+        expect(headerClasses('Opened')).toEqual(
+            expect.arrayContaining(['hidden', 'sm:table-cell']),
+        );
+        for (const shown of ['Cashier', 'Status'])
             expect(headerClasses(shown)).not.toContain('hidden');
+        // #627: when it opened, under the cashier on phones.
+        const meta = document.querySelector('[data-testid="row-meta"]')!;
+        expect(meta.className).toContain('sm:hidden');
+        expect(meta.textContent!.trim()).not.toBe('');
     });
 });
 

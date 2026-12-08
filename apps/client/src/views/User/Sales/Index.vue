@@ -154,6 +154,22 @@
                     @click:row="showDetails"
                     @retry="fetchSales"
                 >
+                    <template #cell-saleNumber="{ item }">
+                        <span class="whitespace-nowrap">{{
+                            item.saleNumber
+                        }}</span>
+                        <!-- Phones (#627): the hidden columns on a second line. -->
+                        <span
+                            class="block text-xs text-muted lg:hidden"
+                            data-testid="row-meta"
+                            >{{ item.date
+                            }}<span class="md:hidden" data-testid="row-cashier">
+                                · {{ item.cashier }}</span
+                            ><span class="sm:hidden" data-testid="row-payment">
+                                · {{ item.paymentType }}</span
+                            ></span
+                        >
+                    </template>
                     <template #cell-amount="{ value }">
                         <span class="font-bold">{{ value }}</span>
                     </template>

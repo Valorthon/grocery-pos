@@ -186,8 +186,17 @@ describe('Purchase orders page (#123)', () => {
         expect(headerClasses('Lines')).toEqual(
             expect.arrayContaining(['hidden', 'md:table-cell']),
         );
-        for (const shown of ['Order', 'Supplier', 'Status'])
+        for (const hidden of ['Supplier', 'Expected total'])
+            expect(headerClasses(hidden)).toEqual(
+                expect.arrayContaining(['hidden', 'sm:table-cell']),
+            );
+        for (const shown of ['Order', 'Status'])
             expect(headerClasses(shown)).not.toContain('hidden');
+        // #627: supplier, date and total under the reference on phones.
+        const meta = document.querySelector('[data-testid="row-meta"]')!;
+        expect(meta.className).toContain('sm:hidden');
+        expect(meta.textContent).toContain('Farm (archived)');
+        expect(meta.closest('td')!.textContent).toMatch(/PO-/);
     });
 
     it('badges every status and opens from a 44px trailing icon (#243)', async () => {

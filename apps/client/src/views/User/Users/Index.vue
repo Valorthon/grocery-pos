@@ -40,6 +40,15 @@
                 @click:row="openEdit"
                 @retry="fetchUsers"
             >
+                <template #cell-name="{ item }">
+                    <span data-testid="user-name">{{ item.name }}</span>
+                    <!-- Phones (#627): the roles on a second line. -->
+                    <span
+                        class="block text-xs text-muted sm:hidden"
+                        data-testid="row-meta"
+                        >{{ item.roles.map(roleLabel).join(', ') }}</span
+                    >
+                </template>
                 <template #cell-roles="{ item }">
                     <div class="flex flex-wrap gap-1">
                         <Badge
