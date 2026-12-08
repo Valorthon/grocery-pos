@@ -43,6 +43,27 @@ export const REJOIN_SHORTCUT_NAME = `Rejoin ${PRODUCT}.lnk`;
 export function stalePackageMessage(folder) {
     return `This package is out of date: the main PC's certificate was renewed. Copy the new terminal package over ${folder} and run Rejoin ${PRODUCT} again.`;
 }
+
+/**
+ * What JoinTerminal.ps1 says on a TLS trust failure (#636). Only a server
+ * chain not issued by the package's root (`issuedByPackageRoot` false:
+ * no chain element is that root and none names its key as authority) is
+ * an out-of-date package; otherwise (wrong clock, expired leaf) the
+ * certificate could not be verified and this PC's date and time are shown.
+ * `freshJoin`: the package's root was just installed by this run.
+ */
+export function trustFailureMessage({
+    freshJoin,
+    issuedByPackageRoot,
+    folder,
+    now,
+}) {
+    if (!issuedByPackageRoot)
+        return freshJoin
+            ? `The certificate from this package was installed, but the main PC now uses a newer one. Copy the new terminal package over ${folder} and run Rejoin ${PRODUCT}.`
+            : stalePackageMessage(folder);
+    return `The main PC's certificate could not be verified. This PC's date and time: ${now}. Check this PC's date and time, then run this again.`;
+}
 const NOT_CONSTRAINED =
     "The local root is not name-constrained (made before Grocery POS limited it to this shop's addresses). Run the installer in repair mode on the main PC first, then make a new terminal package.";
 
@@ -289,8 +310,9 @@ export function readmeText(info) {
         `Root certificate SHA-256: ${info.rootSha256}`,
         '',
         'On the terminal (Windows with Google Chrome, on the same shop network):',
-        `1. Copy this folder (GroceryPOS-terminal-${info.lanIp}) to the terminal, for example to C:\\GroceryPOS-terminal.`,
-        '   Keep it there: rejoining uses it.',
+        `1. First copy this folder (GroceryPOS-terminal-${info.lanIp}) to this PC, for example to C:\\GroceryPOS-terminal.`,
+        '   Do not run it from a network drive or USB stick. Keep it there:',
+        '   rejoining uses it.',
         `2. Double-click "${PACKAGE_FILES.launcher}" in it and answer Yes.`,
         '   The same step joins a new terminal, rejoins one after a new',
         '   certificate, and changes nothing on a terminal already up to date.',

@@ -73,7 +73,9 @@ if ($Mode -ne 'leave') {
     $made = ''
     try {
         $madeAt = (Get-Content -LiteralPath (Join-Path $here 'terminal.json') -Raw | ConvertFrom-Json).madeAt
-        if ($madeAt) { $made = ', made ' + ([DateTime]::Parse($madeAt).ToLocalTime().ToString('yyyy-MM-dd HH:mm')) }
+        if ($madeAt) {
+            $made = ', made ' + [DateTimeOffset]::Parse($madeAt, [Globalization.CultureInfo]::InvariantCulture).ToLocalTime().ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture)
+        }
     } catch {
         # Checked properly below.
     }
@@ -195,6 +197,44 @@ if (-not $isConstrained) {
     Stop-Refused "root.crt is not name-constrained to this shop's addresses (made before this check). Run the installer in repair mode on the main PC first, then make a new terminal package."
 }
 $url = $info.serverUrl + '/'
+# The package root's key id: a chain the main PC presents was issued by it
+# when an element is this root or names this key as its authority (every
+# Grocery POS root has the same subject, so names prove nothing).
+$rootSki = ''
+$skiExt = @($cert.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.14' })
+if ($skiExt.Count -eq 1) { $rootSki = ([System.Security.Cryptography.X509Certificates.X509SubjectKeyIdentifierExtension]$skiExt[0]).SubjectKeyIdentifier.ToLowerInvariant() }
+$script:issuedByPackageRoot = $false
+# Records the presented chain; validation itself is unchanged (only a
+# chain without policy errors is accepted).
+[Net.ServicePointManager]::ServerCertificateValidationCallback = {
+    param($sender, $certificate, $chain, $errors)
+    try {
+        if ($chain) {
+            foreach ($element in $chain.ChainElements) {
+                if ($element.Certificate.Thumbprint -eq $thumbprint) { $script:issuedByPackageRoot = $true }
+                foreach ($ext in $element.Certificate.Extensions) {
+                    if ($rootSki -and $ext.Oid.Value -eq '2.5.29.35' -and
+                        (($ext.RawData | ForEach-Object { $_.ToString('x2') }) -join '').Contains($rootSki)) {
+                        $script:issuedByPackageRoot = $true
+                    }
+                }
+            }
+        }
+    } catch {
+        # Unknown issuer: treated as not this package's root.
+    }
+    return $errors -eq [Net.Security.SslPolicyErrors]::None
+}
+function Get-TrustFailureText([bool]$FreshJoin) {
+    if (-not $script:issuedByPackageRoot) {
+        if ($FreshJoin) {
+            return "The certificate from this package was installed, but the main PC now uses a newer one. Copy the new terminal package over $here and run Rejoin Grocery POS."
+        }
+        return $staleText
+    }
+    return "The main PC's certificate could not be verified. This PC's date and time: $(Get-Date). Check this PC's date and time, then run this again."
+}
+
 # A TLS failure because the certificate is not trusted (not an unreachable
 # main PC): WebException status TrustFailure.
 function Test-TrustFailure($ErrorRecord) {
@@ -217,7 +257,7 @@ if ($recorded -and -not $replacing -and $rootTrusted) {
         if ($response.StatusCode -ne 200) { throw "HTTP $($response.StatusCode)" }
     } catch {
         if (Test-TrustFailure $_) {
-            Write-Host "Failed: $staleText Nothing was changed." -ForegroundColor Red
+            Write-Host "Failed: $(Get-TrustFailureText $false) Nothing was changed." -ForegroundColor Red
             Exit-Script 1
         }
         Stop-Failed ("The main PC did not answer at $url ($($_.Exception.Message)). Nothing was changed.`n" +
@@ -308,7 +348,7 @@ try {
     $response = Invoke-WebRequest -UseBasicParsing -TimeoutSec 15 -Uri $url
     if ($response.StatusCode -ne 200) { throw "HTTP $($response.StatusCode)" }
 } catch {
-    if (Test-TrustFailure $_) { Stop-Failed $staleText }
+    if (Test-TrustFailure $_) { Stop-Failed (Get-TrustFailureText (-not $recorded -or $replacing)) }
     Stop-Failed ("Joined, but the main PC did not answer securely at $url ($($_.Exception.Message)).`n" +
         'Check that the main PC is on, on the same network, and that its date and time are right; then run this again.')
 }

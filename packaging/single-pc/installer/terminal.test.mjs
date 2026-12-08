@@ -28,6 +28,7 @@ import {
     writePackage,
     stalePackageMessage,
     launcherText,
+    trustFailureMessage,
 } from './terminal.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -249,6 +250,39 @@ test('same root already trusted: check the main PC first, then change nothing (#
     );
 });
 
+test('a TLS trust failure is called out of date only for another issuer (#636)', () => {
+    const folder = 'C:\\GroceryPOS-terminal';
+    assert.equal(
+        trustFailureMessage({
+            freshJoin: false,
+            issuedByPackageRoot: false,
+            folder,
+        }),
+        stalePackageMessage(folder),
+    );
+    assert.match(
+        trustFailureMessage({
+            freshJoin: true,
+            issuedByPackageRoot: false,
+            folder,
+        }),
+        /^The certificate from this package was installed, but the main PC now uses a newer one\. Copy the new terminal package over C:\\GroceryPOS-terminal and run Rejoin Grocery POS\.$/,
+    );
+    for (const freshJoin of [true, false]) {
+        const text = trustFailureMessage({
+            freshJoin,
+            issuedByPackageRoot: true,
+            folder,
+            now: '2026-12-08 10:00',
+        });
+        assert.doesNotMatch(text, /out of date|newer one/);
+        assert.match(
+            text,
+            /could not be verified.*2026-12-08 10:00.*Check this PC's date and time/,
+        );
+    }
+});
+
 test('a root.crt whose own thumbprint or CA flag differs is refused before trust', () => {
     const info = terminalInfo('192.168.1.10', rootA);
     const other = terminalInfo('192.168.1.10', rootB);
@@ -359,6 +393,8 @@ test('package writes the public root, info, script and readme from the stored LA
     // #636: one double-click step; the old-package claim is the real check.
     assert.match(readme, /Double-click "Join Grocery POS\.cmd"/);
     assert.match(readme, /out of date and changes nothing/);
+    assert.match(readme, /First copy this folder .* to this PC/);
+    assert.match(readme, /Do not run it from a network drive or USB stick/);
     assert.doesNotMatch(readme, /thumbprint differs/);
     assert.doesNotMatch(readme, /-Mode rejoin/);
     assert.equal(
@@ -484,7 +520,22 @@ test('JoinTerminal.ps1 follows the plan', async () => {
         /Already joined to \$\(\$info\.serverUrl\); nothing changed\./,
     );
     assert.ok(
-        ps.indexOf('$staleText Nothing was changed') < ps.indexOf('-addstore'),
+        ps.indexOf('Get-TrustFailureText $false) Nothing was changed') <
+            ps.indexOf('-addstore'),
+    );
+    // The presented chain decides "out of date"; validation stays strict.
+    assert.match(ps, /ServerCertificateValidationCallback/);
+    assert.match(
+        ps,
+        /return \$errors -eq \[Net\.Security\.SslPolicyErrors\]::None/,
+    );
+    assert.match(ps, /'2\.5\.29\.35'/);
+    assert.match(ps, /check this PC's date and time/i);
+    assert.match(ps, /\$\(Get-Date\)/);
+    assert.match(ps, /now uses a newer one/);
+    assert.match(
+        ps,
+        /\[DateTimeOffset\]::Parse\(\$madeAt, \[Globalization\.CultureInfo\]::InvariantCulture\)/,
     );
     assert.ok(
         ps.indexOf('Already joined') < ps.lastIndexOf('Remove-Root $recorded'),
