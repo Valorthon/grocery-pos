@@ -122,9 +122,9 @@ const { request, confirm, answer } = useConfirm();
 const router = useRouter();
 const headers: TableHeader[] = [
     { key: 'name', title: 'Supplier', rowHeader: true },
-    { key: 'contactPerson', title: 'Contact person' },
-    { key: 'phone', title: 'Phone' },
-    { key: 'email', title: 'Email' },
+    { key: 'contactPerson', title: 'Contact person', hideBelow: 'md' },
+    { key: 'phone', title: 'Phone', hideBelow: 'sm' },
+    { key: 'email', title: 'Email', hideBelow: 'lg' },
     { key: 'status', title: 'Status', help: SUPPLIER_HELP.status },
     { key: 'actions', title: 'Actions', align: 'right' },
 ];

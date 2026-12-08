@@ -2,7 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, type App } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import Index from './Index.vue';
-import { click, flush, type, headerText } from '@/testing/form-dom';
+import {
+    click,
+    flush,
+    type,
+    headerText,
+    headerClasses,
+} from '@/testing/form-dom';
 import { useUIStore } from '@/stores/ui';
 const api = vi.hoisted(() => ({
     get: vi.fn(),
@@ -320,5 +326,20 @@ describe('columns and row menu (#172)', () => {
         expect(document.querySelector('[role=dialog]')?.textContent).toContain(
             'Edit supplier',
         );
+    });
+
+    it('keeps the Actions column on screen on phones (#625)', async () => {
+        await mount();
+        expect(headerClasses('Contact person')).toEqual(
+            expect.arrayContaining(['hidden', 'md:table-cell']),
+        );
+        expect(headerClasses('Phone')).toEqual(
+            expect.arrayContaining(['hidden', 'sm:table-cell']),
+        );
+        expect(headerClasses('Email')).toEqual(
+            expect.arrayContaining(['hidden', 'lg:table-cell']),
+        );
+        for (const shown of ['Supplier', 'Status', 'Actions'])
+            expect(headerClasses(shown)).not.toContain('hidden');
     });
 });

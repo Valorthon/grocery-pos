@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { inFooter, openDates, openMoreFilters } from '@/testing/form-dom';
+import {
+    headerClasses,
+    inFooter,
+    openDates,
+    openMoreFilters,
+} from '@/testing/form-dom';
 import { type App, createApp, nextTick } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import {
@@ -264,6 +269,17 @@ describe('Shifts table design (#243)', () => {
         expect(document.body.textContent).toContain(
             'Press Enter to open the shift report',
         );
+    });
+    it('keeps the main columns on screen on phones (#625)', async () => {
+        await mount();
+        expect(headerClasses('Closed')).toEqual(
+            expect.arrayContaining(['hidden', 'sm:table-cell']),
+        );
+        expect(headerClasses('Terminal')).toEqual(
+            expect.arrayContaining(['hidden', 'md:table-cell']),
+        );
+        for (const shown of ['Cashier', 'Status', 'Opened'])
+            expect(headerClasses(shown)).not.toContain('hidden');
     });
 });
 

@@ -665,7 +665,7 @@ onBeforeUnmount(() => {
 // ---------------------------------------------------------------- list
 const headers = [
     { key: 'reference', title: 'Order' },
-    { key: 'createdAt', title: 'Created' },
+    { key: 'createdAt', title: 'Created', hideBelow: 'sm' as const },
     { key: 'supplier', title: 'Supplier' },
     { key: 'status', title: 'Status', help: PURCHASE_ORDER_HELP.status },
     {
@@ -673,6 +673,7 @@ const headers = [
         title: 'Lines',
         align: 'right' as const,
         help: PURCHASE_ORDER_HELP.lines,
+        hideBelow: 'md' as const,
     },
     {
         key: 'expectedTotal',

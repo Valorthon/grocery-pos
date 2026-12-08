@@ -21,6 +21,7 @@ import {
     pickFirstMatch,
     type,
     inFooter,
+    headerClasses,
 } from '@/testing/form-dom';
 import { PURCHASE_ORDER_HELP } from '@/components/User/PurchaseOrder/purchase-order';
 import { SEARCH_DEBOUNCE_MS } from '@/composables/useProductMatches';
@@ -175,6 +176,18 @@ describe('Purchase orders page (#123)', () => {
         await mount();
         expect(document.body.textContent).toContain('Farm (archived)');
         expect(document.body.textContent).toContain('Sent');
+    });
+
+    it('keeps the main columns on screen on phones (#625)', async () => {
+        await mount();
+        expect(headerClasses('Created')).toEqual(
+            expect.arrayContaining(['hidden', 'sm:table-cell']),
+        );
+        expect(headerClasses('Lines')).toEqual(
+            expect.arrayContaining(['hidden', 'md:table-cell']),
+        );
+        for (const shown of ['Order', 'Supplier', 'Status'])
+            expect(headerClasses(shown)).not.toContain('hidden');
     });
 
     it('badges every status and opens from a 44px trailing icon (#243)', async () => {
