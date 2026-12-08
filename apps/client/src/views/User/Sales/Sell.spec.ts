@@ -688,18 +688,65 @@ describe('Sell scan box after the other controls (issue #22 review)', () => {
 });
 
 describe('Sell receipt on screen (issue #22 review, decision 2026-09-25)', () => {
-    it('takes the focus on the receipt itself, so Enter alone does nothing', async () => {
-        await completeSale();
+    it('takes the focus on the receipt itself; Enter right after opening does nothing', async () => {
+        withMilkOnTicket();
+        serve(() => Promise.resolve([]));
+        post.mockResolvedValue({ data: RECEIPT });
+        mount();
+        await clickButton(buttonNamed('Tender & Charge'));
+        const amount = document.activeElement as HTMLInputElement;
+        amount.value = '100';
+        amount.dispatchEvent(new Event('input'));
+        amount.form!.dispatchEvent(
+            new Event('submit', { bubbles: true, cancelable: true }),
+        );
+        await flush();
         const receipt = dialog('Transaction Complete');
+        expect(receipt).not.toBeNull();
         expect(document.activeElement).toBe(receipt);
 
+        // A double Enter or a scanner's trailing Enter (#640 guard).
         await press('Enter');
-        await settleTransitions();
         expect(dialog('Transaction Complete')).not.toBeNull();
         expect(get).not.toHaveBeenCalledWith(
             `/products/${MILK.EAN}`,
             STOCK_LOOKUP,
         );
+    });
+
+    it('Enter is Next Sale once the guard has passed (#640)', async () => {
+        await completeSale();
+        const enter = await press('Enter');
+        await settleTransitions();
+        expect(enter.defaultPrevented).toBe(true);
+        expect(dialog('Transaction Complete')).toBeNull();
+        expect(document.activeElement).toBe(input());
+        expect(cartNames()).toEqual([]);
+    });
+
+    it('arrow keys scroll the sale summary (#640)', async () => {
+        await completeSale();
+        const paper = document.querySelector('[data-testid="receipt-paper"]')!;
+        const box = paper.parentElement!;
+        let top = 0;
+        Object.defineProperty(box, 'scrollHeight', { value: 1000 });
+        Object.defineProperty(box, 'clientHeight', { value: 200 });
+        Object.defineProperty(box, 'scrollTop', {
+            get: () => top,
+            set: (v: number) => (top = v),
+        });
+        const down = await press('ArrowDown');
+        expect(down.defaultPrevented).toBe(true);
+        expect(top).toBe(40);
+        await press('PageDown');
+        expect(top).toBe(220);
+        await press('End');
+        expect(top).toBe(800);
+        await press('ArrowUp');
+        expect(top).toBe(760);
+        await press('Home');
+        expect(top).toBe(0);
+        expect(dialog('Transaction Complete')).not.toBeNull();
     });
 
     it('starts the next sale with a scan typed on the receipt', async () => {

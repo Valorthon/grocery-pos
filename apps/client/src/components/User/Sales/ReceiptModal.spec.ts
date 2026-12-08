@@ -9,6 +9,7 @@ import {
     TenderType,
 } from '@grocery-pos/contracts';
 import ReceiptModal from './ReceiptModal.vue';
+import BaseModal from '@/components/ui/BaseModal.vue';
 import type { Receipt } from '@grocery-pos/contracts';
 
 const RECEIPT: Receipt = {
@@ -223,5 +224,84 @@ describe('ReceiptModal review mode (#417)', () => {
             document.dispatchEvent(new KeyboardEvent('keydown', { key }));
         expect(onScan).not.toHaveBeenCalled();
         expect(byTestId('receipt-close')).not.toBeNull();
+    });
+});
+
+describe('ReceiptModal keys (#640 review)', () => {
+    async function mountWith(onTop = ref(false)) {
+        const events: string[] = [];
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        app = createApp(() => [
+            h(ReceiptModal, {
+                modelValue: true,
+                receipt: RECEIPT,
+                'onNew-sale': () => events.push('new-sale'),
+                onScan: (code: string) => events.push(`scan:${code}`),
+            }),
+            h(BaseModal, { modelValue: onTop.value, title: 'On top' }, () =>
+                h('button', { type: 'button' }, 'Inner'),
+            ),
+        ]);
+        app.mount(host);
+        await flush();
+        return events;
+    }
+
+    function key(name: string, init: KeyboardEventInit = {}) {
+        const event = new KeyboardEvent('keydown', {
+            key: name,
+            bubbles: true,
+            cancelable: true,
+            ...init,
+        });
+        (document.activeElement ?? document.body).dispatchEvent(event);
+        return event;
+    }
+
+    it('ignores Enter and arrows while another modal is on top', async () => {
+        vi.useFakeTimers();
+        const onTop = ref(false);
+        const events = await mountWith(onTop);
+        onTop.value = true;
+        await flush();
+        vi.advanceTimersByTime(500);
+        const enter = key('Enter');
+        const down = key('ArrowDown');
+        expect(enter.defaultPrevented).toBe(false);
+        expect(down.defaultPrevented).toBe(false);
+        expect(events).toEqual([]);
+    });
+
+    it('leaves Enter on a focused button to that button', async () => {
+        vi.useFakeTimers();
+        const events = await mountWith();
+        vi.advanceTimersByTime(500);
+        const next = [...document.querySelectorAll('button')].find((b) =>
+            b.textContent?.includes('Next Sale'),
+        )!;
+        next.focus();
+        const enter = key('Enter');
+        expect(enter.defaultPrevented).toBe(false);
+        expect(events).toEqual([]);
+    });
+
+    it('ignores a repeated Enter', async () => {
+        vi.useFakeTimers();
+        const events = await mountWith();
+        vi.advanceTimersByTime(500);
+        key('Enter', { repeat: true });
+        expect(events).toEqual([]);
+        key('Enter');
+        expect(events).toEqual(['new-sale']);
+    });
+
+    it('still scans a burst whose Enter comes after the guard', async () => {
+        vi.useFakeTimers();
+        const events = await mountWith();
+        for (const d of '4800016644290') key(d);
+        vi.advanceTimersByTime(400);
+        key('Enter');
+        expect(events).toEqual(['scan:4800016644290']);
     });
 });

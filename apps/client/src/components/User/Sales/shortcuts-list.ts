@@ -103,6 +103,17 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
         ],
     },
     {
+        title: 'Transaction complete',
+        rows: [
+            { keys: 'Enter', label: 'Next sale' },
+            {
+                keys: '↑ ↓ PgUp PgDn Home End',
+                label: 'Scroll the sale summary',
+            },
+            { keys: 'Scan', label: 'Start the next sale with that item' },
+        ],
+    },
+    {
         title: 'Other',
         rows: [reg('MENU'), reg('SHORTCUTS')],
     },
