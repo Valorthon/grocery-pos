@@ -4882,6 +4882,40 @@ describe('Sell matches dialog (#572)', () => {
         expect(document.querySelector('[data-testid="no-match"]')).toBeNull();
     });
 
+    it('Escape clears a scan box whose text matches nothing (#645)', async () => {
+        serve(() => Promise.resolve([]));
+        mount();
+        input().focus();
+        input().value = '123';
+        input().dispatchEvent(new Event('input'));
+        await vi.advanceTimersByTimeAsync(MATCHES_DELAY_MS);
+        await flush();
+        expect(
+            document.querySelector('[data-testid="no-match"]'),
+        ).not.toBeNull();
+
+        const esc = new KeyboardEvent('keydown', {
+            key: 'Escape',
+            bubbles: true,
+            cancelable: true,
+        });
+        input().dispatchEvent(esc);
+        await flush();
+        expect(esc.defaultPrevented).toBe(true);
+        expect(input().value).toBe('');
+        expect(document.activeElement).toBe(input());
+        expect(document.querySelector('[data-testid="no-match"]')).toBeNull();
+
+        // An empty box leaves Escape alone.
+        const again = new KeyboardEvent('keydown', {
+            key: 'Escape',
+            bubbles: true,
+            cancelable: true,
+        });
+        input().dispatchEvent(again);
+        expect(again.defaultPrevented).toBe(false);
+    });
+
     it('hides the no-match note while the ticket is locked', async () => {
         serve(() => Promise.resolve([]));
         mount();

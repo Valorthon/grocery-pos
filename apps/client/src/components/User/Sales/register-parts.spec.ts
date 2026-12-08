@@ -77,6 +77,15 @@ it('scan box: two-way query, no Qty picker, actions emitted, input exposed', asy
     q<HTMLButtonElement>('[aria-label="Clear search"]').click();
     expect(on.clear).toHaveBeenCalledOnce();
 
+    // Escape clears a box with text too, matches or not (#645).
+    const esc = new KeyboardEvent('keydown', {
+        key: 'Escape',
+        cancelable: true,
+    });
+    input.dispatchEvent(esc);
+    expect(esc.defaultPrevented).toBe(true);
+    expect(on.clear).toHaveBeenCalledTimes(2);
+
     input.form!.dispatchEvent(new Event('submit', { cancelable: true }));
     expect(on.submit).toHaveBeenCalledOnce();
 });

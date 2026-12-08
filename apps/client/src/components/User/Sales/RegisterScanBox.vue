@@ -25,7 +25,7 @@
                 "
                 class="w-full min-h-14 pl-12 py-3 bg-surface text-ink placeholder:text-muted text-base font-mono font-bold rounded-card border-2 border-line-strong shadow-card focus:border-leaf-600 focus:outline-3 focus:outline-offset-0 focus:outline-leaf-500 disabled:opacity-60 transition-colors"
                 @input="emit('search-change')"
-                @keydown="trackBurst"
+                @keydown="onKeydown"
             />
             <div
                 class="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-1"
@@ -152,6 +152,19 @@ let last = 0;
 let scanned = false;
 /** When the burst's Enter came: its submit must follow at once. */
 let enterAt = 0;
+
+/**
+ * Escape clears the box's text (#645), as × does, with or without
+ * matches; an empty box (or mid-IME composition) keeps Escape as is.
+ */
+function onKeydown(event: KeyboardEvent) {
+    if (event.key === 'Escape' && query.value && !event.isComposing) {
+        event.preventDefault();
+        emit('clear');
+        return;
+    }
+    trackBurst(event);
+}
 
 function trackBurst(event: KeyboardEvent) {
     if (event.repeat) return;

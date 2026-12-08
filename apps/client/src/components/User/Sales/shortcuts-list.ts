@@ -38,6 +38,7 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
         title: 'Register',
         rows: [
             reg('SCAN'),
+            { keys: 'Escape', label: 'Clear the scan box' },
             reg('DISCOUNT'),
             reg('CHARGE'),
             {
