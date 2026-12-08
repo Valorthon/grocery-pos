@@ -321,19 +321,25 @@ function isLoopback(address) {
     return a === '::1' || a.startsWith('127.');
 }
 
+/** The installer's record, and whether reading it was refused (not
+ *  elevated) rather than missing or corrupt (#456, #646). */
+async function readInstallerRecord(ctx, paths) {
+    try {
+        return {
+            state: JSON.parse(
+                await ctx.readText(join(paths.dirs.state, 'installer.json')),
+            ),
+            denied: false,
+        };
+    } catch (error) {
+        return { state: undefined, denied: isAccessDenied(error) };
+    }
+}
+
 // ------------------------------------------------------------ checks
 
 export async function checkVersions(ctx, paths, release) {
-    let state;
-    let denied = false;
-    try {
-        state = JSON.parse(
-            await ctx.readText(join(paths.dirs.state, 'installer.json')),
-        );
-    } catch (error) {
-        denied = isAccessDenied(error);
-        state = undefined;
-    }
+    const { state, denied } = await readInstallerRecord(ctx, paths);
     const releaseDir = release ?? state?.release;
     const info = releaseDir
         ? await readJson(ctx, join(releaseDir, 'VERSION.json'))
@@ -1326,15 +1332,7 @@ export async function checkClockSync(ctx) {
 /** The clock must not be behind anything this installation recorded. */
 export async function checkClock(ctx, paths, now) {
     const stamps = [];
-    let state;
-    let recordDenied = false;
-    try {
-        state = JSON.parse(
-            await ctx.readText(join(paths.dirs.state, 'installer.json')),
-        );
-    } catch (error) {
-        recordDenied = isAccessDenied(error);
-    }
+    const state = await readJson(ctx, join(paths.dirs.state, 'installer.json'));
     for (const at of Object.values(state?.stages ?? {})) stamps.push(at);
     const status = await readJson(ctx, paths.backupStatus);
     if (status?.updatedAt) stamps.push(status.updatedAt);
@@ -1475,15 +1473,10 @@ export async function diagnose(options, ctx = realContext()) {
     }
     const paths = layout(resolve(options.dataRoot));
     const now = ctx.now();
-    let state;
-    let recordDenied = false;
-    try {
-        state = JSON.parse(
-            await ctx.readText(join(paths.dirs.state, 'installer.json')),
-        );
-    } catch (error) {
-        recordDenied = isAccessDenied(error);
-    }
+    const { state, denied: recordDenied } = await readInstallerRecord(
+        ctx,
+        paths,
+    );
     const release = options.release ?? state?.release;
     const apiDir = options.api ?? (release ? join(release, 'api') : undefined);
     const programDir = release ? dirname(dirname(release)) : undefined;
