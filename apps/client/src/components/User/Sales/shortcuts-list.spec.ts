@@ -12,6 +12,7 @@ describe('keyboard shortcuts list (#557)', () => {
             'Ticket line / quantity',
             'Matches',
             'Payment',
+            'Transaction complete',
             'Other',
         ]);
     });
@@ -47,5 +48,7 @@ describe('keyboard shortcuts list (#557)', () => {
         expect(has('↓ / ↑', /quick amount/)).toBe(true);
         expect(has('Enter', /back to the scan box/)).toBe(true);
         expect(has('Escape', /typed quantity/)).toBe(true);
+        expect(has('Enter', /^Next sale$/)).toBe(true);
+        expect(has('↑ ↓ PgUp PgDn Home End', /sale summary/)).toBe(true);
     });
 });

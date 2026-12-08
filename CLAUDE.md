@@ -979,7 +979,7 @@ requestId}`. A 5xx never carries details or internals.
   reason on screen. The
   header buttons are no section (each has its Alt key). A "Keyboard shortcuts" dialog (#557)
   lists every register key in groups (Register, Ticket line / quantity,
-  Matches, Payment, Other), built from `REGISTER_KEYS`/`METHOD_KEYS` in
+  Matches, Payment, Transaction complete, Other), built from `REGISTER_KEYS`/`METHOD_KEYS` in
   `Sales/shortcuts-list.ts` (`shortcuts-list.spec.ts` fails on a missing
   key); the seller profile menu and Alt+K (every seller page) open it.
   F5 is never bound. Keys are off while a modal is open (except the
@@ -1056,8 +1056,11 @@ requestId}`. A 5xx never carries details or internals.
   typed miss keeps its text unselected; a
   scanned fragment with matches says "N items match…" and opens no
   matches dialog (#572).
-- While a receipt shows, a stray Enter does nothing and a scan starts the
-  next sale with that item.
+- While a receipt shows, a scan starts the next sale with that item, and
+  Enter is Next Sale (#640, owner decision 2026-12-08) except within
+  300 ms of opening (a double or scanner-trailing Enter does nothing) or
+  on a focused button; ↑/↓, Page Up/Down, Home/End scroll the summary.
+  The shortcuts list has a "Transaction complete" group.
 - Void Ticket asks first, with lines and units ("Void this ticket (2
   lines, 5 items)?", singular for 1). A removed line has a 5s Undo. Quantities are
   editable. There is no quantity multiplier (#550, owner decision

@@ -1,9 +1,10 @@
 <template>
     <!--
-        The dialog itself takes the focus (issue #22): a stray Enter (a
-        double Enter on checkout, a scanner's trailing Enter) presses
-        nothing, so the change due stays on screen. A scan typed here
-        starts the next sale (see onKeydown).
+        The dialog itself takes the focus (issue #22). Enter is Next Sale
+        (#640, owner decision 2026-12-08), except within ENTER_GUARD_MS of
+        opening, so a double Enter on checkout or a scanner's trailing
+        Enter keeps the change due on screen. A scan typed here starts the
+        next sale, and the arrow keys scroll the summary (see onKeydown).
     -->
     <BaseModal
         v-model="model"
@@ -30,6 +31,7 @@
             {{ notice }}
         </div>
         <div
+            ref="paperBox"
             class="p-4 sm:p-5 overflow-y-auto bg-paper num text-xs text-ink drop-shadow-sm"
         >
             <div
@@ -249,7 +251,7 @@ import {
     UnitOfMeasure,
     unitLabel,
 } from '@grocery-pos/contracts';
-import { computed, onBeforeUnmount, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { CheckCircle2, RotateCcw } from '@lucide/vue';
 import BaseModal from '@/components/ui/BaseModal.vue';
 import BaseButton from '@/components/ui/BaseButton.vue';
@@ -336,21 +338,80 @@ function nextSale() {
  * decision, 2026-09-25): printable keys are collected, and the Enter that
  * ends them emits `scan` with the code; the register then starts the next
  * sale and adds it through its usual scan path, so the scan is never lost.
- * An Enter with nothing collected is left alone: on the dialog it does
- * nothing, and on a button the cashier tabbed to it presses that button.
+ * An Enter with nothing collected is Next Sale (#640), unless it comes
+ * within ENTER_GUARD_MS of opening (a double Enter on checkout or a
+ * scanner's trailing Enter) or a button the cashier tabbed to has the
+ * focus (Enter presses that button). The arrows, Page Up/Down, Home and
+ * End scroll the summary (#640).
  */
+const ENTER_GUARD_MS = 300;
+const LINE_SCROLL_PX = 40;
+const SCROLL_KEYS = new Set([
+    'ArrowUp',
+    'ArrowDown',
+    'PageUp',
+    'PageDown',
+    'Home',
+    'End',
+]);
+
 let collected = '';
+let openedAt = 0;
+const paperBox = ref<HTMLElement | null>(null);
+
+/** The element that scrolls: the summary box, else the modal's body. */
+function scroller(): HTMLElement | null {
+    let el: HTMLElement | null = paperBox.value;
+    while (el && el !== document.body) {
+        if (el.scrollHeight > el.clientHeight) return el;
+        el = el.parentElement;
+    }
+    return paperBox.value?.parentElement ?? null;
+}
+
+function scrollSummary(key: string): boolean {
+    const el = scroller();
+    if (!el) return false;
+    const page = Math.max(LINE_SCROLL_PX, el.clientHeight * 0.9);
+    const max = Math.max(0, el.scrollHeight - el.clientHeight);
+    const by: Record<string, number> = {
+        ArrowUp: -LINE_SCROLL_PX,
+        ArrowDown: LINE_SCROLL_PX,
+        PageUp: -page,
+        PageDown: page,
+    };
+    const next =
+        key === 'Home'
+            ? 0
+            : key === 'End'
+              ? max
+              : Math.min(max, Math.max(0, el.scrollTop + (by[key] ?? 0)));
+    el.scrollTop = next;
+    return true;
+}
 
 function onKeydown(event: KeyboardEvent) {
     if (event.defaultPrevented) return;
     if (event.ctrlKey || event.altKey || event.metaKey) return;
+    const target = event.target as HTMLElement | null;
     if (event.key === 'Enter') {
-        if (!collected) return;
+        if (!collected) {
+            if (event.repeat) return;
+            if (target?.closest('button, a, input, select, textarea')) return;
+            if (Date.now() - openedAt < ENTER_GUARD_MS) return;
+            event.preventDefault();
+            event.stopPropagation();
+            nextSale();
+            return;
+        }
         event.preventDefault();
         event.stopPropagation();
         const code = collected;
         collected = '';
         emit('scan', code);
+    } else if (SCROLL_KEYS.has(event.key)) {
+        if (target?.closest('input, select, textarea')) return;
+        if (scrollSummary(event.key)) event.preventDefault();
     } else if (event.key === 'Backspace') {
         collected = collected.slice(0, -1);
     } else if (event.key.length === 1 && event.key !== ' ') {
@@ -360,6 +421,7 @@ function onKeydown(event: KeyboardEvent) {
 
 function listen(on: boolean) {
     collected = '';
+    openedAt = Date.now();
     if (on && !props.review) document.addEventListener('keydown', onKeydown);
     else document.removeEventListener('keydown', onKeydown);
 }
