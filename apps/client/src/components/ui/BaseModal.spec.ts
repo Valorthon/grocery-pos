@@ -417,7 +417,7 @@ describe('scrollable BaseModal (#217)', () => {
                 'flex',
                 'flex-col',
                 'max-h-[92vh]',
-                'max-h-[92dvh]',
+                'supports-[height:100dvh]:max-h-[92dvh]',
             ]),
         );
         expect(classes(body)).toEqual(
