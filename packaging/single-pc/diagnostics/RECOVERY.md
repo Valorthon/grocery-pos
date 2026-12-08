@@ -176,8 +176,9 @@ vendor runs **repair**, which does the same.
    this check: on this PC run **Make terminal package**, copy the new
    package over the old one on every terminal and double-click **Rejoin
    Grocery POS** there, right away. Terminals cannot connect in between.
-   A terminal refuses an old package ("thumbprint differs") or a
-   certificate that is not limited to this shop. Then run **Check Grocery
+   With an old package a terminal says "This package is out of date"
+   and changes nothing; it refuses a certificate that is not limited to
+   this shop. Then run **Check Grocery
    POS**: **Local certificate authority** shows OK.
 5. Restoring a backup taken before this check brings back the old,
    unlimited certificate authority on a replacement PC; restore replaces it

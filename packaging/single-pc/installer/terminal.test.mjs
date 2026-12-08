@@ -26,6 +26,8 @@ import {
     terminalInfo,
     timeSteps,
     writePackage,
+    stalePackageMessage,
+    launcherText,
 } from './terminal.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -169,29 +171,24 @@ test('join trusts, records, sets time, makes the shortcut, then checks TLS witho
     assert.ok(!again.some((s) => s.kind === 'untrust'));
 });
 
-test('join with another recorded root is refused; rejoin replaces it by thumbprint', () => {
+test('join replaces another recorded root by thumbprint; rejoin is an alias (#636)', () => {
     const old = terminalInfo('192.168.1.10', rootA);
     const info = terminalInfo('192.168.1.20', rootB);
     const recorded = {
         thumbprint: old.rootThumbprint,
         serverUrl: old.serverUrl,
     };
-    assert.throws(
-        () =>
-            joinPlan({
-                mode: 'join',
-                info,
-                ...facts(info),
-                recorded,
-            }),
-        /Use rejoin/,
-    );
     const steps = joinPlan({
-        mode: 'rejoin',
+        mode: 'join',
         info,
         ...facts(info),
         recorded,
+        rootTrusted: false,
     });
+    assert.deepEqual(
+        joinPlan({ mode: 'rejoin', info, ...facts(info), recorded }),
+        steps,
+    );
     assert.deepEqual(steps[0], {
         kind: 'untrust',
         thumbprint: old.rootThumbprint,
@@ -205,12 +202,50 @@ test('join with another recorded root is refused; rejoin replaces it by thumbpri
     assert.throws(
         () =>
             joinPlan({
-                mode: 'rejoin',
+                mode: 'join',
                 info,
                 actualRootSha256: old.rootSha256,
                 recorded,
             }),
         /SHA-256 differs/,
+    );
+});
+
+test('same root already trusted: check the main PC first, then change nothing (#636)', () => {
+    const info = terminalInfo('192.168.1.10', rootA);
+    const recorded = { thumbprint: info.rootThumbprint };
+    const current = joinPlan({
+        mode: 'join',
+        info,
+        ...facts(info),
+        recorded,
+        rootTrusted: true,
+        complete: true,
+    });
+    assert.deepEqual(current, [
+        { kind: 'check-current', url: 'https://192.168.1.10:1443/' },
+        { kind: 'already-joined', serverUrl: 'https://192.168.1.10:1443' },
+    ]);
+    // Shortcuts missing (joined before #605): checked, then repaired.
+    const repair = joinPlan({
+        mode: 'rejoin',
+        info,
+        ...facts(info),
+        recorded,
+        rootTrusted: true,
+    });
+    assert.equal(repair[0].kind, 'check-current');
+    assert.ok(repair.some((s) => s.kind === 'rejoin-shortcut'));
+    assert.ok(!repair.some((s) => s.kind === 'untrust'));
+    // A fresh PC has nothing to check against.
+    assert.ok(
+        !joinPlan({ mode: 'join', info, ...facts(info) }).some(
+            (s) => s.kind === 'check-current',
+        ),
+    );
+    assert.match(
+        stalePackageMessage('C:\\GroceryPOS-terminal'),
+        /out of date.*renewed.*over C:\\GroceryPOS-terminal and run Rejoin Grocery POS again/,
     );
 });
 
@@ -303,6 +338,7 @@ test('package writes the public root, info, script and readme from the stored LA
     });
     assert.equal(dir, join(to, 'GroceryPOS-terminal-192.168.1.10'));
     assert.deepEqual((await readdir(dir)).sort(), [
+        'Join Grocery POS.cmd',
         'JoinTerminal.ps1',
         'README.txt',
         'grocery-pos.ico',
@@ -320,6 +356,21 @@ test('package writes the public root, info, script and readme from the stored LA
     assert.equal(info.rootSha256, sha(rootA));
     const readme = await readFile(join(dir, 'README.txt'), 'utf8');
     assert.match(readme, /-Mode join/);
+    // #636: one double-click step; the old-package claim is the real check.
+    assert.match(readme, /Double-click "Join Grocery POS\.cmd"/);
+    assert.match(readme, /out of date and changes nothing/);
+    assert.doesNotMatch(readme, /thumbprint differs/);
+    assert.doesNotMatch(readme, /-Mode rejoin/);
+    assert.equal(
+        await readFile(join(dir, 'Join Grocery POS.cmd'), 'utf8'),
+        launcherText(),
+    );
+    assert.match(launcherText(), /^@echo off\r\n/);
+    assert.match(
+        launcherText(),
+        /-File "%~dp0JoinTerminal\.ps1" -Mode join -Pause -Elevate\r\n$/,
+    );
+    assert.ok(Date.parse(info.madeAt) > 0);
     // #510: one normal Chrome profile, never Guest/Incognito, keep site data.
     assert.match(readme, /normal Default profile/);
     // #509: a new terminal identity strands an open shift.
@@ -420,10 +471,30 @@ test('JoinTerminal.ps1 follows the plan', async () => {
     assert.doesNotMatch(ps.replace(/<#[\s\S]*?#>/, ''), /health/);
     // The hash check comes before any change.
     assert.ok(ps.indexOf('Get-FileHash') < ps.indexOf('-addstore'));
-    assert.ok(
-        ps.indexOf('Use -Mode rejoin') <
-            ps.lastIndexOf('Remove-Root $recorded'),
+    // #636: no refusal of another root; the stale check comes before any
+    // change, names the folder, and a trust failure is told apart.
+    assert.doesNotMatch(ps, /Use -Mode rejoin/);
+    assert.match(ps, /WebExceptionStatus\]::TrustFailure/);
+    assert.match(
+        ps,
+        /This package is out of date: .* over \$here and run Rejoin Grocery POS again/,
     );
+    assert.match(
+        ps,
+        /Already joined to \$\(\$info\.serverUrl\); nothing changed\./,
+    );
+    assert.ok(
+        ps.indexOf('$staleText Nothing was changed') < ps.indexOf('-addstore'),
+    );
+    assert.ok(
+        ps.indexOf('Already joined') < ps.lastIndexOf('Remove-Root $recorded'),
+    );
+    // The package folder is named before the administrator check (UAC).
+    assert.ok(
+        ps.indexOf('Using the terminal package in $here') <
+            ps.indexOf('IsInRole'),
+    );
+    assert.match(ps, /-Verb RunAs -ArgumentList \$arguments/);
     const make = await readFile(
         new URL('MakeTerminalPackage.ps1', import.meta.url),
         'utf8',
@@ -491,9 +562,9 @@ test('JoinTerminal.ps1 ships the canonical constraints and checks them before an
         ps.indexOf('Stop-Refused "root.crt is not name-constrained') <
             ps.indexOf('-addstore'),
     );
-    // The rejoin shortcut: this script, -Mode rejoin, elevated; leave removes it.
+    // The rejoin shortcut: this script, -Mode join (#636), elevated; leave removes it.
     assert.match(ps, /Rejoin Grocery POS\.lnk/);
-    assert.match(ps, /-Mode rejoin -Pause/);
+    assert.match(ps, /-Mode join -Pause/);
     assert.match(ps, /\$bytes\[0x15\] = \$bytes\[0x15\] -bor 0x20/);
     assert.match(
         ps,

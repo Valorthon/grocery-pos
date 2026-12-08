@@ -25,6 +25,8 @@ export const PACKAGE_FILES = Object.freeze({
     info: 'terminal.json',
     script: 'JoinTerminal.ps1',
     readme: 'README.txt',
+    // #636: double-click to join or rejoin; it asks for administrator rights.
+    launcher: 'Join Grocery POS.cmd',
     // Shortcut icons (#610): JoinTerminal.ps1 sets them as IconLocation.
     appIcon: SHORTCUT_ICONS.app,
     rejoinIcon: SHORTCUT_ICONS.rejoin,
@@ -33,8 +35,14 @@ export const PACKAGE_FILES = Object.freeze({
 export const TERMINAL_STATE_DIR = 'Valorthon\\GroceryPOS-Terminal';
 export const TERMINAL_SHORTCUT_NAME = `${PRODUCT}.lnk`;
 /** The terminal's one-click rejoin (#605): runs JoinTerminal.ps1 -Mode
- *  rejoin, elevated, from the package folder it was made from. */
+ *  join (#636: join replaces another root by itself), elevated, from the
+ *  package folder it was made from. */
 export const REJOIN_SHORTCUT_NAME = `Rejoin ${PRODUCT}.lnk`;
+/** #636: the package's root is the one already trusted, but the main PC's
+ *  certificate does not chain to it: a renewed root and an old package. */
+export function stalePackageMessage(folder) {
+    return `This package is out of date: the main PC's certificate was renewed. Copy the new terminal package over ${folder} and run Rejoin ${PRODUCT} again.`;
+}
 const NOT_CONSTRAINED =
     "The local root is not name-constrained (made before Grocery POS limited it to this shop's addresses). Run the installer in repair mode on the main PC first, then make a new terminal package.";
 
@@ -145,15 +153,20 @@ export function checkInfo(info) {
  * terminal.json before anything changes, and the recorded thumbprint is
  * the certificate's own. `recorded` is the
  * terminal's own record of a previous join (`{ thumbprint, serverUrl }`)
- * or null. Refusals change nothing.
+ * or null. `rootTrusted` says the package's root is in the machine Root
+ * store and `complete` that the record and every shortcut exist too.
+ * Refusals change nothing.
  *
- * - join: trusts the root, points Windows time at the main PC, creates the
- *   "Grocery POS" Chrome shortcut, records the thumbprint, then checks TLS
- *   with a plain GET of the site root (never /v1/health*, refused on the
- *   LAN site). Joining again with the same root repeats it harmlessly; a
- *   different root needs rejoin.
- * - rejoin: as join, after deleting the previously recorded root by its
- *   thumbprint (never by name: every Caddy root has a similar CN).
+ * - join (#636, one automatic step): trusts the root, points Windows time
+ *   at the main PC, creates the "Grocery POS" Chrome shortcut and the
+ *   "Rejoin Grocery POS" one, records the thumbprint, then checks TLS with
+ *   a plain GET of the site root (never /v1/health*, refused on the LAN
+ *   site). A different recorded root is deleted first by its thumbprint
+ *   (never by name: every Caddy root has a similar CN). With the same root
+ *   already trusted it first checks the main PC (`check-current`): a TLS
+ *   trust failure means a stale package (refused, nothing changed); when
+ *   everything is in place it then changes nothing (`already-joined`).
+ * - rejoin: an alias of join, for older docs and shortcuts.
  * - leave: deletes only the recorded root and the shortcut, and forgets
  *   the record. Windows time keeps its setting.
  */
@@ -163,6 +176,8 @@ export function joinPlan({
     actualRootSha256,
     actualRoot,
     recorded = null,
+    rootTrusted = false,
+    complete = false,
 }) {
     if (!TERMINAL_MODES.includes(mode)) {
         throw new Error(`The mode is one of: ${TERMINAL_MODES.join(', ')}.`);
@@ -195,14 +210,20 @@ export function joinPlan({
     if (!constraintsMatch(actualRoot?.nameConstraints)) {
         throw new TerminalRefusedError(NOT_CONSTRAINED);
     }
-    const replacing =
-        recorded?.thumbprint && recorded.thumbprint !== thumbprint;
-    if (mode === 'join' && replacing) {
-        throw new TerminalRefusedError(
-            'This terminal already trusts another Grocery POS root. Use rejoin to replace it.',
-        );
-    }
+    const replacing = Boolean(
+        recorded?.thumbprint && recorded.thumbprint !== thumbprint,
+    );
+    const current =
+        !replacing && Boolean(recorded?.thumbprint) && rootTrusted
+            ? [{ kind: 'check-current', url: `${info.serverUrl}/` }]
+            : [];
+    if (current.length && complete)
+        return [
+            ...current,
+            { kind: 'already-joined', serverUrl: info.serverUrl },
+        ];
     return [
+        ...current,
         ...(replacing
             ? [{ kind: 'untrust', thumbprint: recorded.thumbprint }]
             : []),
@@ -269,13 +290,17 @@ export function readmeText(info) {
         '',
         'On the terminal (Windows with Google Chrome, on the same shop network):',
         `1. Copy this folder (GroceryPOS-terminal-${info.lanIp}) to the terminal, for example to C:\\GroceryPOS-terminal.`,
-        '2. Right-click Start, open "Terminal (Admin)" or "Windows PowerShell (Admin)".',
-        '3. Go to the folder, then run the script:',
+        '   Keep it there: rejoining uses it.',
+        `2. Double-click "${PACKAGE_FILES.launcher}" in it and answer Yes.`,
+        '   The same step joins a new terminal, rejoins one after a new',
+        '   certificate, and changes nothing on a terminal already up to date.',
+        '3. The script shows the certificate thumbprint before trusting it.',
+        '   Compare it with the thumbprint the main PC showed (and above).',
+        `4. Open "${PRODUCT}" on the desktop.`,
+        '',
+        'Without the launcher, in an administrator PowerShell window:',
         '   cd C:\\GroceryPOS-terminal',
         '   powershell -ExecutionPolicy Bypass -File .\\JoinTerminal.ps1 -Mode join',
-        '4. The script shows the certificate thumbprint before trusting it.',
-        '   Compare it with the thumbprint the main PC showed (and above).',
-        `5. Open "${PRODUCT}" on the desktop.`,
         '',
         `Chrome: always open it with the "${PRODUCT}" shortcut, which uses`,
         "Chrome's normal Default profile. Never use a Guest or Incognito",
@@ -295,16 +320,19 @@ export function readmeText(info) {
         'off, the script warns that the clock could not sync yet.',
         '',
         'Rejoin: joining also makes a "Rejoin Grocery POS" shortcut, which runs',
-        'the script beside it with -Mode rejoin (it asks for administrator',
-        'rights). After the main PC was upgraded, repaired with a new',
+        'the script in the folder this terminal joined from (it asks for',
+        'administrator rights; its first line names that folder). A terminal',
+        `without that shortcut uses "${PACKAGE_FILES.launcher}" in the new`,
+        'package instead. After the main PC was upgraded, repaired with a new',
         'certificate, restored from an older backup or replaced, the order is:',
         '  1. upgrade or repair the main PC,',
         '  2. make a new terminal package there,',
         '  3. copy it over this folder (same place) on every terminal and',
         '     double-click "Rejoin Grocery POS" on each, right away.',
-        'Terminals cannot connect between steps 1 and 3. A package older than',
-        "the main PC's certificate is refused (thumbprint differs): make a new",
-        'one. To stop using this terminal, run the script with -Mode leave.',
+        'Terminals cannot connect between steps 1 and 3. If the package is',
+        "older than the main PC's certificate, the script says the package is",
+        'out of date and changes nothing: copy the new package over the folder',
+        'it names. To stop using this terminal, run the script with -Mode leave.',
         '',
         'If every terminal shows "Your connection is not private" at the same',
         "time, the main PC's certificate has probably expired. On the main PC,",
@@ -327,6 +355,18 @@ export function readmeText(info) {
     ].join('\r\n');
 }
 
+/** #636: the package's double-click launcher (CRLF, as cmd.exe reads it).
+ *  JoinTerminal.ps1 -Elevate asks for administrator rights itself, after
+ *  naming the package folder, and keeps the elevated window open. */
+export function launcherText() {
+    return [
+        '@echo off',
+        `rem ${PRODUCT}: join or rejoin this terminal (#636). Double-click it.`,
+        'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0JoinTerminal.ps1" -Mode join -Pause -Elevate',
+        '',
+    ].join('\r\n');
+}
+
 /** Writes the package folder; returns its path. Replaces an older copy. */
 export async function writePackage({ dataRoot, to, lanIp, scriptDir }) {
     const rootBytes = await readFile(
@@ -337,6 +377,8 @@ export async function writePackage({ dataRoot, to, lanIp, scriptDir }) {
         );
     });
     const info = terminalInfo(lanIp, rootBytes);
+    // #636: shown on the terminal ("Using the terminal package in …, made …").
+    info.madeAt = new Date().toISOString();
     // #610: JoinTerminal.ps1 checks the icons like root.crt.
     const icons = [PACKAGE_FILES.appIcon, PACKAGE_FILES.rejoinIcon];
     const iconBytes = await Promise.all(
@@ -361,6 +403,7 @@ export async function writePackage({ dataRoot, to, lanIp, scriptDir }) {
     for (const [i, icon] of icons.entries())
         await writeFile(join(partial, icon), iconBytes[i]);
     await writeFile(join(partial, PACKAGE_FILES.readme), readmeText(info));
+    await writeFile(join(partial, PACKAGE_FILES.launcher), launcherText());
     await rm(dir, { recursive: true, force: true });
     await rename(partial, dir);
     return { dir, info };
