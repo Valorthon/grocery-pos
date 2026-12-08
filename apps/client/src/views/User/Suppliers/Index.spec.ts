@@ -2,7 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, type App } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import Index from './Index.vue';
-import { click, flush, type, headerText } from '@/testing/form-dom';
+import {
+    click,
+    flush,
+    type,
+    headerText,
+    headerClasses,
+} from '@/testing/form-dom';
 import { useUIStore } from '@/stores/ui';
 const api = vi.hoisted(() => ({
     get: vi.fn(),
@@ -324,20 +330,16 @@ describe('columns and row menu (#172)', () => {
 
     it('keeps the Actions column on screen on phones (#625)', async () => {
         await mount();
-        const classes = (text: string) =>
-            [...document.querySelectorAll('thead th')]
-                .find((cell) => headerText(cell) === text)!
-                .className.split(/\s+/);
-        expect(classes('Contact person')).toEqual(
+        expect(headerClasses('Contact person')).toEqual(
             expect.arrayContaining(['hidden', 'md:table-cell']),
         );
-        expect(classes('Phone')).toEqual(
+        expect(headerClasses('Phone')).toEqual(
             expect.arrayContaining(['hidden', 'sm:table-cell']),
         );
-        expect(classes('Email')).toEqual(
+        expect(headerClasses('Email')).toEqual(
             expect.arrayContaining(['hidden', 'lg:table-cell']),
         );
         for (const shown of ['Supplier', 'Status', 'Actions'])
-            expect(classes(shown)).not.toContain('hidden');
+            expect(headerClasses(shown)).not.toContain('hidden');
     });
 });
