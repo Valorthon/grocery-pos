@@ -92,7 +92,17 @@
                     @retry="load"
                 >
                     <template #cell-reference="{ item }">
-                        {{ purchaseOrderReference(item._id) }}
+                        <span class="whitespace-nowrap">{{
+                            purchaseOrderReference(item._id)
+                        }}</span>
+                        <!-- Phones (#627): the hidden columns on a second line. -->
+                        <span
+                            class="block text-xs text-muted sm:hidden"
+                            data-testid="row-meta"
+                            >{{ supplierLabel(item) }} ·
+                            {{ formatDate(item.createdAt) }} ·
+                            {{ formatCurrency(item.expectedTotal) }}</span
+                        >
                     </template>
                     <template #cell-createdAt="{ item }">
                         {{ formatDate(item.createdAt) }}
@@ -666,7 +676,7 @@ onBeforeUnmount(() => {
 const headers = [
     { key: 'reference', title: 'Order' },
     { key: 'createdAt', title: 'Created', hideBelow: 'sm' as const },
-    { key: 'supplier', title: 'Supplier' },
+    { key: 'supplier', title: 'Supplier', hideBelow: 'sm' as const },
     { key: 'status', title: 'Status', help: PURCHASE_ORDER_HELP.status },
     {
         key: 'lines',
@@ -680,6 +690,7 @@ const headers = [
         title: 'Expected total',
         align: 'right' as const,
         help: PURCHASE_ORDER_HELP.expectedTotal,
+        hideBelow: 'sm' as const,
     },
 ];
 const rows = ref<PurchaseOrderView[]>([]);
