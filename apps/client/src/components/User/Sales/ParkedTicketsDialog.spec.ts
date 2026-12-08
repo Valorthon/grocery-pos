@@ -113,6 +113,10 @@ describe('parked tickets dialog', () => {
         cart.add(MILK);
         await flush();
         expect(ticketEl().getAttribute('aria-disabled')).toBe('true');
+        expect(ticketEl().className).toContain('opacity-60');
+        const hints = document.querySelector('[data-testid="parked-hints"]');
+        expect(hints?.textContent).not.toContain('Tap a ticket');
+        expect(hints?.textContent).toContain('Enter: resume');
         ticketEl().click();
         await flush();
         expect(cart.parked).toHaveLength(1);
@@ -236,6 +240,10 @@ describe('parked tickets dialog', () => {
         expect(trash().className).toContain('h-11');
         expect(trash().className).toContain('w-11');
         expect(trash().tabIndex).toBe(-1);
+        expect(ticketEl().className).not.toContain('opacity-60');
+        expect(
+            document.querySelector('[data-testid="parked-hints"]')?.textContent,
+        ).toContain('Tap a ticket to resume it.');
         expect(
             document.querySelector('[data-testid="parked-hints"]')?.textContent,
         ).toMatch(/Enter: resume · Delete: discard · ↑\/↓: choose/);

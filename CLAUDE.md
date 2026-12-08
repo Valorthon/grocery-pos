@@ -1038,7 +1038,8 @@ requestId}`. A 5xx never carries details or internals.
   asks to discard. Keys count on the item only, not its buttons/fields.
   Parked tickets (#643) have no Resume button: a click/tap on the ticket
   resumes it, a 44px trash icon (`tabindex="-1"`, "Discard <label>")
-  asks to discard, and the dialog shows "Enter: resume · Delete: discard
+  asks to discard, and the dialog shows "Tap a ticket to resume it." (only while resuming
+  is possible; a blocked ticket is dimmed) then "Enter: resume · Delete: discard
   · ↑/↓: choose"; the Alt+K list has a "Parked tickets" group.
 - Escape in the scan box with text in it (not mid-IME) clears it as the
   × does, matches or not, the focus staying there (#645); an empty box

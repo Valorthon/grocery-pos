@@ -20,8 +20,8 @@
             class="mb-3 text-xs text-muted"
             data-testid="parked-hints"
         >
-            Tap a ticket to resume it. Enter: resume · Delete: discard · ↑/↓:
-            choose
+            <template v-if="canResume">Tap a ticket to resume it. </template
+            >Enter: resume · Delete: discard · ↑/↓: choose
         </p>
         <ul class="space-y-3" aria-label="Parked tickets">
             <li
@@ -38,7 +38,7 @@
                 :class="
                     canResume
                         ? 'cursor-pointer hover:border-leaf-600 hover:bg-leaf-50'
-                        : ''
+                        : 'opacity-60'
                 "
                 @click="resume(ticket)"
                 @keydown="list.onKeydown($event, i)"
