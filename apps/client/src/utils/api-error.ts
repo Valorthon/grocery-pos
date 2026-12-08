@@ -1,8 +1,25 @@
 import { isAxiosError } from 'axios';
 import { type AppErrorResponse, ErrorCode } from '@grocery-pos/contracts';
+import { env } from '@/config/env';
 
 export const NETWORK_ERROR_MESSAGE =
     'Could not reach the server. Check the connection and try again.';
+
+/**
+ * single-pc (#623, owner wording 2026-12-08): a terminal whose app shell
+ * comes from the service worker cache after the main PC's certificate was
+ * renewed sees only failed requests, never a certificate warning, so the
+ * network error names the rejoin.
+ */
+export const SINGLE_PC_NETWORK_ERROR_MESSAGE =
+    "Can't reach the main PC. If its certificate was renewed, this device needs to rejoin.";
+
+/** What a request that got no response says, for this build's stage. */
+export function networkErrorMessage(): string {
+    return env.VITE_APP_ENV === 'single-pc'
+        ? SINGLE_PC_NETWORK_ERROR_MESSAGE
+        : NETWORK_ERROR_MESSAGE;
+}
 
 type Loose = Record<string, unknown>;
 
@@ -126,7 +143,7 @@ export function apiErrorMessages(
         console.error(error);
         return [fallback];
     }
-    if (!error.response) return [NETWORK_ERROR_MESSAGE];
+    if (!error.response) return [networkErrorMessage()];
 
     const data = error.response.data as Partial<AppErrorResponse> | undefined;
     if (!isObject(data)) return [fallback];

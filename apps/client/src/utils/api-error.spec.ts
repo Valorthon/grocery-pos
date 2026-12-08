@@ -8,7 +8,9 @@ import {
     apiErrorText,
     isDuplicateName,
     NETWORK_ERROR_MESSAGE,
+    SINGLE_PC_NETWORK_ERROR_MESSAGE,
 } from './api-error';
+import { env } from '@/config/env';
 import { newProductLines } from './payloads';
 
 /** An axios error carrying `data` as the response body. */
@@ -105,6 +107,26 @@ describe('apiErrorMessages', () => {
         const error = new AxiosError('Network Error', 'ERR_NETWORK');
 
         expect(apiErrorMessages(error)).toEqual([NETWORK_ERROR_MESSAGE]);
+    });
+
+    it('names a renewed certificate on a single-pc network error (#623)', () => {
+        const stage = env.VITE_APP_ENV;
+        env.VITE_APP_ENV = 'single-pc';
+        try {
+            const error = new AxiosError('Network Error', 'ERR_NETWORK');
+            expect(apiErrorMessages(error)).toEqual([
+                SINGLE_PC_NETWORK_ERROR_MESSAGE,
+            ]);
+            expect(SINGLE_PC_NETWORK_ERROR_MESSAGE).toBe(
+                "Can't reach the main PC. If its certificate was renewed, this device needs to rejoin.",
+            );
+            // An answered failure keeps its own message.
+            expect(apiErrorMessages(httpError(400, body('Bad input')))).toEqual(
+                ['Bad input'],
+            );
+        } finally {
+            env.VITE_APP_ENV = stage;
+        }
     });
 
     it('uses the fallback for a body without a message', () => {

@@ -12,6 +12,8 @@ import { Role } from '@grocery-pos/contracts';
 import Login from './Login.vue';
 import { stubMatchMedia } from '@/testing/match-media';
 import { LOGIN_ERRORS, loginErrorMessage } from './login-error';
+import { env } from '@/config/env';
+import { SINGLE_PC_NETWORK_ERROR_MESSAGE } from '@/utils/api-error';
 
 const auth = vi.hoisted(() => ({
     login: vi.fn(),
@@ -308,6 +310,24 @@ describe('loginErrorMessage', () => {
         expect(loginErrorMessage(new Error('boom'))).toBe(
             LOGIN_ERRORS.unreachable,
         );
+    });
+
+    it('names a renewed certificate on a single-pc network failure (#623)', () => {
+        const stage = env.VITE_APP_ENV;
+        env.VITE_APP_ENV = 'single-pc';
+        try {
+            expect(
+                loginErrorMessage(
+                    new AxiosError('Network Error', AxiosError.ERR_NETWORK),
+                ),
+            ).toBe(SINGLE_PC_NETWORK_ERROR_MESSAGE);
+            // A 5xx got an answer: the main PC is reachable.
+            expect(
+                loginErrorMessage(httpError(500, { error: 'INTERNAL_001' })),
+            ).toBe(LOGIN_ERRORS.unreachable);
+        } finally {
+            env.VITE_APP_ENV = stage;
+        }
     });
 });
 
