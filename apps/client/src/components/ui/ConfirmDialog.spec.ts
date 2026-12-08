@@ -56,6 +56,34 @@ describe('ConfirmDialog with useConfirm (issue #19)', () => {
         expect(document.activeElement).toBe(button('Keep'));
     });
 
+    it('moves the focus between the answers with the arrow keys (#644)', async () => {
+        const { confirm } = mount();
+        void ask(confirm);
+        await flush();
+        const press = (key: string) => {
+            const event = new KeyboardEvent('keydown', {
+                key,
+                bubbles: true,
+                cancelable: true,
+            });
+            document.activeElement!.dispatchEvent(event);
+            return event;
+        };
+
+        expect(press('ArrowRight').defaultPrevented).toBe(true);
+        expect(document.activeElement).toBe(button('Clear'));
+        press('ArrowRight');
+        expect(document.activeElement).toBe(button('Clear'));
+        press('ArrowLeft');
+        expect(document.activeElement).toBe(button('Keep'));
+        press('ArrowLeft');
+        expect(document.activeElement).toBe(button('Keep'));
+        press('ArrowDown');
+        expect(document.activeElement).toBe(button('Clear'));
+        press('ArrowUp');
+        expect(document.activeElement).toBe(button('Keep'));
+    });
+
     it('resolves true for the action and false for Cancel', async () => {
         const { confirm } = mount();
         const yes = ask(confirm);
