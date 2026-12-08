@@ -1,5 +1,5 @@
 <template>
-    <div>
+    <div ref="root">
         <div class="flex justify-end mb-1" data-testid="count-clear-all-row">
             <button
                 type="button"
@@ -135,8 +135,8 @@
                                 :value="drafts[d.id] ?? ''"
                                 placeholder="0"
                                 @input="set(d.id, $event)"
-                                @keydown.up.exact="arrow($event, d.id, 1)"
-                                @keydown.down.exact="arrow($event, d.id, -1)"
+                                @keydown.up.exact="arrow($event, -1)"
+                                @keydown.down.exact="arrow($event, 1)"
                             />
                             <button
                                 type="button"
@@ -169,7 +169,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, toRaw, watch } from 'vue';
+import { computed, reactive, ref, toRaw, watch } from 'vue';
 import { Banknote, Coins, Minus, Plus } from '@lucide/vue';
 import { type CashDenomination, SHIFT_LIMITS } from '@grocery-pos/contracts';
 import DenominationIcon from './DenominationIcon.vue';
@@ -191,7 +191,9 @@ import { formatCurrency } from '@/utils/currency';
  * refuses to submit.
  *
  * Keyboard (#558): only the count fields are Tab stops; − and + stay
- * clickable but out of the Tab order, and ↑/↓ in a field add/remove one.
+ * clickable but out of the Tab order. ↑/↓ in a field move to the
+ * previous/next denomination field (#647), no wrap; counting up/down is
+ * the − and + buttons.
  */
 const props = defineProps<{
     modelValue: BillCounts;
@@ -204,6 +206,7 @@ const emit = defineEmits<{
 /** True while any field holds something that is not a valid count. */
 const invalid = defineModel<boolean>('invalid', { default: false });
 
+const root = ref<HTMLElement | null>(null);
 const drafts = reactive<Record<string, string>>({});
 const errors = reactive<Record<string, string>>({});
 /** The counts this component last emitted, to tell them from a reset. */
@@ -301,11 +304,23 @@ function setError(id: string, message: string) {
     invalid.value = Object.values(errors).some(Boolean);
 }
 
-/** ↑/↓ in a count field (#558); never mid-IME composition. */
-function arrow(event: KeyboardEvent, id: string, delta: number) {
+/**
+ * ↑/↓ in a count field move to the previous/next field in visual order
+ * (#647), value selected, no wrap; never mid-IME composition.
+ */
+function arrow(event: KeyboardEvent, step: number) {
     if (event.isComposing) return;
     event.preventDefault();
-    adjust(id, delta);
+    const fields = Array.from(
+        root.value?.querySelectorAll<HTMLInputElement>(
+            'input[data-testid^="count-"]',
+        ) ?? [],
+    );
+    const target =
+        fields[fields.indexOf(event.target as HTMLInputElement) + step];
+    if (!target) return;
+    target.focus();
+    target.select();
 }
 
 function adjust(id: string, delta: number) {
