@@ -4404,6 +4404,8 @@ describe('weighed items: one line per piece, weight first (#547)', () => {
         expect(document.activeElement).toBe(qtyInputs()[0]);
         expect(useCartStore().items[0].quantity).toBe(0);
         expect(weightNotes()).toBe(1);
+        // It says why (#639).
+        expect(text('scan-alert')).toContain('Enter the weight for RICE first');
     });
 
     it('refuses a scanner burst into the empty weight field', async () => {
@@ -4446,6 +4448,7 @@ describe('weighed items: one line per piece, weight first (#547)', () => {
         expect(match).not.toBeNull();
         await clickButton(match!);
         expect(useCartStore().items).toHaveLength(1);
+        expect(text('scan-alert')).toContain('Enter the weight for RICE first');
         expect(document.activeElement).toBe(qtyInputs()[0]);
     });
 

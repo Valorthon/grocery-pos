@@ -120,9 +120,10 @@ Rules:
 - Register (#547): every KG/G/L scan or pick adds a new line (one per
   piece, cart `line` key via `lineKey`; PIECE still merges by product)
   with quantity 0 and an empty, focused weight field ("Enter weight" on
-  the line). Enter is refused while it is empty; a scan (box or burst)
-  or a match pick, Park and Tender & Charge/F9 are refused with "Enter
-  the weight for <PRODUCT> first", focusing that field. Letters, `*` and
+  the line). Enter while it is empty (#639), a scan (box or burst) or a
+  match pick, Park and Tender & Charge/F9 are refused with "Enter the
+  weight for <PRODUCT> first", focusing that field (a refused scan box
+  scan keeps its text). Letters, `*` and
   Escape leave it waiting. A waiting line survives a reload but is never
   parked. A sale (online and offline, #547 lifted the offline duplicate
   check) may repeat a product; stock is netted. "At most" names display

@@ -831,16 +831,12 @@ function commitQuantity(product: string): boolean {
     return true;
 }
 
-/** Whether this line still waits for its weight (#547). */
-function stillUnweighed(key: string): boolean {
-    const item = lineOf(key);
-    return !!item && weightMissing(item);
-}
-
 function onQtyEnter(product: string) {
-    // Enter is refused while the weight is empty (#547).
-    if (commitQuantity(product) && !stillUnweighed(product))
-        scanInput.value?.focus();
+    // Enter is refused while the weight is empty (#547), and says why (#639).
+    if (!commitQuantity(product)) return;
+    const item = lineOf(product);
+    if (item && weightMissing(item)) showWeightMissing(item);
+    else scanInput.value?.focus();
 }
 
 /**
