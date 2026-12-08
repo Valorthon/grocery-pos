@@ -1059,7 +1059,8 @@ requestId}`. A 5xx never carries details or internals.
 - While a receipt shows, a scan starts the next sale with that item, and
   Enter is Next Sale (#640, owner decision 2026-12-08) except within
   300 ms of opening (a double or scanner-trailing Enter does nothing) or
-  on a focused button; ↑/↓, Page Up/Down, Home/End scroll the summary.
+  on a focused control (button, link, field) or under another modal;
+  ↑/↓, Page Up/Down, Home/End scroll the summary.
   The shortcuts list has a "Transaction complete" group.
 - Void Ticket asks first, with lines and units ("Void this ticket (2
   lines, 5 items)?", singular for 1). A removed line has a 5s Undo. Quantities are

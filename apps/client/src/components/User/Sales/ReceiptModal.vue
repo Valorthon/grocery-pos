@@ -7,6 +7,7 @@
         next sale, and the arrow keys scroll the summary (see onKeydown).
     -->
     <BaseModal
+        ref="modal"
         v-model="model"
         max-width="28rem"
         scrollable
@@ -358,6 +359,7 @@ const SCROLL_KEYS = new Set([
 let collected = '';
 let openedAt = 0;
 const paperBox = ref<HTMLElement | null>(null);
+const modal = ref<{ isTopmost: () => boolean } | null>(null);
 
 /** The element that scrolls: the summary box, else the modal's body. */
 function scroller(): HTMLElement | null {
@@ -393,6 +395,8 @@ function scrollSummary(key: string): boolean {
 function onKeydown(event: KeyboardEvent) {
     if (event.defaultPrevented) return;
     if (event.ctrlKey || event.altKey || event.metaKey) return;
+    // Another dialog on top (e.g. the Alt+K shortcuts list) owns its keys.
+    if (modal.value && !modal.value.isTopmost()) return;
     const target = event.target as HTMLElement | null;
     if (event.key === 'Enter') {
         if (!collected) {
@@ -421,7 +425,7 @@ function onKeydown(event: KeyboardEvent) {
 
 function listen(on: boolean) {
     collected = '';
-    openedAt = Date.now();
+    if (on) openedAt = Date.now();
     if (on && !props.review) document.addEventListener('keydown', onKeydown);
     else document.removeEventListener('keydown', onKeydown);
 }
