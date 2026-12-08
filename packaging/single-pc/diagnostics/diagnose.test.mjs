@@ -1106,6 +1106,43 @@ describe('diagnose', () => {
         }
     });
 
+    const deniedDbRun = (readError) =>
+        diagnose(
+            { dataRoot: root },
+            healthy({
+                readText: async (path) => {
+                    if (path.endsWith('installer.json')) throw readError;
+                    return readFile(path, 'utf8');
+                },
+                mongoHello: async (apiDir) =>
+                    apiDir
+                        ? { setName: 'rs0', isWritablePrimary: true }
+                        : { error: 'release not found' },
+            }),
+        );
+
+    for (const code of ['EACCES', 'EPERM'])
+        test(`${code}: database is unverified, not a failure (#646)`, async () => {
+            const db = byId(
+                await deniedDbRun(Object.assign(new Error(code), { code })),
+                'database',
+            );
+            assert.equal(db.status, 'unknown');
+            assert.match(db.summary, /unverified \(run as administrator\)/);
+            assert.deepEqual(db.steps ?? [], []);
+        });
+
+    test('a missing install record still fails the database (#646)', async () => {
+        const db = byId(
+            await deniedDbRun(
+                Object.assign(new Error('ENOENT'), { code: 'ENOENT' }),
+            ),
+            'database',
+        );
+        assert.equal(db.status, 'fail');
+        assert.match(db.summary, /release not found/);
+    });
+
     const ADMIN_FOOTER =
         'Some checks need administrator rights; run as administrator for a full check.';
     const ATTENTION_FOOTER =
@@ -1145,6 +1182,18 @@ describe('diagnose', () => {
         // The marker never reaches the JSON.
         assert.deepEqual(Object.keys(report), [...REPORT_KEYS]);
         assert.ok(!JSON.stringify(report).includes('dmin_'));
+    });
+
+    test('a denied record leaves only admin rows, database too: admin footer, exit 3 (#646)', async () => {
+        await healthyBackups();
+        const report = await deniedDbRun(
+            Object.assign(new Error('EACCES'), { code: 'EACCES' }),
+        );
+        // Every non-OK row (database included) needs admin rights.
+        assert.equal(byId(report, 'database').status, 'unknown');
+        assert.ok(onlyAdminUnverified(report));
+        assert.ok(renderText(report).includes(ADMIN_FOOTER));
+        assert.equal(checkExitCode(report), EXIT.UNVERIFIED);
     });
 
     test('a non-admin unknown alone is attention, exit 1 (#456)', async () => {
