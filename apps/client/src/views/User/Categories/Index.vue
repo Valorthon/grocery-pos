@@ -100,6 +100,7 @@ const headers: TableHeader[] = [
         key: 'sortOrder',
         title: 'Order',
         align: 'right',
+        hideBelow: 'sm',
         help: CATEGORY_HELP.sortOrder,
     },
     { key: 'status', title: 'Status', help: CATEGORY_HELP.status },

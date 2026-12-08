@@ -323,10 +323,15 @@ function viewSales(shift: ShiftListItem) {
 
 const headers = [
     { key: 'cashier', title: 'Cashier' },
-    { key: 'terminal', title: 'Terminal', help: SHIFT_HELP.terminal },
+    {
+        key: 'terminal',
+        title: 'Terminal',
+        help: SHIFT_HELP.terminal,
+        hideBelow: 'md' as const,
+    },
     { key: 'status', title: 'Status', help: SHIFT_HELP.status },
     { key: 'opened', title: 'Opened' },
-    { key: 'closed', title: 'Closed' },
+    { key: 'closed', title: 'Closed', hideBelow: 'sm' as const },
     {
         key: 'overShort',
         title: 'Over / Short',

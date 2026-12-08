@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, type App } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import Index from './Index.vue';
-import { click, flush, type } from '@/testing/form-dom';
+import { click, flush, type, headerText } from '@/testing/form-dom';
 import { useUIStore } from '@/stores/ui';
 const api = vi.hoisted(() => ({
     get: vi.fn(),
@@ -248,5 +248,18 @@ describe('category administration', () => {
                 b.textContent?.trim(),
             ),
         ).toEqual(['Edit', 'Archive', 'Delete']);
+    });
+
+    it('keeps the Actions column on screen on phones (#625)', async () => {
+        await mount();
+        const classes = (text: string) =>
+            [...document.querySelectorAll('thead th')]
+                .find((cell) => headerText(cell) === text)!
+                .className.split(/\s+/);
+        expect(classes('Order')).toEqual(
+            expect.arrayContaining(['hidden', 'sm:table-cell']),
+        );
+        for (const shown of ['Name', 'Status', 'Actions'])
+            expect(classes(shown)).not.toContain('hidden');
     });
 });
