@@ -40,6 +40,7 @@
             v-model="open"
             :title="editing ? 'Edit supplier' : 'Add supplier'"
             :closable="!saving"
+            scrollable
         >
             <div class="space-y-3">
                 <BaseInput

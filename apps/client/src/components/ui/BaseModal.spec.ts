@@ -413,7 +413,12 @@ describe('scrollable BaseModal (#217)', () => {
         await mountOne({ scrollable: true });
         const { dialog, header, body, footer } = parts();
         expect(classes(dialog)).toEqual(
-            expect.arrayContaining(['flex', 'flex-col', 'max-h-[92vh]']),
+            expect.arrayContaining([
+                'flex',
+                'flex-col',
+                'max-h-[92vh]',
+                'supports-[height:100dvh]:max-h-[92dvh]',
+            ]),
         );
         expect(classes(body)).toEqual(
             expect.arrayContaining(['min-h-0', 'flex-1', 'overflow-y-auto']),

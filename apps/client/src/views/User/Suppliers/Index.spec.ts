@@ -167,6 +167,13 @@ describe('supplier administration', () => {
             expect(document.querySelector('[role=dialog]')).toBeNull(),
         );
     });
+    it('scrolls the supplier dialog body on short screens (#624)', async () => {
+        await mount();
+        await click('Add supplier');
+        const body = document.querySelector<HTMLElement>('[data-modal-body]')!;
+        expect(body.className).toContain('overflow-y-auto');
+    });
+
     it('cancels unsaved editing', async () => {
         await mount();
         await click('Add supplier');

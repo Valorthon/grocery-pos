@@ -62,6 +62,7 @@
                 v-model="moreOpen"
                 title="Filters"
                 max-width="24rem"
+                scrollable
             >
                 <div class="flex flex-col gap-3">
                     <slot name="more" />
