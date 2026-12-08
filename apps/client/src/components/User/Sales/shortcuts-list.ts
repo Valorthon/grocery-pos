@@ -115,6 +115,14 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
         ],
     },
     {
+        title: 'Parked tickets',
+        rows: [
+            { keys: '↑ ↓', label: 'Choose a ticket' },
+            { keys: 'Enter', label: 'Resume the chosen ticket' },
+            { keys: 'Delete', label: 'Discard the chosen ticket (asks)' },
+        ],
+    },
+    {
         title: 'Other',
         rows: [reg('MENU'), reg('SHORTCUTS')],
     },

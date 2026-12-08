@@ -74,6 +74,12 @@ function setup(withTicket = true, second = false) {
     app.mount(host);
     return { cart, shift };
 }
+const ticketEl = () =>
+    document.querySelector<HTMLElement>('[data-testid="parked-ticket"]')!;
+const trash = () =>
+    document.querySelector<HTMLButtonElement>(
+        '[data-testid="parked-ticket-discard"]',
+    )!;
 function button(text: string) {
     return [...document.querySelectorAll('button')].find(
         (b) => b.textContent?.trim() === text,
@@ -93,7 +99,7 @@ describe('parked tickets dialog', () => {
     });
     it('re-prices all lines, resumes intact, closes, and never posts a sale or changes stock', async () => {
         const { cart } = setup();
-        button('Resume').click();
+        ticketEl().click();
         await flush();
         expect(get).toHaveBeenCalledExactlyOnceWith(`/products/${MILK.EAN}`);
         expect(cart.items).toEqual([
@@ -106,19 +112,24 @@ describe('parked tickets dialog', () => {
         const { cart, shift } = setup();
         cart.add(MILK);
         await flush();
-        expect(button('Resume').disabled).toBe(true);
+        expect(ticketEl().getAttribute('aria-disabled')).toBe('true');
+        ticketEl().click();
+        await flush();
+        expect(cart.parked).toHaveLength(1);
         expect(document.body.textContent).toContain('Park or clear');
         cart.clear();
         shift.activeShift = null;
         await flush();
-        expect(button('Resume').disabled).toBe(true);
+        expect(ticketEl().getAttribute('aria-disabled')).toBe('true');
+        ticketEl().click();
+        await flush();
         expect(document.body.textContent).toContain('Open a shift');
         expect(get).not.toHaveBeenCalled();
     });
     it('keeps every parked line when one product is unavailable or its barcode was reused', async () => {
         const { cart } = setup();
         get.mockResolvedValue({ data: { ...PRODUCT, _id: 'different' } });
-        button('Resume').click();
+        ticketEl().click();
         await flush();
         expect(cart.items).toEqual([]);
         expect(cart.parked[0].items).toEqual([MILK]);
@@ -129,7 +140,7 @@ describe('parked tickets dialog', () => {
     it('keeps the ticket and shows request failures', async () => {
         const { cart } = setup();
         get.mockRejectedValue(new Error('Product unavailable'));
-        button('Resume').click();
+        ticketEl().click();
         await flush();
         expect(document.querySelector('[role="alert"]')?.textContent).toContain(
             'Product unavailable',
@@ -147,7 +158,7 @@ describe('parked tickets dialog', () => {
                     }),
             );
             const { cart, shift } = setup();
-            button('Resume').click();
+            ticketEl().click();
             await flush();
             if (change === 'logout') cart.reset();
             else if (change === 'different cashier') cart.setOwner('ben');
@@ -171,7 +182,7 @@ describe('parked tickets dialog', () => {
                 }),
         );
         const { cart } = setup();
-        button('Resume').click();
+        ticketEl().click();
         await flush();
         const raw = JSON.parse(
             localStorage.getItem(cartStorageKey('ana'))!,
@@ -188,13 +199,15 @@ describe('parked tickets dialog', () => {
     });
     it('does not discard until the destructive confirmation is accepted', async () => {
         const { cart } = setup();
-        button('Discard').click();
+        trash().click();
         await flush();
         expect(cart.parked).toHaveLength(1);
+        expect(cart.items).toEqual([]);
+        expect(get).not.toHaveBeenCalled();
         button('Keep Ticket').click();
         await flush();
         expect(cart.parked).toHaveLength(1);
-        button('Discard').click();
+        trash().click();
         await flush();
         const actions = [...document.querySelectorAll('button')].filter(
             (b) => b.textContent?.trim() === 'Discard',
@@ -208,12 +221,24 @@ describe('parked tickets dialog', () => {
         vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
             throw new Error('quota');
         });
-        button('Resume').click();
+        ticketEl().click();
         await flush();
         expect(cart.parked).toHaveLength(1);
         expect(document.querySelector('[role="alert"]')?.textContent).toContain(
             'Nothing was changed',
         );
+    });
+    it('has no Resume button, a 44px trash per ticket and the key hints (#643)', async () => {
+        setup();
+        await flush();
+        expect(button('Resume')).toBeUndefined();
+        expect(trash().getAttribute('aria-label')).toBe('Discard Customer A');
+        expect(trash().className).toContain('h-11');
+        expect(trash().className).toContain('w-11');
+        expect(trash().tabIndex).toBe(-1);
+        expect(
+            document.querySelector('[data-testid="parked-hints"]')?.textContent,
+        ).toMatch(/Enter: resume · Delete: discard · ↑\/↓: choose/);
     });
     it('shows an empty state', () => {
         setup(false);
@@ -282,7 +307,7 @@ describe('parked tickets dialog', () => {
         it('ignores keys from the buttons inside a ticket', async () => {
             const { cart } = setup();
             await flush();
-            key(button('Discard'), 'Delete');
+            key(trash(), 'Delete');
             await flush();
             expect(button('Keep Ticket')).toBeUndefined();
             expect(cart.parked).toHaveLength(1);

@@ -3531,7 +3531,11 @@ describe('park and resume register tickets (#35)', () => {
             data: { ...PRODUCTS[MILK.EAN], price: 10_000 },
         });
         await clickButton(buttonNamed('Parked (1)'));
-        await clickButton(buttonNamed('Resume'));
+        await clickButton(
+            document.querySelector<HTMLElement>(
+                '[data-testid="parked-ticket"]',
+            )!,
+        );
         await settleTransitions();
         expect(useCartStore().items[0]).toMatchObject({
             product: 'p1',
