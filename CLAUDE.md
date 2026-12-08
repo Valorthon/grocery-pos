@@ -1034,6 +1034,9 @@ requestId}`. A 5xx never carries details or internals.
   on open; ↑/↓ move (no wrap), Enter resumes / reconciles (with no
   reason typed it focuses the reason field), Delete on a parked ticket
   asks to discard. Keys count on the item only, not its buttons/fields.
+- Escape in the scan box with text in it (not mid-IME) clears it as the
+  × does, matches or not, the focus staying there (#645); an empty box
+  leaves Escape alone. Listed in Alt+K ("Clear the scan box").
 - Delete (#85) removes the focused ticket line, or, from the scan box
   while it is empty, the highlighted line (the one just scanned or
   selected; else the last line). With text in the box (or mid-IME
