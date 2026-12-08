@@ -797,7 +797,9 @@ requestId}`. A 5xx never carries details or internals.
   via `useDraftList`.
 - `ConfirmDialog` + `useConfirm()` confirm Clear and leaving with drafts
   (`useUnsavedDraftsGuard`). `beforeunload` is registered only while drafts
-  exist.
+  exist. Every `ConfirmDialog` (Void Ticket and parked "Discard this
+  ticket?" included) focuses the safe choice first; ←/→ and ↑/↓ move the
+  focus between its buttons, no wrap (#644).
 - Log out (`authStore.requestLogout`) navigates to Login first, so a draft
   page asks "Log out and discard?"; "Stay" keeps the drafts and the
   session. A forced logout (the session already ended) never asks.
