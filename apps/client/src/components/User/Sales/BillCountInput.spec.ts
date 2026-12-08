@@ -263,56 +263,85 @@ describe('BillCountInput (issue #25)', () => {
             expect(field('1000').tabIndex).toBe(0);
         });
 
-        it('↑ adds one and ↓ removes one, emitting the counts', async () => {
-            const { counts } = await mount();
-            expect(key('200', 'ArrowUp').defaultPrevented).toBe(true);
+        it('↓/↑ move to the next/previous field without changing counts (#647)', async () => {
+            const { counts } = await mount({ '1000': 2 });
+            const ids = Array.from(
+                document.querySelectorAll<HTMLInputElement>(
+                    'input[data-testid^="count-"]',
+                ),
+            ).map((el) => el.dataset.testid!.slice('count-'.length));
+            expect(ids[0]).toBe('1000');
+            field('1000').focus();
+            expect(key('1000', 'ArrowDown').defaultPrevented).toBe(true);
             await flush();
-            key('200', 'ArrowUp');
+            expect(document.activeElement).toBe(field(ids[1]));
+            key(ids[1], 'ArrowUp');
             await flush();
-            expect(counts.value['200']).toBe(2);
-            expect(field('200').value).toBe('2');
-            expect(key('200', 'ArrowDown').defaultPrevented).toBe(true);
-            await flush();
-            expect(counts.value['200']).toBe(1);
+            expect(document.activeElement).toBe(field('1000'));
+            expect(counts.value).toEqual({ '1000': 2 });
+            expect(field('1000').value).toBe('2');
         });
 
-        it('↓ stops at 0', async () => {
-            const { counts } = await mount();
-            key('200', 'ArrowDown');
+        it('crosses from the last bill to the first coin', async () => {
+            await mount();
+            const fields = Array.from(
+                document.querySelectorAll<HTMLInputElement>(
+                    'input[data-testid^="count-"]',
+                ),
+            );
+            const firstCoin = fields.findIndex((el) =>
+                el.dataset.testid!.startsWith('count-coin-'),
+            );
+            const lastBill = fields[firstCoin - 1];
+            lastBill.focus();
+            lastBill.dispatchEvent(
+                new KeyboardEvent('keydown', {
+                    key: 'ArrowDown',
+                    bubbles: true,
+                    cancelable: true,
+                }),
+            );
             await flush();
-            expect(counts.value['200']).toBeUndefined();
-            expect(field('200').value).toBe('');
+            expect(document.activeElement).toBe(fields[firstCoin]);
         });
 
-        it('ignores ↑ with a modifier or mid-composition', async () => {
+        it('does not wrap at the first or last field', async () => {
+            await mount();
+            const fields = Array.from(
+                document.querySelectorAll<HTMLInputElement>(
+                    'input[data-testid^="count-"]',
+                ),
+            );
+            const first = fields[0];
+            const last = fields[fields.length - 1];
+            for (const [el, k] of [
+                [first, 'ArrowUp'],
+                [last, 'ArrowDown'],
+            ] as const) {
+                el.focus();
+                el.dispatchEvent(
+                    new KeyboardEvent('keydown', {
+                        key: k,
+                        bubbles: true,
+                        cancelable: true,
+                    }),
+                );
+                await flush();
+                expect(document.activeElement).toBe(el);
+            }
+        });
+
+        it('ignores ↓ with a modifier or mid-composition', async () => {
             const { counts } = await mount({ '200': 1 });
+            field('200').focus();
             expect(
-                key('200', 'ArrowUp', { shiftKey: true }).defaultPrevented,
+                key('200', 'ArrowDown', { shiftKey: true }).defaultPrevented,
             ).toBe(false);
-            key('200', 'ArrowUp', { ctrlKey: true });
-            key('200', 'ArrowUp', { isComposing: true });
+            key('200', 'ArrowDown', { ctrlKey: true });
+            key('200', 'ArrowDown', { isComposing: true });
             await flush();
+            expect(document.activeElement).toBe(field('200'));
             expect(counts.value['200']).toBe(1);
-        });
-
-        it('↑ stops at PIECES_MAX', async () => {
-            const { counts } = await mount({
-                '200': SHIFT_LIMITS.PIECES_MAX,
-            });
-            key('200', 'ArrowUp');
-            await flush();
-            expect(counts.value['200']).toBe(SHIFT_LIMITS.PIECES_MAX);
-        });
-
-        it('↑ on a refused entry starts from 1 and clears the error', async () => {
-            const { counts, invalid } = await mount();
-            await type('200', '1.5');
-            expect(invalid.value).toBe(true);
-            key('200', 'ArrowUp');
-            await flush();
-            expect(field('200').value).toBe('1');
-            expect(counts.value).toEqual({ '200': 1 });
-            expect(invalid.value).toBe(false);
         });
     });
 });
