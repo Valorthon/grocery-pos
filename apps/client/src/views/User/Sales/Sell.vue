@@ -610,6 +610,8 @@ const checkoutMethod = ref<PaymentType>(PaymentType.CASH);
 const receipt = ref<Receipt | null>(null);
 /** Shown on the receipt when the sale had already been recorded earlier. */
 const receiptNotice = ref<string | null>(null);
+const OFFLINE_RECEIPT_NOTICE =
+    'Offline cash sale — pending server sync. Keep this terminal and its browser data until all pending sales are confirmed.';
 
 const discountOptions = [0, 5, 10, 15, 20];
 
@@ -852,7 +854,7 @@ function onQtyScan(product: string, code: string) {
     // and the focus stays in the weight field.
     const unweighed = lineOf(product);
     if (unweighed && weightMissing(unweighed)) {
-        showFeedback('error', weightMissingMessage(unweighed));
+        showWeightMissing(unweighed);
         return;
     }
     searchQuery.value = code;
@@ -918,7 +920,7 @@ function onQtyMove(product: string, delta: number) {
     if (!commitQuantity(product)) return;
     const waiting = lineOf(product);
     if (waiting && weightMissing(waiting)) {
-        showFeedback('error', weightMissingMessage(waiting));
+        showWeightMissing(waiting);
         return;
     }
     const items = cartStore.items;
@@ -1137,6 +1139,7 @@ function currency(value: number): string {
 }
 
 function showFeedback(type: 'success' | 'error', message: string) {
+    weightRefusalLine.value = null;
     scanFeedback.value = { type, message };
     if (feedbackTimer) clearTimeout(feedbackTimer);
     feedbackTimer = undefined;
@@ -1147,8 +1150,36 @@ function showFeedback(type: 'success' | 'error', message: string) {
     }
 }
 
+/** The weighed line a "Enter the weight" refusal names (#641). */
+const weightRefusalLine = ref<string | null>(null);
+
+/** Refuses for a line still waiting for its weight (#547). */
+function showWeightMissing(item: CartItem) {
+    showFeedback('error', weightMissingMessage(item));
+    weightRefusalLine.value = lineKey(item);
+}
+
+// The refusal goes once its line is weighed or removed (#641).
+watch(
+    () => {
+        const key = weightRefusalLine.value;
+        if (key === null || !scanFeedback.value) return false;
+        const item = cartStore.items.find((i) => lineKey(i) === key);
+        return !item || !weightMissing(item);
+    },
+    (resolved) => {
+        // Only the refusal: a #422 stock warning from the weight stays.
+        if (!resolved) return;
+        if (feedbackTimer) clearTimeout(feedbackTimer);
+        feedbackTimer = undefined;
+        scanFeedback.value = null;
+        weightRefusalLine.value = null;
+    },
+);
+
 /** A new scan starts: the last one's message goes. */
 function clearFeedback() {
+    weightRefusalLine.value = null;
     if (feedbackTimer) clearTimeout(feedbackTimer);
     feedbackTimer = undefined;
     scanFeedback.value = null;
@@ -1340,7 +1371,7 @@ let scanSource: Element | null = null;
 function refuseWhileUnweighed(): boolean {
     const item = unweighedLine.value;
     if (!item) return false;
-    showFeedback('error', weightMissingMessage(item));
+    showWeightMissing(item);
     const key = lineKey(item);
     selectedLine.value = key;
     const qty = qtyEls.get(key);
@@ -1714,6 +1745,8 @@ async function voidTicket() {
     cartStore.clear();
     resetDiscountUi();
     dismissUndo();
+    // No refusal from before the sale outlives it (#641).
+    clearFeedback();
     for (const product of Object.keys(qtyDrafts)) delete qtyDrafts[product];
     selectedLine.value = null;
     // An identical next ticket must not replay a sale this one may have
@@ -1828,7 +1861,7 @@ async function submitSale(payment: PaymentRequest) {
     const outcome = await checkout.submit(payment).catch(explainFailure);
     receipt.value = outcome.receipt;
     receiptNotice.value = offline.offline
-        ? 'Offline cash sale — pending server sync. Keep this terminal and its browser data until all pending sales are confirmed.'
+        ? OFFLINE_RECEIPT_NOTICE
         : outcome.alreadyRecorded
           ? `This sale was already recorded with its original payment (${paymentLabel(outcome.receipt.paymentType)}). Settle change from this sale summary, not the amount just entered.`
           : outcome.receipt.totalAmount !== previewTotal
@@ -1921,6 +1954,26 @@ async function refreshCartPrices(): Promise<boolean> {
         return false;
     }
 }
+
+// The offline notice goes once this sale, seen queued, is no longer
+// queued: it synced (#641).
+let offlineReceiptSeenQueued = false;
+watch(
+    () => {
+        if (receiptNotice.value !== OFFLINE_RECEIPT_NOTICE || !receipt.value)
+            return null;
+        const id = receipt.value._id;
+        return offline.pending.some((p) => p.receipt._id === id);
+    },
+    (queued) => {
+        if (queued === null) offlineReceiptSeenQueued = false;
+        else if (queued) offlineReceiptSeenQueued = true;
+        else if (offlineReceiptSeenQueued) {
+            offlineReceiptSeenQueued = false;
+            receiptNotice.value = null;
+        }
+    },
+);
 
 function onNewSale() {
     isReceiptOpen.value = false;
