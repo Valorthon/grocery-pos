@@ -143,6 +143,12 @@ local certificate authority has probably expired (or is missing). Run
 **Check Grocery POS**: when **Local certificate authority** is FAIL, follow
 "Local certificate authority" below instead of the steps above.
 
+A LAN terminal that opened Grocery POS before may show no warning after
+the certificate was renewed: Chrome keeps the app, which then says it
+"could not reach the server" or "Can't reach the main PC" although this
+PC is on. Rejoin that terminal with a new terminal package (a Guest or
+Incognito window there shows "Your connection is not private").
+
 ## Local certificate authority
 
 Signs: the check shows **Local certificate authority** WARN or FAIL.

@@ -339,6 +339,7 @@ test('package writes the public root, info, script and readme from the stored LA
         readme,
         /every terminal shows "Your connection is not private"/,
     );
+    assert.match(readme, /"could not reach the server"/);
     assert.match(
         readme,
         /run "Check Grocery POS", then "Renew local certificate"/,

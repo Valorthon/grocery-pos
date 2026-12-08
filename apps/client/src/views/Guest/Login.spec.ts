@@ -12,6 +12,22 @@ import { Role } from '@grocery-pos/contracts';
 import Login from './Login.vue';
 import { stubMatchMedia } from '@/testing/match-media';
 import { LOGIN_ERRORS, loginErrorMessage } from './login-error';
+import { SINGLE_PC_NETWORK_ERROR_MESSAGE } from '@/utils/api-error';
+
+// jsdom's hostname is fixed at localhost; tests set this one (#623).
+const host = vi.hoisted(() => ({
+    env: undefined as string | undefined,
+    name: 'localhost',
+}));
+vi.mock('@/settings/presentation', async (importOriginal) => {
+    const real =
+        await importOriginal<typeof import('@/settings/presentation')>();
+    return {
+        ...real,
+        isLanTerminal: (appEnv = host.env, hostname = host.name) =>
+            real.isLanTerminal(appEnv, hostname),
+    };
+});
 
 const auth = vi.hoisted(() => ({
     login: vi.fn(),
@@ -309,6 +325,38 @@ describe('loginErrorMessage', () => {
             LOGIN_ERRORS.unreachable,
         );
     });
+
+    it.each([
+        ['a single-pc LAN terminal', 'single-pc', '192.168.1.8', true],
+        ['the single-pc main PC (localhost)', 'single-pc', 'localhost', false],
+        ['a cloud build', 'prod', 'pos.example.com', false],
+    ])(
+        'names a renewed certificate on a network failure only on %s (#623)',
+        (_label, stage, hostname, lan) => {
+            host.env = stage;
+            host.name = hostname;
+            try {
+                expect(
+                    loginErrorMessage(
+                        new AxiosError('Network Error', AxiosError.ERR_NETWORK),
+                    ),
+                ).toBe(
+                    lan
+                        ? SINGLE_PC_NETWORK_ERROR_MESSAGE
+                        : LOGIN_ERRORS.unreachable,
+                );
+                // A 5xx got an answer: the main PC is reachable.
+                expect(
+                    loginErrorMessage(
+                        httpError(500, { error: 'INTERNAL_001' }),
+                    ),
+                ).toBe(LOGIN_ERRORS.unreachable);
+            } finally {
+                host.env = undefined;
+                host.name = 'localhost';
+            }
+        },
+    );
 });
 
 describe('Login hero photo (#26)', () => {

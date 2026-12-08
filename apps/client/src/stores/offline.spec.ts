@@ -14,6 +14,7 @@ import {
     type SaleRequest,
 } from '@grocery-pos/contracts';
 import api from '@/axios';
+import { SINGLE_PC_NETWORK_ERROR_MESSAGE } from '@/utils/api-error';
 import {
     refreshSavedTerminalLabel,
     saveTerminalLabel,
@@ -32,6 +33,21 @@ import {
 } from './offline';
 import { seedLegacyOfflineDatabase } from '@/offline/testing/legacy-database';
 vi.mock('@/axios', () => ({ default: { get: vi.fn(), post: vi.fn() } }));
+// jsdom's hostname is fixed at localhost; tests set this one (#623).
+const host = vi.hoisted(() => ({
+    env: undefined as string | undefined,
+    name: 'localhost',
+}));
+vi.mock('@/settings/presentation', async (importOriginal) => {
+    const real =
+        await importOriginal<typeof import('@/settings/presentation')>();
+    return {
+        ...real,
+        isLanTerminal: (appEnv = host.env, hostname = host.name) =>
+            real.isLanTerminal(appEnv, hostname),
+    };
+});
+
 const USER = '0123456789abcdef01234567';
 const PRODUCT = '111111111111111111111111';
 const SHIFT = '222222222222222222222222';
@@ -186,6 +202,18 @@ it('preserves a usable cache when catalogue refresh loses the network', async ()
     await store.prepare(lease().shift);
     expect(store.offline).toBe(true);
     expect(store.ready).toBe(true);
+});
+it('on a LAN terminal, a lease request with no answer names the rejoin (#623)', async () => {
+    host.env = 'single-pc';
+    host.name = '192.168.1.8';
+    try {
+        vi.mocked(api.post).mockRejectedValue(failure());
+        await store.prepare(lease().shift);
+        expect(store.error).toBe(SINGLE_PC_NETWORK_ERROR_MESSAGE);
+    } finally {
+        host.env = undefined;
+        host.name = 'localhost';
+    }
 });
 it('reports a server refusal without falsely claiming the network is offline', async () => {
     vi.mocked(api.post).mockRejectedValue(failure(409));
