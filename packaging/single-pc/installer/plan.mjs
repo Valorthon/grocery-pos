@@ -271,7 +271,7 @@ export function evaluatePreflight(facts, mode) {
         // repair, upgrade and rollback until the network is back.
         if (!facts.lanIpPresent && facts.lanIpChanged) {
             refusals.push(
-                `The LAN IP ${facts.lanIp} is not an address of this PC. Give this PC that fixed address (static or a router reservation) first, or choose another with --lan-ip.`,
+                `The LAN IP ${facts.lanIp} is not an address of this PC. Give this PC that fixed address (static or a router reservation) first, or choose another with -LanIp.`,
             );
         } else if (!facts.lanIpPresent) {
             warnings.push(

@@ -419,6 +419,11 @@ function handoverNote(username) {
     ].join('\r\n');
 }
 
+/** What install/repair print after the LAN address changed (#621). */
+export function lanChangedNotice(origin) {
+    return `The LAN address changed to ${origin}. Rejoin every terminal: make a new terminal package ("Make terminal package") and double-click "Rejoin Grocery POS" on each terminal now ("Join Grocery POS.cmd" in the new package if it has no such shortcut); until then they cannot connect.`;
+}
+
 // ------------------------------------------------------------ modes
 
 async function installOrRepair(options, ctx, log) {
@@ -793,6 +798,13 @@ async function installOrRepair(options, ctx, log) {
                 force: true,
             });
             log(`release: removed old ${name}`);
+        }
+
+        // #621: a changed LAN origin strands the terminals like a new root.
+        if (storedLanIp && lanIp && lanIp !== storedLanIp) {
+            const notice = lanChangedNotice(lanOrigin(lanIp));
+            warnings.push(notice);
+            log(`warning: ${notice}`);
         }
 
         const state = await readState(paths);
