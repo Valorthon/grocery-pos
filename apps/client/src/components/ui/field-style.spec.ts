@@ -116,3 +116,10 @@ describe('shared field style (#154)', () => {
         expect(host.querySelector('label')?.textContent?.trim()).toBe('Active');
     });
 });
+
+describe('compact select on phones (#626)', () => {
+    it('is at least 44px tall below sm', () => {
+        expect(styles.FIELD_BASE_SM).toContain('max-sm:min-h-11');
+        expect(styles.FIELD_BASE_SM).toContain('py-1');
+    });
+});

@@ -18,10 +18,10 @@ export const FIELD_BASE =
     'w-full py-2.5 rounded-control border text-sm text-ink placeholder-muted focus-ring focus-visible:border-leaf-600 transition-colors';
 
 /** FIELD_BASE at the compact size: same tokens, less padding, smaller text. */
-export const FIELD_BASE_SM = FIELD_BASE.replace('py-2.5', 'py-1').replace(
+export const FIELD_BASE_SM = `${FIELD_BASE.replace('py-2.5', 'py-1').replace(
     'text-sm',
     'text-xs',
-);
+)} max-sm:min-h-11`;
 
 /**
  * A read-only value box beside fields (#294): FIELD_BASE's padding, text,

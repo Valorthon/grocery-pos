@@ -430,3 +430,14 @@ describe('row actions drift (#311)', () => {
         expect(offending(/RowOpenButton/)).toEqual([]);
     });
 });
+
+describe('admin app bar logo touch size (#626)', () => {
+    it('the logo button is at least 44px', () => {
+        const bar = sources['/src/components/User/Navigation/UserAppbar.vue'];
+        const logo = /<button\b[^>]*data-testid="admin-appbar-logo"[^>]*>/.exec(
+            bar,
+        )?.[0];
+        expect(logo).toMatch(/\bmin-h-11\b/);
+        expect(logo).toMatch(/\bmin-w-11\b/);
+    });
+});
