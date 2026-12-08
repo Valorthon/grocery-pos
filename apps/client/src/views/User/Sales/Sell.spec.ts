@@ -4296,6 +4296,59 @@ describe('weighed items: one line per piece, weight first (#547)', () => {
         expect(line(1).textContent).toContain('₱81.00');
     });
 
+    it.each([false, true])(
+        '.2, 0.2 and 0.200 all store 200 g (#638), offline %s',
+        async (offline) => {
+            serveWeighed();
+            mount();
+            if (offline) {
+                const store = useOfflineStore();
+                store.setConnection(false);
+                vi.spyOn(store, 'product').mockResolvedValue(
+                    weighed(UnitOfMeasure.KG) as unknown as ProductView,
+                );
+            }
+            for (const [i, typed] of ['.2', '0.2', '0.200'].entries()) {
+                await scanBox(MILK.EAN);
+                await typeQty(qtyInputs()[i], typed);
+                await press('Enter');
+                expect(
+                    document.querySelector(
+                        '[data-testid="line-quantity-error"]',
+                    ),
+                ).toBeNull();
+            }
+            const cart = useCartStore();
+            expect(cart.items.map((i) => i.quantity)).toEqual([200, 200, 200]);
+            expect(line(0).textContent).toContain('₱36.00');
+        },
+    );
+
+    it.each([false, true])(
+        'a weight re-typed after a refusal stores what is shown (#638), offline %s',
+        async (offline) => {
+            serveWeighed();
+            mount();
+            if (offline) {
+                const store = useOfflineStore();
+                store.setConnection(false);
+                vi.spyOn(store, 'product').mockResolvedValue(
+                    weighed(UnitOfMeasure.KG) as unknown as ProductView,
+                );
+            }
+            await scanBox(MILK.EAN);
+            const qty = qtyInputs()[0];
+            await typeQty(qty, '0.0001');
+            await press('Enter');
+            expect(useCartStore().items[0].quantity).toBe(0);
+            expect(document.activeElement).toBe(qty);
+            await typeQty(qty, '.25');
+            await press('Enter');
+            expect(useCartStore().items[0].quantity).toBe(250);
+            expect(qtyInputs()[0].value).toBe('0.250');
+        },
+    );
+
     it('refuses Enter while the weight is empty', async () => {
         serveWeighed();
         mount();

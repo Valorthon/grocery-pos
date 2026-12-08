@@ -15,19 +15,23 @@ export function quantityDecimals(unit?: UnitOfMeasure): number {
 export function unitLabel(unit?: UnitOfMeasure): string {
     return { PIECE: 'pc', KG: 'kg', G: 'g', L: 'L' }[unitOf(unit)];
 }
-/** Parse typed display quantities exactly; no floating-point multiplication. */
+/**
+ * Parse typed display quantities exactly; no floating-point multiplication.
+ * A leading or trailing point is accepted (`.2` = 0.2, `2.` = 2, #638);
+ * at least one digit is required.
+ */
 export function parseQuantity(
     value: string | number,
     unit?: UnitOfMeasure,
 ): number | null {
     const text = String(value).trim();
-    const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(text);
-    if (!match) return null;
+    const match = /^(-?)(\d*)(?:\.(\d*))?$/.exec(text);
+    if (!match || !/\d/.test(text)) return null;
     const decimals = quantityDecimals(unit);
     const fraction = match[3] ?? '';
     if (fraction.length > decimals) return null;
     const base =
-        BigInt(match[2]!) * BigInt(quantityScale(unit)) +
+        BigInt(match[2] || '0') * BigInt(quantityScale(unit)) +
         BigInt(fraction.padEnd(decimals, '0') || '0');
     const signed = match[1] ? -base : base;
     if (
