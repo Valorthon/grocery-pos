@@ -4916,6 +4916,54 @@ describe('Sell matches dialog (#572)', () => {
         expect(again.defaultPrevented).toBe(false);
     });
 
+    it('Escape before the matches open: a late answer opens nothing (#645)', async () => {
+        let answer: (rows: unknown[]) => void = () => {};
+        serve(
+            () =>
+                new Promise((resolve) => {
+                    answer = resolve as (rows: unknown[]) => void;
+                }),
+        );
+        mount();
+        input().focus();
+        input().value = 'mi';
+        input().dispatchEvent(new Event('input'));
+        await vi.advanceTimersByTimeAsync(MATCHES_DELAY_MS - 50);
+        input().dispatchEvent(
+            new KeyboardEvent('keydown', {
+                key: 'Escape',
+                bubbles: true,
+                cancelable: true,
+            }),
+        );
+        await flush();
+        expect(input().value).toBe('');
+        answer([MILK]);
+        await vi.advanceTimersByTimeAsync(MATCHES_DELAY_MS);
+        await flush();
+        expect(matchesOpen()).toBe(false);
+        expect(input().value).toBe('');
+    });
+
+    it('Escape mid-IME composition leaves the scan box alone (#645)', async () => {
+        serve(() => Promise.resolve([]));
+        mount();
+        input().focus();
+        input().value = 'ka';
+        input().dispatchEvent(new Event('input'));
+        await flush();
+        const esc = new KeyboardEvent('keydown', {
+            key: 'Escape',
+            bubbles: true,
+            cancelable: true,
+            isComposing: true,
+        });
+        input().dispatchEvent(esc);
+        await flush();
+        expect(esc.defaultPrevented).toBe(false);
+        expect(input().value).toBe('ka');
+    });
+
     it('hides the no-match note while the ticket is locked', async () => {
         serve(() => Promise.resolve([]));
         mount();

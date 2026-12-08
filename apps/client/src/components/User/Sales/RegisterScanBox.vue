@@ -160,6 +160,11 @@ let enterAt = 0;
 function onKeydown(event: KeyboardEvent) {
     if (event.key === 'Escape' && query.value && !event.isComposing) {
         event.preventDefault();
+        // A cleared box starts no burst: forget the run so far.
+        run = 0;
+        digits = '';
+        burstDigits = '';
+        scanned = false;
         emit('clear');
         return;
     }
