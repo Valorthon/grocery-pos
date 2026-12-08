@@ -37,7 +37,7 @@
                         tabindex="-1"
                         :class="[
                             'bg-surface rounded-card w-full shadow-overlay border border-line flex flex-col overflow-hidden focus:outline-none',
-                            scrollable ? 'max-h-[92vh]' : '',
+                            scrollable ? 'max-h-[92vh] max-h-[92dvh]' : '',
                         ]"
                         :style="{ maxWidth }"
                     >

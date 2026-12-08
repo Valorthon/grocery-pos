@@ -369,6 +369,13 @@ describe('event-date reports UI', () => {
             document.querySelector('#report-group')!.getAttribute('aria-label'),
         ).toBe('Group by');
     });
+    it('the Filters dialog scrolls its body on short screens (#624)', async () => {
+        await mount();
+        await openMoreFilters();
+        const body = document.querySelector<HTMLElement>('[data-modal-body]')!;
+        expect(body.className).toContain('overflow-y-auto');
+    });
+
     it('Filters dialog changes wait for Run report and its count shows applied filters only (#254)', async () => {
         await mount();
         const sales = () =>

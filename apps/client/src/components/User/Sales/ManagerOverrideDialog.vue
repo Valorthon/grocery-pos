@@ -3,6 +3,7 @@
         :model-value="modelValue"
         title="Manager approval"
         max-width="26rem"
+        scrollable
         :closable="!submitting"
         @update:model-value="close"
     >
