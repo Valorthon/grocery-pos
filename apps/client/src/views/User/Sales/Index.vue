@@ -163,9 +163,10 @@
                             class="block text-xs text-muted lg:hidden"
                             data-testid="row-meta"
                             >{{ item.date
-                            }}<span class="sm:hidden">
-                                · {{ item.cashier }} ·
-                                {{ item.paymentType }}</span
+                            }}<span class="md:hidden" data-testid="row-cashier">
+                                · {{ item.cashier }}</span
+                            ><span class="sm:hidden" data-testid="row-payment">
+                                · {{ item.paymentType }}</span
                             ></span
                         >
                     </template>
