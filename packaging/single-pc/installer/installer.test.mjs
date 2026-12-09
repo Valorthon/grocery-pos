@@ -1576,6 +1576,17 @@ test('the PowerShell scripts are strict, offline and never run downloaded code',
     assert.match(install, /'\^installer-run-\[0-9a-f\]\{32\}\$'/);
     assert.match(install, /\[guid\]::NewGuid\(\)\.ToString\('N'\)/);
     assert.doesNotMatch(install, /Remove-Item -LiteralPath \$run /);
+    // One run at a time, refused before its run folder exists.
+    const mutex = install.indexOf("'Global\\GroceryPOS-Installer'");
+    assert.ok(mutex > 0);
+    assert.ok(mutex < install.indexOf('$run = Join-Path'));
+    assert.match(
+        install,
+        /if \(-not \$owned\) \{ Stop-Refused 'another Grocery POS installer is running/,
+    );
+    // Reparse points are never followed.
+    assert.match(install, /-Attributes !ReparsePoint/);
+    assert.match(install, /FileAttributes\]::ReparsePoint\) \{ return \}/);
     assert.match(install, /& \(Join-Path \$run 'node\\node\.exe'\)/);
     assert.doesNotMatch(
         install,

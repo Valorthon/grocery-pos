@@ -148,7 +148,9 @@ function Remove-RunFolder([string]$path) {
     for ($try = 0; $try -lt 5 -and (Test-Path -LiteralPath $path); $try++) {
         if ($try -gt 0) { Start-Sleep -Seconds 1 }
         try {
-            Get-ChildItem -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue |
+            # Never follow a reparse point out of the folder.
+            if ((Get-Item -LiteralPath $path -Force).Attributes -band [System.IO.FileAttributes]::ReparsePoint) { return }
+            Get-ChildItem -LiteralPath $path -Recurse -Force -Attributes !ReparsePoint -ErrorAction SilentlyContinue |
                 Where-Object { -not $_.PSIsContainer -and $_.IsReadOnly } |
                 ForEach-Object { $_.IsReadOnly = $false }
             Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction Stop
@@ -166,6 +168,12 @@ function Remove-StaleRunFolders {
         if ($old.Name -match '^installer-run-[0-9a-f]{32}$') { Remove-RunFolder $old.FullName }
     }
 }
+
+# One installer run at a time (#622): another run's cleanup would delete
+# this run's folder. Held until the process exits.
+$installerMutex = New-Object System.Threading.Mutex($false, 'Global\GroceryPOS-Installer')
+try { $owned = $installerMutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $owned = $true }
+if (-not $owned) { Stop-Refused 'another Grocery POS installer is running. Wait for it to finish, then try again.' }
 
 $run = Join-Path $programDir ('installer-run-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $run -Force | Out-Null
