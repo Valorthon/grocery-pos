@@ -1456,7 +1456,13 @@ IPv4>` (install/repair; repair and upgrade keep it, `none` turns it off)
   main PC (`w32tm` manual peer, resync failure only warns), Chrome shortcut,
   plain `GET /` TLS check (never health). Rejoin/leave delete our root by
   recorded thumbprint only; leave keeps the time setting. Windows execution
-  is #401.
+  is #401. The package also carries the release's `help\` (#637, owner
+  decision 2026-12-08; `HELP_FILES`, each SHA-256 in `helpSha256`, checked
+  like the icons; a missing file refuses the package): join copies it to
+  `GroceryPOS-Terminal\help` and makes "Grocery POS help" (Public Desktop +
+  Start menu, help icon) opening `index.html` from disk in Chrome, never
+  via the main PC; a different help copy makes a joined terminal
+  incomplete, so rejoin with a newer package replaces it; leave removes it.
 
 **Scope**
 
