@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createApp, ref, type App } from 'vue';
+import { createApp, getCurrentInstance, ref, type App } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import {
     purchaseOrderReference,
@@ -40,12 +40,16 @@ const nav = vi.hoisted(() => ({
 vi.mock('vue-router', async (importOriginal) => ({
     ...(await importOriginal<typeof import('vue-router')>()),
     onBeforeRouteLeave: vi.fn(),
-    useRouter: () => ({
-        resolve: () => ({ meta: { roles: ['ADMIN', 'RESTOCKER'] } }),
-        push: nav.push,
-        replace: nav.replace,
-        currentRoute: nav.route,
-    }),
+    // Like the real one (an inject), undefined outside setup (#620).
+    useRouter: () =>
+        getCurrentInstance()
+            ? {
+                  resolve: () => ({ meta: { roles: ['ADMIN', 'RESTOCKER'] } }),
+                  push: nav.push,
+                  replace: nav.replace,
+                  currentRoute: nav.route,
+              }
+            : undefined,
 }));
 
 function order(status = PurchaseOrderStatus.SENT): PurchaseOrderView {
