@@ -1506,6 +1506,31 @@ describe('sale details receipt (#218)', () => {
         expect(document.activeElement).toBe(byTestId('sale-close'));
     });
 
+    it('Back skips the Close hidden on phones (#631)', async () => {
+        await openSale(CASH_SALE, [openShift(OTHER_SHIFT, 'ben')]);
+        byTestId('sale-void')!.click();
+        await flush();
+        useOfflineStore().connected = false;
+        await flush();
+        const proto = HTMLElement.prototype as Partial<HTMLElement>;
+        const original = proto.checkVisibility;
+        proto.checkVisibility = function (this: HTMLElement) {
+            return this.dataset.testid !== 'sale-close';
+        };
+        try {
+            byTestId('reversal-back')!.click();
+            await flush();
+        } finally {
+            if (original) proto.checkVisibility = original;
+            else delete proto.checkVisibility;
+        }
+        const summary = byTestId('sale-view-summary') as HTMLButtonElement;
+        const expected = summary.disabled
+            ? document.querySelector('[data-modal-close]')
+            : summary;
+        expect(document.activeElement).toBe(expected);
+    });
+
     /** `/shifts` answers held until the test resolves them, in call order. */
     function serveDeferredShifts(sales: object[]) {
         const pending: ((open: object[]) => void)[] = [];

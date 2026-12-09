@@ -1332,13 +1332,21 @@ const saleFooter = ref<HTMLElement | null>(null);
  * Once the view has swapped, focuses the first of `selectors` found in the
  * details dialog, so the focus never drops to the panel or <body>.
  */
+/** False for an element not rendered (`display: none`) where the browser can tell. */
+function isRendered(el: HTMLElement): boolean {
+    return typeof el.checkVisibility === 'function'
+        ? el.checkVisibility()
+        : true;
+}
+
 async function focusAfterRender(...selectors: string[]) {
     await nextTick();
     const dialog = saleFooter.value?.closest<HTMLElement>('[role="dialog"]');
     if (!dialog) return;
     for (const selector of selectors) {
         const el = dialog.querySelector<HTMLElement>(selector);
-        if (el) {
+        // Skip controls hidden at this width, e.g. Close on phones (#631).
+        if (el && !(el as HTMLButtonElement).disabled && isRendered(el)) {
             el.focus();
             return;
         }
@@ -1357,7 +1365,10 @@ function backToReceipt() {
             ? '[data-testid="sale-refund"]'
             : '[data-testid="sale-void"]',
         // The opener is gone when the sale can no longer be reversed here.
+        // Close is hidden on phones (#631): then View sale summary, else ×.
         '[data-testid="sale-close"]',
+        '[data-testid="sale-view-summary"]',
+        '[data-modal-close]',
     );
 }
 
