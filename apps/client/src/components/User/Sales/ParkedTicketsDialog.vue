@@ -15,6 +15,14 @@
         <p v-if="error" role="alert" class="mb-3 text-sm text-danger-fg">
             {{ error }}
         </p>
+        <p
+            v-if="cart.parked.length"
+            class="mb-3 text-xs text-muted"
+            data-testid="parked-hints"
+        >
+            <template v-if="canResume">Tap a ticket to resume it. </template
+            >Enter: resume · Delete: discard · ↑/↓: choose
+        </p>
         <ul class="space-y-3" aria-label="Parked tickets">
             <li
                 v-for="(ticket, i) in cart.parked"
@@ -25,10 +33,28 @@
                 :aria-label="ticket.label || 'Unnamed ticket'"
                 aria-keyshortcuts="Enter Delete"
                 data-testid="parked-ticket"
-                class="rounded-control border border-line p-3 focus-ring"
+                :aria-disabled="canResume ? undefined : 'true'"
+                class="relative rounded-control border border-line p-3 pr-14 focus-ring"
+                :class="
+                    canResume
+                        ? 'cursor-pointer hover:border-leaf-600 hover:bg-leaf-50'
+                        : 'opacity-60'
+                "
+                @click="resume(ticket)"
                 @keydown="list.onKeydown($event, i)"
                 @focus="list.onFocus($event, i)"
             >
+                <button
+                    type="button"
+                    tabindex="-1"
+                    class="absolute top-1 right-1 inline-flex h-11 w-11 items-center justify-center rounded-control text-muted hover:text-danger-fg hover:bg-danger-bg disabled:opacity-40 focus-ring"
+                    :aria-label="`Discard ${ticket.label || 'Unnamed ticket'}`"
+                    data-testid="parked-ticket-discard"
+                    :disabled="busy || cart.locked"
+                    @click.stop="discard(ticket)"
+                >
+                    <Trash2 class="w-4 h-4" aria-hidden="true" />
+                </button>
                 <h3 class="font-bold text-sm break-words">
                     {{ ticket.label || 'Unnamed ticket' }}
                 </h3>
@@ -54,26 +80,6 @@
                     Prices refresh on resume. Discounts need fresh admin
                     approval at checkout.
                 </p>
-                <div class="flex gap-2 mt-3">
-                    <BaseButton
-                        class="min-h-11"
-                        :disabled="
-                            busy ||
-                            cart.locked ||
-                            !!cart.items.length ||
-                            !shift.activeShift
-                        "
-                        @click="resume(ticket)"
-                        >Resume</BaseButton
-                    >
-                    <BaseButton
-                        class="min-h-11"
-                        variant="outline"
-                        :disabled="busy || cart.locked"
-                        @click="discard(ticket)"
-                        >Discard</BaseButton
-                    >
-                </div>
             </li>
         </ul>
         <p v-if="!shift.activeShift" class="mt-3 text-sm text-warning-fg">
@@ -86,6 +92,7 @@
 <script setup lang="ts">
 import { countOf } from '@/utils/plural';
 import { isAxiosError } from 'axios';
+import { Trash2 } from '@lucide/vue';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import {
     unitOf,
@@ -94,7 +101,6 @@ import {
 } from '@grocery-pos/contracts';
 import api from '@/axios';
 import BaseModal from '@/components/ui/BaseModal.vue';
-import BaseButton from '@/components/ui/BaseButton.vue';
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue';
 import { useConfirm } from '@/composables/useConfirm';
 import { useRovingList } from '@/composables/useRovingList';
@@ -120,6 +126,13 @@ const open = computed({
         if (!busy.value) emit('update:modelValue', value);
     },
 });
+const canResume = computed(
+    () =>
+        !busy.value &&
+        !cart.locked &&
+        !cart.items.length &&
+        !!shift.activeShift,
+);
 const { request, confirm, answer } = useConfirm();
 // One Tab stop; ↑/↓ move, Enter resumes, Delete asks to discard (#562).
 const list = useRovingList(() => cart.parked.map((t) => t.id), {
