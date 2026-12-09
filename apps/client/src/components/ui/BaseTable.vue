@@ -8,9 +8,11 @@
                     v-if="caption"
                     class="px-5 py-3 text-left text-sm text-muted"
                 >
-                    {{
-                        caption
-                    }}
+                    <!-- Wraps at the scroller's width instead of the wide table's (#630). -->
+                    <span
+                        class="sticky left-5 block max-w-[calc(100vw-5rem)] sm:max-w-none"
+                        >{{ caption }}</span
+                    >
                 </caption>
                 <thead>
                     <tr

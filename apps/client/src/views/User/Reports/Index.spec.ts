@@ -162,9 +162,10 @@ describe('event-date reports UI', () => {
         ).toContain('· Day ·');
         expect(document.body.textContent).toContain('0.450 kg');
         expect(document.body.textContent).toContain('₱35.00');
+        // One day has no trend chart (#630).
         expect(
-            document.querySelector('svg[aria-label="Daily net sales trend"]'),
-        ).not.toBeNull();
+            document.querySelector('[data-testid="report-chart"]'),
+        ).toBeNull();
         await openMoreFilters();
         expect(document.body.textContent).toContain('Frozen (archived)');
     });
@@ -560,11 +561,84 @@ describe('event-date reports UI', () => {
             'No matching sales or reversal events',
         );
         expect(
-            document.querySelector('svg[aria-label="Daily net sales trend"]'),
+            document.querySelector('[data-testid="report-chart"]'),
         ).toBeNull();
         expect(
             document.querySelector('[data-testid="report-totals"]'),
         ).toBeNull();
+    });
+    it('draws no trend chart for a single day (#630)', async () => {
+        await mount();
+        expect(
+            document.querySelector('[data-testid="report-chart"]'),
+        ).toBeNull();
+    });
+    it('labels the trend chart with end dates and the last value (#630)', async () => {
+        const base = response().rows[0];
+        const original = api.get.getMockImplementation()!;
+        api.get.mockImplementation((url, config) =>
+            url === '/reports/sales'
+                ? Promise.resolve({
+                      data: response({
+                          to: '2026-11-07',
+                          rows: [
+                              {
+                                  ...base,
+                                  key: '2026-11-05',
+                                  label: '2026-11-05',
+                                  netSales: 5000,
+                              },
+                              {
+                                  ...base,
+                                  key: '2026-11-06',
+                                  label: '2026-11-06',
+                                  netSales: 12000,
+                              },
+                              {
+                                  ...base,
+                                  key: '2026-11-07',
+                                  label: '2026-11-07',
+                                  netSales: 8000,
+                              },
+                          ],
+                      }),
+                  })
+                : original(url, config),
+        );
+        await mount();
+        const svg = document.querySelector('[data-testid="report-chart"]');
+        expect(svg).not.toBeNull();
+        const text = (name: string) =>
+            svg?.querySelector(`[data-chart="${name}"]`)?.textContent?.trim();
+        expect(text('from')).toBe('2026-11-05');
+        expect(text('to')).toBe('2026-11-07');
+        expect(text('last')).toContain('80.00');
+        expect(text('max')).toContain('120.00');
+        expect(svg?.querySelectorAll('circle title')).toHaveLength(3);
+        expect(svg?.getAttribute('aria-label')).toContain(
+            '2026-11-05 to 2026-11-07',
+        );
+    });
+    it('puts the figures before the notes, which are collapsed (#630)', async () => {
+        await mount();
+        const figures = document.querySelector(
+            '[data-testid="report-figures"]',
+        )!;
+        const notes = document.querySelector<HTMLDetailsElement>(
+            '[data-testid="report-notes"]',
+        )!;
+        expect(figures.className).toContain('grid-cols-2');
+        expect(notes.open).toBe(false);
+        expect(notes.querySelector('summary')?.textContent?.trim()).toBe(
+            'About these numbers',
+        );
+        expect(
+            notes.querySelector('[data-testid="non-vat-notice"]'),
+        ).not.toBeNull();
+        expect(
+            figures.compareDocumentPosition(notes) &
+                Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
     });
     it('right-aligns every numeric column with tabular figures (#170)', async () => {
         await mount();
