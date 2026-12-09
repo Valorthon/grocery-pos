@@ -50,8 +50,13 @@
         <p
             v-else
             :class="[
-                'font-display num font-extrabold leading-tight text-2xl text-ink',
+                'num leading-tight text-ink',
+                small
+                    ? 'break-all font-mono text-base font-semibold'
+                    : 'font-display font-extrabold text-2xl',
             ]"
+            data-tile-value
+            :data-small="small ? '' : undefined"
         >
             {{ value }}
         </p>
@@ -103,6 +108,8 @@ const props = withDefaults(
         loading?: boolean;
         /** An ⓘ note after the label (#271). */
         help?: string;
+        /** A smaller, wrapping value for long codes such as a barcode (#629). */
+        small?: boolean;
     }>(),
     {
         value: '',
@@ -112,6 +119,7 @@ const props = withDefaults(
         to: undefined,
         loading: false,
         help: undefined,
+        small: false,
     },
 );
 

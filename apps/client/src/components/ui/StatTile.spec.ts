@@ -56,6 +56,20 @@ describe('StatTile (#157)', () => {
         },
     );
 
+    it('small shows a wrapping mono value for long codes (#629)', async () => {
+        const el = await mount({
+            label: 'EAN',
+            value: '4800000000017',
+            small: true,
+        });
+        const value = el.querySelector('[data-small]')!;
+        expect(value.textContent?.trim()).toBe('4800000000017');
+        expect(value.classList).toContain('break-all');
+        expect(value.classList).toContain('font-mono');
+        expect(value.classList).not.toContain('text-2xl');
+        expect(el.querySelector('.font-display')).toBeNull();
+    });
+
     it('neutral has no stripe or tone text; toneLabel overrides', async () => {
         app?.unmount();
         const plain = await mount({ label: 'x', value: 1 });
