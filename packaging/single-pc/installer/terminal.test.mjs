@@ -15,6 +15,7 @@ import { dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { layout } from '../runtime/layout.mjs';
+import { HELP_FILES } from './help-build.mjs';
 import { caddyRootCertificate } from './plan.mjs';
 import { NAME_CONSTRAINTS_HEX, generateRoot, loadX509 } from './root-ca.mjs';
 import {
@@ -32,6 +33,14 @@ import {
 } from './terminal.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
+
+/** A stand-in release help\ (#637): one small file per HELP_FILES name. */
+async function writeHelp(dir) {
+    await mkdir(dir, { recursive: true });
+    for (const file of HELP_FILES)
+        await writeFile(join(dir, file), `help page ${file}\n`);
+    return dir;
+}
 
 function makeCert(ca) {
     return execFileSync(
@@ -153,6 +162,8 @@ test('join trusts, records, sets time, makes the shortcut, then checks TLS witho
             'exec',
             'shortcut',
             'rejoin-shortcut',
+            'copy-help',
+            'help-shortcut',
             'verify-tls',
         ],
     );
@@ -326,6 +337,8 @@ test('leave removes only the recorded root and the shortcut', () => {
         { kind: 'untrust', thumbprint: 'AB'.repeat(20) },
         { kind: 'remove-shortcut' },
         { kind: 'remove-rejoin-shortcut' },
+        { kind: 'remove-help-shortcut' },
+        { kind: 'remove-help' },
         { kind: 'forget' },
     ]);
     assert.throws(
@@ -369,13 +382,16 @@ test('package writes the public root, info, script and readme from the stored LA
         to,
         lanIp,
         scriptDir: here,
+        helpDir: await writeHelp(join(tmp, 'release-help')),
     });
     assert.equal(dir, join(to, 'GroceryPOS-terminal-192.168.1.10'));
     assert.deepEqual((await readdir(dir)).sort(), [
         'Join Grocery POS.cmd',
         'JoinTerminal.ps1',
         'README.txt',
+        'grocery-pos-help.ico',
         'grocery-pos.ico',
+        'help',
         'rejoin-grocery-pos.ico',
         'root.crt',
         'terminal.json',
@@ -451,10 +467,11 @@ test('package writes the public root, info, script and readme from the stored LA
         info.iconSha256,
         Object.fromEntries(
             await Promise.all(
-                ['grocery-pos.ico', 'rejoin-grocery-pos.ico'].map(async (f) => [
-                    f,
-                    sha(await readFile(join(dir, f))),
-                ]),
+                [
+                    'grocery-pos.ico',
+                    'rejoin-grocery-pos.ico',
+                    'grocery-pos-help.ico',
+                ].map(async (f) => [f, sha(await readFile(join(dir, f)))]),
             ),
         ),
     );
@@ -620,5 +637,81 @@ test('JoinTerminal.ps1 ships the canonical constraints and checks them before an
     assert.match(
         ps,
         /foreach \(\$link in \(\$shortcuts \+ \$rejoinShortcuts\)\)/,
+    );
+});
+
+test('the package carries the help; join copies it and makes "Grocery POS help" (#637)', async () => {
+    const dataRoot = join(tmp, 'data-help');
+    const paths = layout(dataRoot);
+    await mkdir(dirname(caddyRootCertificate(paths)), { recursive: true });
+    await writeFile(caddyRootCertificate(paths), rootA);
+    const helpDir = await writeHelp(join(tmp, 'help-src'));
+    const to = join(tmp, 'usb-help');
+    const { dir, info } = await writePackage({
+        dataRoot,
+        to,
+        lanIp: '192.168.1.10',
+        scriptDir: here,
+        helpDir,
+    });
+    assert.deepEqual(
+        (await readdir(join(dir, 'help'))).sort(),
+        [...HELP_FILES].sort(),
+    );
+    for (const file of HELP_FILES) {
+        const bytes = await readFile(join(dir, 'help', file));
+        assert.deepEqual(bytes, await readFile(join(helpDir, file)));
+        assert.equal(info.helpSha256[file], sha(bytes));
+    }
+    const written = JSON.parse(
+        await readFile(join(dir, 'terminal.json'), 'utf8'),
+    );
+    assert.deepEqual(written.helpSha256, info.helpSha256);
+    const readme = await readFile(join(dir, 'README.txt'), 'utf8');
+    assert.match(readme, /Full guide: "Grocery POS help" on this PC/);
+    assert.match(readme, /works while the main PC is off/);
+
+    // A release without its help is refused, nothing written.
+    await rm(join(helpDir, 'RECOVERY.html'));
+    await assert.rejects(
+        writePackage({
+            dataRoot,
+            to: join(tmp, 'usb-nohelp'),
+            lanIp: '192.168.1.10',
+            scriptDir: here,
+            helpDir,
+        }),
+        (error) =>
+            error instanceof TerminalRefusedError &&
+            /help file RECOVERY\.html is missing/.test(error.message),
+    );
+    await assert.rejects(readdir(join(tmp, 'usb-nohelp')));
+
+    // JoinTerminal.ps1: checks each listed file, copies it to the state
+    // folder, opens it from disk in Chrome (never the main PC's URL), and
+    // leave removes the copy and the shortcuts.
+    const script = await readFile(join(here, 'JoinTerminal.ps1'), 'utf8');
+    assert.match(script, /\$info\.helpSha256\.PSObject\.Properties/);
+    assert.match(script, /' does not match this package \(SHA-256 differs\)/);
+    assert.match(script, /\$helpDir = Join-Path \$stateDir 'help'/);
+    assert.match(script, /Desktop\\Grocery POS help\.lnk/);
+    assert.match(script, /Start Menu\\Programs\\Grocery POS help\.lnk/);
+    assert.match(
+        script,
+        /\$helpUri = \(\[System\.Uri\]\(Join-Path \$helpDir 'index\.html'\)\)\.AbsoluteUri/,
+    );
+    assert.match(
+        script,
+        /\$shortcut\.Arguments = '--profile-directory=Default --new-window "' \+ \$helpUri \+ '"'/,
+    );
+    assert.match(script, /\$shortcut\.IconLocation = \$helpIcon \+ ',0'/);
+    assert.match(
+        script,
+        /\$shortcuts \+ \$rejoinShortcuts \+ \$helpShortcuts\)\) \{ Remove-Item[\s\S]*Remove-Item -LiteralPath \$helpDir -Recurse/,
+    );
+    // A newer package's help makes an already-joined terminal incomplete.
+    assert.match(
+        script,
+        /a newer package's help \(or a missing copy\) is not complete/,
     );
 });

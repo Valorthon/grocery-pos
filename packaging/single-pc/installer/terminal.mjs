@@ -5,7 +5,7 @@
 //
 // It writes GroceryPOS-terminal-<ip>\ with the public Caddy root
 // (root.crt, never its key), terminal.json (server URL, the root's SHA-256
-// and thumbprint), JoinTerminal.ps1 and README.txt. A Windows terminal has
+// and thumbprint), JoinTerminal.ps1, README.txt and the local help (#637). A Windows terminal has
 // no Node: JoinTerminal.ps1 carries out `joinPlan` below, which is the
 // tested specification of what it does.
 //
@@ -16,6 +16,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { PORTS, layout, lanOrigin, parseLanIp } from '../runtime/layout.mjs';
 import { PRODUCT, SHORTCUT_ICONS, caddyRootCertificate } from './plan.mjs';
+import { HELP_FILES } from './help-build.mjs';
 import { NAME_CONSTRAINTS_HEX, nameConstraintsOf } from './root-ca.mjs';
 
 export const TERMINAL_SCHEMA = 1;
@@ -30,6 +31,9 @@ export const PACKAGE_FILES = Object.freeze({
     // Shortcut icons (#610): JoinTerminal.ps1 sets them as IconLocation.
     appIcon: SHORTCUT_ICONS.app,
     rejoinIcon: SHORTCUT_ICONS.rejoin,
+    helpIcon: SHORTCUT_ICONS.help,
+    // #637: the release's local help (help\), opened from disk on the terminal.
+    helpDir: 'help',
 });
 /** Where a joined terminal records the root it trusted (for rejoin/leave). */
 export const TERMINAL_STATE_DIR = 'Valorthon\\GroceryPOS-Terminal';
@@ -38,6 +42,8 @@ export const TERMINAL_SHORTCUT_NAME = `${PRODUCT}.lnk`;
  *  join (#636: join replaces another root by itself), elevated, from the
  *  package folder it was made from. */
 export const REJOIN_SHORTCUT_NAME = `Rejoin ${PRODUCT}.lnk`;
+/** #637: the local help on the terminal, read from its own disk copy. */
+export const HELP_SHORTCUT_NAME = `${PRODUCT} help.lnk`;
 /** #636: the package's root is the one already trusted, but the main PC's
  *  certificate does not chain to it: a renewed root and an old package. */
 export function stalePackageMessage(folder) {
@@ -180,7 +186,9 @@ export function checkInfo(info) {
  *
  * - join (#636, one automatic step): trusts the root, points Windows time
  *   at the main PC, creates the "Grocery POS" Chrome shortcut and the
- *   "Rejoin Grocery POS" one, records the thumbprint, then checks TLS with
+ *   "Rejoin Grocery POS" one, copies the package's help into the terminal's
+ *   state folder and creates "Grocery POS help" opening it from disk in
+ *   Chrome (#637; `complete` includes an identical help copy), records the thumbprint, then checks TLS with
  *   a plain GET of the site root (never /v1/health*, refused on the LAN
  *   site). A different recorded root is deleted first by its thumbprint
  *   (never by name: every Caddy root has a similar CN). With the same root
@@ -188,8 +196,8 @@ export function checkInfo(info) {
  *   trust failure means a stale package (refused, nothing changed); when
  *   everything is in place it then changes nothing (`already-joined`).
  * - rejoin: an alias of join, for older docs and shortcuts.
- * - leave: deletes only the recorded root and the shortcut, and forgets
- *   the record. Windows time keeps its setting.
+ * - leave: deletes only the recorded root, the shortcuts and the help
+ *   copy, and forgets the record. Windows time keeps its setting.
  */
 export function joinPlan({
     mode,
@@ -213,6 +221,8 @@ export function joinPlan({
             { kind: 'untrust', thumbprint: recorded.thumbprint },
             { kind: 'remove-shortcut' },
             { kind: 'remove-rejoin-shortcut' },
+            { kind: 'remove-help-shortcut' },
+            { kind: 'remove-help' },
             { kind: 'forget' },
         ];
     }
@@ -257,6 +267,8 @@ export function joinPlan({
         ...timeSteps(info.lanIp),
         { kind: 'shortcut', url: `${info.serverUrl}/` },
         { kind: 'rejoin-shortcut' },
+        { kind: 'copy-help', dir: PACKAGE_FILES.helpDir },
+        { kind: 'help-shortcut', page: 'index.html' },
         { kind: 'verify-tls', url: `${info.serverUrl}/` },
     ];
 }
@@ -319,6 +331,10 @@ export function readmeText(info) {
         '3. The script shows the certificate thumbprint before trusting it.',
         '   Compare it with the thumbprint the main PC showed (and above).',
         `4. Open "${PRODUCT}" on the desktop.`,
+        '',
+        `Full guide: "${PRODUCT} help" on this PC (desktop and Start menu).`,
+        "It opens from this PC's disk, so it works while the main PC is off",
+        'or this terminal cannot connect (see "LAN terminals" in it).',
         '',
         'Without the launcher, in an administrator PowerShell window:',
         '   cd C:\\GroceryPOS-terminal',
@@ -390,7 +406,14 @@ export function launcherText() {
 }
 
 /** Writes the package folder; returns its path. Replaces an older copy. */
-export async function writePackage({ dataRoot, to, lanIp, scriptDir }) {
+export async function writePackage({
+    dataRoot,
+    to,
+    lanIp,
+    scriptDir,
+    // The release's help\ (#637): terminal.mjs runs from tools\installer.
+    helpDir = join(scriptDir, '..', '..', 'help'),
+}) {
     const rootBytes = await readFile(
         caddyRootCertificate(layout(dataRoot)),
     ).catch(() => {
@@ -402,12 +425,29 @@ export async function writePackage({ dataRoot, to, lanIp, scriptDir }) {
     // #636: shown on the terminal ("Using the terminal package in …, made …").
     info.madeAt = new Date().toISOString();
     // #610: JoinTerminal.ps1 checks the icons like root.crt.
-    const icons = [PACKAGE_FILES.appIcon, PACKAGE_FILES.rejoinIcon];
+    const icons = [
+        PACKAGE_FILES.appIcon,
+        PACKAGE_FILES.rejoinIcon,
+        PACKAGE_FILES.helpIcon,
+    ];
     const iconBytes = await Promise.all(
         icons.map((icon) => readFile(join(scriptDir, 'icons', icon))),
     );
     info.iconSha256 = Object.fromEntries(
         icons.map((icon, i) => [icon, sha256(iconBytes[i])]),
+    );
+    // #637: JoinTerminal.ps1 checks every help file like the icons.
+    const helpBytes = await Promise.all(
+        HELP_FILES.map((file) =>
+            readFile(join(helpDir, file)).catch(() => {
+                throw new TerminalRefusedError(
+                    `The help file ${file} is missing. Run the installer in repair mode.`,
+                );
+            }),
+        ),
+    );
+    info.helpSha256 = Object.fromEntries(
+        HELP_FILES.map((file, i) => [file, sha256(helpBytes[i])]),
     );
     const dir = join(resolve(to), `GroceryPOS-terminal-${info.lanIp}`);
     const partial = `${dir}.partial`;
@@ -424,6 +464,12 @@ export async function writePackage({ dataRoot, to, lanIp, scriptDir }) {
     );
     for (const [i, icon] of icons.entries())
         await writeFile(join(partial, icon), iconBytes[i]);
+    await mkdir(join(partial, PACKAGE_FILES.helpDir));
+    for (const [i, file] of HELP_FILES.entries())
+        await writeFile(
+            join(partial, PACKAGE_FILES.helpDir, file),
+            helpBytes[i],
+        );
     await writeFile(join(partial, PACKAGE_FILES.readme), readmeText(info));
     await writeFile(join(partial, PACKAGE_FILES.launcher), launcherText());
     await rm(dir, { recursive: true, force: true });

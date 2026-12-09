@@ -78,6 +78,8 @@ export const REQUIRED_RELEASE_FILES = Object.freeze([
     'tools/installer/CheckHealth.ps1',
     // LAN terminal package and join script (#397).
     'tools/installer/terminal.mjs',
+    // terminal.mjs packs the help (#637) with its file list.
+    'tools/installer/help-build.mjs',
     'tools/installer/MakeTerminalPackage.ps1',
     'tools/installer/JoinTerminal.ps1',
     // The name-constrained local root CA (#605): the module, and the
@@ -314,7 +316,7 @@ export async function copyTools(release) {
             );
         }
     }
-    // Shortcut icons (#610); JoinTerminal.ps1's package copies two of them.
+    // Shortcut icons (#610); JoinTerminal.ps1's package copies three of them.
     for (const file of Object.values(SHORTCUT_ICONS))
         await cp(
             join(SINGLE_PC, 'installer', 'icons', file),

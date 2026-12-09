@@ -14,13 +14,15 @@
               store, which Chrome on Windows honours), take Windows time
               from the main PC, create the "Grocery POS" Chrome shortcut and
               the "Rejoin Grocery POS" shortcut (this script, -Mode join,
-              elevated), then check TLS with a plain GET of the site root.
+              elevated), copy the package's help into the state folder
+              and create "Grocery POS help" opening it from disk in Chrome
+              (#637), then check TLS with a plain GET of the site root.
               With the same root already trusted (#636) it first checks the
               main PC: a certificate that does not chain to this root means
               the package is out of date (refused, nothing changed); with
               everything in place it changes nothing.
       rejoin  an alias of join, for older docs and shortcuts.
-      leave   delete only the recorded root and both shortcuts.
+      leave   delete only the recorded root, the shortcuts and the help copy.
 
     "Join Grocery POS.cmd" in the package runs -Mode join -Pause -Elevate:
     the script names the package folder, then asks for administrator rights.
@@ -106,6 +108,13 @@ $shortcuts = @(
     (Join-Path $env:PUBLIC 'Desktop\Grocery POS.lnk'),
     (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Grocery POS.lnk')
 )
+# #637: the local help, copied from the package, read from this PC's disk.
+$helpDir = Join-Path $stateDir 'help'
+$helpIcon = Join-Path $stateDir 'grocery-pos-help.ico'
+$helpShortcuts = @(
+    (Join-Path $env:PUBLIC 'Desktop\Grocery POS help.lnk'),
+    (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Grocery POS help.lnk')
+)
 $rejoinShortcuts = @(
     (Join-Path $env:PUBLIC 'Desktop\Rejoin Grocery POS.lnk'),
     (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Rejoin Grocery POS.lnk')
@@ -134,9 +143,11 @@ function Remove-Root([string]$Thumbprint) {
 if ($Mode -eq 'leave') {
     if (-not $recorded) { Stop-Refused 'This terminal is not joined to a Grocery POS main PC.' }
     Remove-Root $recorded.thumbprint
-    foreach ($link in ($shortcuts + $rejoinShortcuts)) { Remove-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue }
+    foreach ($link in ($shortcuts + $rejoinShortcuts + $helpShortcuts)) { Remove-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue }
     Remove-Item -LiteralPath $stateFile -Force
     Remove-Item -LiteralPath $appIcon -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $helpIcon -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $helpDir -Recurse -Force -ErrorAction SilentlyContinue
     Write-Host 'Done. This terminal no longer trusts the main PC and its Grocery POS shortcuts are gone.'
     Exit-Script 0
 }
@@ -170,6 +181,18 @@ if ($info.iconSha256) {
         if ($entry.Name -notmatch '^[a-z-]+\.ico$' -or -not (Test-Path -LiteralPath $iconFile) -or
             (Get-FileHash -Algorithm SHA256 -LiteralPath $iconFile).Hash.ToLowerInvariant() -ne $entry.Value) {
             Stop-Refused ($entry.Name + ' does not match this package (SHA-256 differs). Make a new terminal package on the main PC.')
+        }
+    }
+}
+# The help (#637), when terminal.json lists it (older packages have none):
+# every listed file must be the one the package was made with.
+$hasHelp = [bool]($info.PSObject.Properties['helpSha256'] -and $info.helpSha256)
+if ($hasHelp) {
+    foreach ($entry in $info.helpSha256.PSObject.Properties) {
+        $helpFile = Join-Path (Join-Path $here 'help') $entry.Name
+        if ($entry.Name -notmatch '^[A-Za-z-]+\.(html|css)$' -or -not (Test-Path -LiteralPath $helpFile) -or
+            (Get-FileHash -Algorithm SHA256 -LiteralPath $helpFile).Hash.ToLowerInvariant() -ne $entry.Value) {
+            Stop-Refused ('help\' + $entry.Name + ' does not match this package (SHA-256 differs). Make a new terminal package on the main PC.')
         }
     }
 }
@@ -267,6 +290,19 @@ if ($recorded -and -not $replacing -and $rootTrusted) {
     foreach ($link in ($shortcuts + $rejoinShortcuts)) {
         if (-not (Test-Path -LiteralPath $link)) { $complete = $false }
     }
+    # #637: a newer package's help (or a missing copy) is not complete.
+    if ($hasHelp) {
+        foreach ($link in $helpShortcuts) {
+            if (-not (Test-Path -LiteralPath $link)) { $complete = $false }
+        }
+        foreach ($entry in $info.helpSha256.PSObject.Properties) {
+            $copy = Join-Path $helpDir $entry.Name
+            if (-not (Test-Path -LiteralPath $copy) -or
+                (Get-FileHash -Algorithm SHA256 -LiteralPath $copy).Hash.ToLowerInvariant() -ne $entry.Value) {
+                $complete = $false
+            }
+        }
+    }
     if ($complete) {
         Write-Host "Already joined to $($info.serverUrl); nothing changed."
         Exit-Script 0
@@ -340,6 +376,33 @@ foreach ($link in $rejoinShortcuts) {
     $bytes = [IO.File]::ReadAllBytes($link)
     $bytes[0x15] = $bytes[0x15] -bor 0x20
     [IO.File]::WriteAllBytes($link, $bytes)
+}
+
+# "Grocery POS help" (#637): the package's help copied to this PC (an old
+# copy replaced), opened from disk in Chrome, so it works while the main PC
+# is off or this terminal cannot connect. Not elevated.
+if ($hasHelp) {
+    $helpPartial = $helpDir + '.partial'
+    Remove-Item -LiteralPath $helpPartial -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path $helpPartial | Out-Null
+    foreach ($entry in $info.helpSha256.PSObject.Properties) {
+        Copy-Item -LiteralPath (Join-Path (Join-Path $here 'help') $entry.Name) -Destination (Join-Path $helpPartial $entry.Name) -Force
+    }
+    Remove-Item -LiteralPath $helpDir -Recurse -Force -ErrorAction SilentlyContinue
+    Rename-Item -LiteralPath $helpPartial -NewName 'help'
+    $packageHelpIcon = Join-Path $here 'grocery-pos-help.ico'
+    if (Test-Path -LiteralPath $packageHelpIcon) { Copy-Item -LiteralPath $packageHelpIcon -Destination $helpIcon -Force }
+    $helpUri = ([System.Uri](Join-Path $helpDir 'index.html')).AbsoluteUri
+    foreach ($link in $helpShortcuts) {
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $link) | Out-Null
+        $shortcut = $shell.CreateShortcut($link)
+        $shortcut.TargetPath = $chrome
+        $shortcut.Arguments = '--profile-directory=Default --new-window "' + $helpUri + '"'
+        $shortcut.WorkingDirectory = $helpDir
+        $shortcut.Description = 'Grocery POS: guides and what to do when something goes wrong'
+        $shortcut.IconLocation = $helpIcon + ',0'
+        $shortcut.Save()
+    }
 }
 
 # A plain GET of the site root over TLS checked against the Windows Root
