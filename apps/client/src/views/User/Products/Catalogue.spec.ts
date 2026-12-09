@@ -323,6 +323,11 @@ describe('reorder list and restock draft', () => {
         ]);
         const first = document.querySelector('[data-testid="stock-status"]')!;
         expect(first.className).toContain('text-danger-fg');
+        // #633: the pill never wraps ("Out of / stock") on a phone.
+        for (const badge of document.querySelectorAll(
+            '[data-testid="stock-status"]',
+        ))
+            expect(badge.className).toContain('whitespace-nowrap');
         const rows = document.querySelectorAll('tbody tr');
         expect(rows[2].querySelector('.text-warning-fg')).not.toBeNull();
         expect(rows[3].querySelector('.text-success-fg')).not.toBeNull();
