@@ -4,6 +4,11 @@ import { createPinia, type Pinia, setActivePinia } from 'pinia';
 import { DEFAULT_TERMINAL, ShiftStatus } from '@grocery-pos/contracts';
 import { storePresentation } from '@/settings/presentation';
 import { useShiftStore } from '@/stores/shift';
+import {
+    type ModalEntry,
+    pushModal,
+    removeModal,
+} from '@/components/ui/modal-stack';
 import SellerDashboard from './SellerDashboard.vue';
 import { formatShiftDuration } from './shift-duration';
 
@@ -325,9 +330,68 @@ describe('SellerDashboard keyboard (#642)', () => {
         await flush();
         const button = byTestId('last-shift-report');
         expect(button?.getAttribute('aria-keyshortcuts')).toBe('Alt+Z');
+        const shift = useShiftStore();
         expect(press('KeyZ').defaultPrevented).toBe(true);
         await flush();
         expect(api.get).toHaveBeenCalledTimes(1);
+        expect(shift.zRead).toEqual(report);
+    });
+
+    it('ignores Alt+Z while the report loads and a held Alt+Z', async () => {
+        let resolve: (v: unknown) => void = () => {};
+        api.get.mockReturnValue(new Promise((r) => (resolve = r)));
+        useShiftStore().loaded = true;
+        mount();
+        await flush();
+        expect(press('KeyZ', true).defaultPrevented).toBe(false);
+        expect(press('KeyZ').defaultPrevented).toBe(true);
+        await flush();
+        expect(press('KeyZ').defaultPrevented).toBe(false);
+        expect(api.get).toHaveBeenCalledTimes(1);
+        resolve({ data: { report: null } });
+        await flush();
+    });
+
+    it('leaves Alt+G and Alt+Z alone while a modal is open', async () => {
+        const shift = useShiftStore();
+        shift.loaded = true;
+        mount();
+        await flush();
+        const el = document.createElement('div');
+        document.body.appendChild(el);
+        const entry: ModalEntry = {
+            root: () => el,
+            panel: () => el,
+            closable: () => true,
+            close: () => {},
+            opener: null,
+        };
+        pushModal(entry);
+        try {
+            expect(press('KeyG').defaultPrevented).toBe(false);
+            expect(press('KeyZ').defaultPrevented).toBe(false);
+            expect(shift.shiftInOpen).toBe(false);
+            expect(api.get).not.toHaveBeenCalled();
+        } finally {
+            removeModal(entry);
+        }
+    });
+
+    it('takes no initial focus when something already has it, and only on the first load', async () => {
+        const other = document.createElement('button');
+        document.body.appendChild(other);
+        other.focus();
+        const shift = useShiftStore();
+        mount();
+        shift.loaded = true;
+        await flush();
+        expect(document.activeElement).toBe(other);
+        other.blur();
+        shift.loaded = false;
+        await flush();
+        shift.loaded = true;
+        await flush();
+        expect(document.activeElement).toBe(document.body);
     });
 });
 

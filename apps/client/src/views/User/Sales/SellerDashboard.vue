@@ -259,15 +259,16 @@ const openFor = computed(() =>
 
 const root = ref<HTMLElement | null>(null);
 const canGoToRegister = computed(
-    () => !!shift.value && !shiftStore.otherTerminalNotice,
+    () => shiftStore.loaded && !!shift.value && !shiftStore.otherTerminalNotice,
 );
 const canStartShift = computed(() => shiftStore.loaded && !shift.value);
 
 /**
- * Initial focus (#642, owner decision 2026-12-08): once the shift is
- * known, Go to register or Start shift takes the focus, unless the
- * cashier already moved it (or a dialog is on top).
+ * Initial focus (#642, owner decision 2026-12-08): the first time the
+ * shift is known, Go to register or Start shift takes the focus, unless
+ * the cashier already moved it (or a dialog is on top). Once only.
  */
+let initialFocusDone = false;
 function focusPrimary() {
     const active = document.activeElement;
     if (active && active !== document.body) return;
@@ -280,7 +281,8 @@ function focusPrimary() {
 watch(
     () => shiftStore.loaded,
     async (loaded) => {
-        if (!loaded) return;
+        if (!loaded || initialFocusDone) return;
+        initialFocusDone = true;
         await nextTick();
         focusPrimary();
     },
