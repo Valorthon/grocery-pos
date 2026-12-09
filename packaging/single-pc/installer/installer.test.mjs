@@ -1559,6 +1559,23 @@ test('the PowerShell scripts are strict, offline and never run downloaded code',
     assert.match(install, /\$env:ProgramFiles .Valorthon\\GroceryPOS./);
     assert.match(install, /installer-run-/);
     assert.match(install, /unlisted file/);
+    // #622: the run folder goes in the finally (retried, read-only cleared,
+    // rd fallback) and stale ones from earlier runs go too, before the
+    // uninstall's empty-folder removal.
+    const fin = install.slice(install.indexOf('} finally {'));
+    assert.match(
+        fin,
+        /^\} finally \{\s+(#.*\s+)*Remove-RunFolder \$run\s+Remove-StaleRunFolders/,
+    );
+    assert.ok(
+        fin.indexOf('Remove-StaleRunFolders') <
+            fin.indexOf("$Mode -eq 'uninstall'"),
+    );
+    assert.match(install, /\$_\.IsReadOnly = \$false/);
+    assert.match(install, /rd \/s \/q/);
+    assert.match(install, /'\^installer-run-\[0-9a-f\]\{32\}\$'/);
+    assert.match(install, /\[guid\]::NewGuid\(\)\.ToString\('N'\)/);
+    assert.doesNotMatch(install, /Remove-Item -LiteralPath \$run /);
     assert.match(install, /& \(Join-Path \$run 'node\\node\.exe'\)/);
     assert.doesNotMatch(
         install,

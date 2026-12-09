@@ -118,7 +118,9 @@ fresh `%ProgramFiles%\Valorthon\GroceryPOS\installer-run-<guid>` (only
 administrators and SYSTEM can write there), refuses any unlisted file,
 verifies every hash there, writes the manifest bytes it checked into the
 same folder and runs `install.mjs` from that copy with `--manifest <copy>
---manifest-sha256 <hash>`, then deletes it. `install.mjs` never reads the
+--manifest-sha256 <hash>`, then deletes it (retrying, with an `rd` fallback)
+and any `installer-run-*` an earlier run left behind, so uninstall leaves no
+`GroceryPOS` folder under Program Files. `install.mjs` never reads the
 bundle's own manifest: it re-checks its copy against the hash, verifies the
 bundle's release files against it, and verifies every file again at the
 destination after copying (a file swapped in between is refused and nothing

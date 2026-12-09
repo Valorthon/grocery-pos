@@ -1705,7 +1705,9 @@ evidence in `docs/DEPENDENCY_AUDIT.md`).
   manifest copy and hash (never the bundle's manifest; release files are
   re-verified at the destination)
   (install|repair|uninstall|handover-done) from the copy, never from the
-  bundle folder. Logic is in `plan.mjs` (pure) and `install.mjs`
+  bundle folder. Its `finally` deletes the run folder (read-only cleared,
+  retried, `rd` fallback) and every stale `installer-run-<32 hex>` (#622),
+  so uninstall leaves no Program Files folder. Logic is in `plan.mjs` (pure) and `install.mjs`
   (injectable context); no MSI/Inno tooling. Preflight refuses before any
   write, including a foreign listener on our port during repair.
 - Services in order MongoDB → API → proxy under `NT SERVICE\<name>`
