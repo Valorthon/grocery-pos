@@ -494,7 +494,10 @@ const deepLinkNote = computed(() =>
           : '',
 );
 
-/** Applied filters behind the phone Filters button (#632). */
+/**
+ * Applied filters behind the phone Filters button (#632). These selects
+ * apply on change, so the live values are the applied ones.
+ */
 const filtersApplied = computed(
     () =>
         (stockFilter.value !== 'all' ? 1 : 0) +

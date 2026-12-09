@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type App, createApp, h } from 'vue';
 import { flush } from '@/testing/form-dom';
+import { stubMatchMedia } from '@/testing/match-media';
 import FilterBar from './FilterBar.vue';
 
 let app: App | null = null;
@@ -91,5 +92,32 @@ describe('FilterBar on a phone (#632)', () => {
             host.querySelector('select[aria-label="Category"]'),
         ).not.toBeNull();
         expect(host.querySelector('[data-more-filters]')).toBeNull();
+    });
+
+    it('closes the dialog when the window grows past sm (#632)', async () => {
+        const media = stubMatchMedia(false);
+        try {
+            const host = await mount({});
+            host.querySelector<HTMLButtonElement>(
+                '[data-more-filters]',
+            )!.click();
+            await flush();
+            expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+            media.set(true);
+            await flush();
+            expect(document.querySelector('[role="dialog"]')).toBeNull();
+            expect(
+                host.querySelector('select[aria-label="Category"]'),
+            ).not.toBeNull();
+            media.set(false);
+            await flush();
+            expect(document.querySelector('[role="dialog"]')).toBeNull();
+            expect(
+                host.querySelector('select[aria-label="Category"]'),
+            ).toBeNull();
+            expect(host.querySelector('[data-more-filters]')).not.toBeNull();
+        } finally {
+            media.restore();
+        }
     });
 });

@@ -194,7 +194,7 @@
  * `active`. The labelled row's filters move behind a "Filters · N" button
  * and dialog (N is `filtersCount`, the page's applied filters there).
  */
-import { ref, useId } from 'vue';
+import { ref, useId, watch } from 'vue';
 import { Search as SearchIcon, SlidersHorizontal, X } from '@lucide/vue';
 import BaseButton from './BaseButton.vue';
 import BaseInput from './BaseInput.vue';
@@ -248,4 +248,9 @@ const hintId = useId();
 const moreOpen = ref(false);
 /** At `sm` and up; true without matchMedia (the wide layout). */
 const wide = useMediaQuery(SM_QUERY, true);
+// Growing past `sm` unmounts the labelled row's dialog: close it, so
+// shrinking again doesn't reopen it and take the focus.
+watch(wide, (isWide) => {
+    if (isWide) moreOpen.value = false;
+});
 </script>
