@@ -1003,6 +1003,11 @@ requestId}`. A 5xx never carries details or internals.
   nothing (not prevented) where the button wouldn't work. Each button has
   a `KeyHint` (hidden below `sm`) and `aria-keyshortcuts`. Over the
   tender sheet an applicable Alt key closes it first, as F2/F4 do.
+  The seller dashboard (#642, owner decision 2026-12-08) focuses Go to
+  register / Start shift the first time the shift is known (unless
+  focus moved); Alt+G is that button, Alt+Z Last Z-read (`REGISTER_KEYS`,
+  listed in the shortcuts list's "Seller dashboard" group); Alt+K works
+  there via the layout.
   In Complete Payment (#324) the
   methods are a `radiogroup` (roving tabindex, ←/→ move and select, no
   wrap) and F1 Cash, F3 GCash, F6 Split work anywhere in the dialog

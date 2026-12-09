@@ -4,6 +4,11 @@ import { createPinia, type Pinia, setActivePinia } from 'pinia';
 import { DEFAULT_TERMINAL, ShiftStatus } from '@grocery-pos/contracts';
 import { storePresentation } from '@/settings/presentation';
 import { useShiftStore } from '@/stores/shift';
+import {
+    type ModalEntry,
+    pushModal,
+    removeModal,
+} from '@/components/ui/modal-stack';
 import SellerDashboard from './SellerDashboard.vue';
 import { formatShiftDuration } from './shift-duration';
 
@@ -243,6 +248,150 @@ describe('SellerDashboard shift hero (#167)', () => {
             .querySelector<HTMLButtonElement>('[data-testid="start-shift"]')!
             .click();
         expect(shift.shiftInOpen).toBe(true);
+    });
+});
+
+describe('SellerDashboard keyboard (#642)', () => {
+    const openShift = (shift: ReturnType<typeof useShiftStore>) => {
+        shift.activeShift = {
+            _id: 's1',
+            status: ShiftStatus.OPEN,
+            cashierName: 'ana',
+            terminal: DEFAULT_TERMINAL,
+            openedAt: '2026-09-25T00:00:00.000Z',
+            openingFloat: 100_000,
+            movements: [],
+            onThisTerminal: true,
+        };
+        shift.loaded = true;
+    };
+    const press = (code: string, repeat = false) => {
+        const event = new KeyboardEvent('keydown', {
+            code,
+            key: code.slice(3).toLowerCase(),
+            altKey: true,
+            repeat,
+            bubbles: true,
+            cancelable: true,
+        });
+        window.dispatchEvent(event);
+        return event;
+    };
+    const byTestId = (id: string) =>
+        document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+
+    it('focuses Start shift once the shift is known; Alt+G starts one', async () => {
+        const shift = useShiftStore();
+        mount();
+        await flush();
+        expect(document.activeElement).toBe(document.body);
+        shift.loaded = true;
+        await flush();
+        const start = byTestId('start-shift');
+        expect(document.activeElement).toBe(start);
+        expect(start?.getAttribute('aria-keyshortcuts')).toBe('Alt+G');
+        expect(start?.textContent).toContain('Alt+G');
+
+        expect(press('KeyG').defaultPrevented).toBe(true);
+        expect(shift.shiftInOpen).toBe(true);
+    });
+
+    it('focuses Go to register with a shift open; Alt+G goes there, first press only', async () => {
+        openShift(useShiftStore());
+        mount();
+        await flush();
+        expect(document.activeElement).toBe(byTestId('go-to-register'));
+        press('KeyG', true);
+        expect(push).not.toHaveBeenCalled();
+        press('KeyG');
+        expect(push).toHaveBeenCalledWith({ name: 'Sell' });
+    });
+
+    it('leaves Alt+G alone while the shift is unknown or on another terminal', async () => {
+        const shift = useShiftStore();
+        mount();
+        await flush();
+        expect(press('KeyG').defaultPrevented).toBe(false);
+        openShift(shift);
+        shift.activeShift!.onThisTerminal = false;
+        shift.activeShift!.terminal = 'Lane 2';
+        await flush();
+        expect(shift.otherTerminalNotice).toBeTruthy();
+        expect(press('KeyG').defaultPrevented).toBe(false);
+        expect(push).not.toHaveBeenCalled();
+        expect(shift.shiftInOpen).toBe(false);
+    });
+
+    it('opens the last Z-read with Alt+Z', async () => {
+        const report = { shiftId: 's0' };
+        api.get.mockResolvedValue({ data: { report } });
+        useShiftStore().loaded = true;
+        mount();
+        await flush();
+        const button = byTestId('last-shift-report');
+        expect(button?.getAttribute('aria-keyshortcuts')).toBe('Alt+Z');
+        const shift = useShiftStore();
+        expect(press('KeyZ').defaultPrevented).toBe(true);
+        await flush();
+        expect(api.get).toHaveBeenCalledTimes(1);
+        expect(shift.zRead).toEqual(report);
+    });
+
+    it('ignores Alt+Z while the report loads and a held Alt+Z', async () => {
+        let resolve: (v: unknown) => void = () => {};
+        api.get.mockReturnValue(new Promise((r) => (resolve = r)));
+        useShiftStore().loaded = true;
+        mount();
+        await flush();
+        expect(press('KeyZ', true).defaultPrevented).toBe(false);
+        expect(press('KeyZ').defaultPrevented).toBe(true);
+        await flush();
+        expect(press('KeyZ').defaultPrevented).toBe(false);
+        expect(api.get).toHaveBeenCalledTimes(1);
+        resolve({ data: { report: null } });
+        await flush();
+    });
+
+    it('leaves Alt+G and Alt+Z alone while a modal is open', async () => {
+        const shift = useShiftStore();
+        shift.loaded = true;
+        mount();
+        await flush();
+        const el = document.createElement('div');
+        document.body.appendChild(el);
+        const entry: ModalEntry = {
+            root: () => el,
+            panel: () => el,
+            closable: () => true,
+            close: () => {},
+            opener: null,
+        };
+        pushModal(entry);
+        try {
+            expect(press('KeyG').defaultPrevented).toBe(false);
+            expect(press('KeyZ').defaultPrevented).toBe(false);
+            expect(shift.shiftInOpen).toBe(false);
+            expect(api.get).not.toHaveBeenCalled();
+        } finally {
+            removeModal(entry);
+        }
+    });
+
+    it('takes no initial focus when something already has it, and only on the first load', async () => {
+        const other = document.createElement('button');
+        document.body.appendChild(other);
+        other.focus();
+        const shift = useShiftStore();
+        mount();
+        shift.loaded = true;
+        await flush();
+        expect(document.activeElement).toBe(other);
+        other.blur();
+        shift.loaded = false;
+        await flush();
+        shift.loaded = true;
+        await flush();
+        expect(document.activeElement).toBe(document.body);
     });
 });
 

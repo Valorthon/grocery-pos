@@ -40,6 +40,10 @@ export const REGISTER_KEYS = {
     MENU: 'Alt+M',
     /** The keyboard shortcuts list (#557). */
     SHORTCUTS: 'Alt+K',
+    /** Seller dashboard (#642): Go to register, or Start shift. */
+    GO_TO_REGISTER: 'Alt+G',
+    /** Seller dashboard (#642): the last Z-read. */
+    LAST_ZREAD: 'Alt+Z',
 } as const;
 
 export type RegisterKey = (typeof REGISTER_KEYS)[keyof typeof REGISTER_KEYS];
@@ -63,6 +67,8 @@ export const REGISTER_KEY_LABELS: Record<keyof typeof REGISTER_KEYS, string> = {
     END_SHIFT: 'End shift',
     MENU: 'Seller menu',
     SHORTCUTS: 'Keyboard shortcuts',
+    GO_TO_REGISTER: 'Go to register, or Start shift',
+    LAST_ZREAD: 'Last Z-read',
 };
 
 /** Alt + one of these letters is never bound: the browser's menus. */
