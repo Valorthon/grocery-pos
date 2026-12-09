@@ -241,9 +241,9 @@
                         Add product
                     </BaseButton>
                 </div>
-                <div :class="draftTable.wrap">
-                    <table :class="draftTable.table">
-                        <thead>
+                <div :class="poLinesTable.wrap">
+                    <table :class="poLinesTable.table">
+                        <thead :class="poLinesTable.head">
                             <tr :class="draftTable.headRow">
                                 <th scope="col" :class="draftTable.th">
                                     Product
@@ -308,11 +308,14 @@
                                 </th>
                             </tr>
                         </thead>
-                        <tbody v-if="isDraft" :class="draftTable.body">
-                            <tr v-if="draft.length === 0">
+                        <tbody v-if="isDraft" :class="poLinesTable.body">
+                            <tr
+                                v-if="draft.length === 0"
+                                :class="poLinesTable.empty"
+                            >
                                 <td
                                     colspan="5"
-                                    class="py-10 px-5 text-center"
+                                    :class="poLinesTable.emptyCell"
                                     data-testid="po-no-lines"
                                 >
                                     <p class="font-bold text-ink">
@@ -323,7 +326,7 @@
                                     </p>
                                     <BaseButton
                                         size="sm"
-                                        class="mt-4 min-h-11"
+                                        :class="poLinesTable.emptyAdd"
                                         :disabled="busy"
                                         data-testid="po-empty-add"
                                         @click="openAddLine(null)"
@@ -339,16 +342,19 @@
                             <tr
                                 v-for="(line, index) in draft"
                                 :key="line.product"
-                                :class="draftTable.row"
+                                :class="poLinesTable.row"
                             >
-                                <td :class="draftTable.tdName">
+                                <td :class="poLinesTable.tdName">
                                     {{ line.name }}
                                     <span
                                         class="block text-xs font-normal text-muted num"
                                         >{{ line.EAN }}</span
                                     >
                                 </td>
-                                <td :class="draftTable.tdNum">
+                                <td
+                                    :class="poLinesTable.tdNum"
+                                    data-label="Ordered"
+                                >
                                     <BaseInput
                                         v-model="line.quantity"
                                         class="min-w-24"
@@ -364,7 +370,10 @@
                                         :disabled="busy"
                                     />
                                 </td>
-                                <td :class="draftTable.tdNum">
+                                <td
+                                    :class="poLinesTable.tdNum"
+                                    data-label="Expected cost"
+                                >
                                     <BaseInput
                                         v-model="line.cost"
                                         class="min-w-28"
@@ -379,7 +388,8 @@
                                     />
                                 </td>
                                 <td
-                                    :class="draftTable.tdNum"
+                                    :class="poLinesTable.tdNum"
+                                    data-label="Line total"
                                     data-testid="po-line-total"
                                 >
                                     {{
@@ -388,7 +398,10 @@
                                             : formatCurrency(lineTotal(line)!)
                                     }}
                                 </td>
-                                <td :class="draftTable.tdActions">
+                                <td
+                                    :class="draftTable.tdActions"
+                                    class="max-sm:self-end max-sm:p-0"
+                                >
                                     <DraftRowActions
                                         :editable="false"
                                         :delete-label="`Remove ${line.name}`"
@@ -398,20 +411,23 @@
                                 </td>
                             </tr>
                         </tbody>
-                        <tbody v-else-if="current" :class="draftTable.body">
+                        <tbody v-else-if="current" :class="poLinesTable.body">
                             <tr
                                 v-for="line in current.lines"
                                 :key="line._id"
-                                :class="draftTable.row"
+                                :class="poLinesTable.row"
                             >
-                                <td :class="draftTable.tdName">
+                                <td :class="poLinesTable.tdName">
                                     {{ line.name }}
                                     <span
                                         class="block text-xs font-normal text-muted num"
                                         >{{ line.EAN }}</span
                                     >
                                 </td>
-                                <td :class="draftTable.tdNum">
+                                <td
+                                    :class="poLinesTable.tdNum"
+                                    data-label="Ordered"
+                                >
                                     {{
                                         formatQuantity(
                                             line.orderedQty,
@@ -419,7 +435,10 @@
                                         )
                                     }}
                                 </td>
-                                <td :class="draftTable.tdNum">
+                                <td
+                                    :class="poLinesTable.tdNum"
+                                    data-label="Received"
+                                >
                                     {{
                                         formatQuantity(
                                             line.receivedQty,
@@ -427,7 +446,10 @@
                                         )
                                     }}
                                 </td>
-                                <td :class="draftTable.tdNum">
+                                <td
+                                    :class="poLinesTable.tdNum"
+                                    data-label="Outstanding"
+                                >
                                     {{
                                         formatQuantity(
                                             line.outstandingQty,
@@ -435,19 +457,25 @@
                                         )
                                     }}
                                 </td>
-                                <td :class="draftTable.tdNum">
+                                <td
+                                    :class="poLinesTable.tdNum"
+                                    data-label="Expected cost"
+                                >
                                     {{ formatCurrency(line.expectedCost) }}/{{
                                         unitLabel(line.unit)
                                     }}
                                 </td>
                             </tr>
                         </tbody>
-                        <tfoot data-testid="po-expected-total">
-                            <tr class="border-t border-line font-bold text-ink">
+                        <tfoot
+                            :class="poLinesTable.foot"
+                            data-testid="po-expected-total"
+                        >
+                            <tr :class="poLinesTable.footRow">
                                 <th
                                     scope="row"
                                     :colspan="isDraft ? 3 : 4"
-                                    class="py-3 px-5 text-right"
+                                    :class="poLinesTable.footLabel"
                                 >
                                     Expected total
                                 </th>
@@ -460,7 +488,10 @@
                                         )
                                     }}
                                 </td>
-                                <td v-if="isDraft" />
+                                <td
+                                    v-if="isDraft"
+                                    :class="poLinesTable.footFiller"
+                                />
                             </tr>
                         </tfoot>
                     </table>
@@ -620,6 +651,7 @@ import { anyModalOpen } from '@/components/ui/modal-stack';
 import { Plus } from '@lucide/vue';
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue';
 import { draftTable } from '@/components/ui/draft-table';
+import { poLinesTable } from '@/components/User/PurchaseOrder/lines-table';
 import type { Breadcrumb } from '@/components/ui/page-primitives';
 import { META_ITEM } from '@/components/User/details-meta';
 import { useAuthStore } from '@/stores/auth';

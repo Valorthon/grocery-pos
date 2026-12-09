@@ -1391,6 +1391,38 @@ describe('Purchase order editor layout and order view (#275)', () => {
         expect(foot.tagName).toBe('TFOOT');
         expect(foot.textContent).toContain('Expected total');
         expect(foot.textContent).toContain('₱0.00');
+        // Phones (#628): the empty state spans the visible width, its own
+        // button hides, and the total is one full-width row.
+        expect(byId('po-no-lines')!.className).toContain('max-sm:block');
+        expect(byId('po-empty-add')!.className).toContain('max-sm:hidden');
+        expect(byId('po-add-product')!.className).not.toContain('hidden');
+        expect(foot.className).toContain('max-sm:block');
+        expect(foot.querySelector('tr')!.className).toContain('max-sm:flex');
+        expect(document.querySelector('thead')!.className).toContain(
+            'max-sm:hidden',
+        );
+    });
+
+    it('stacks order lines as captioned cards on a phone (#628)', async () => {
+        openWith(order());
+        await mount();
+        await press('Open');
+        const table = document.querySelector('table')!;
+        expect(table.className).toContain('max-sm:block');
+        const row = table.querySelector('tbody tr')!;
+        expect(row.className).toContain('max-sm:grid');
+        const cells = [...row.querySelectorAll('td')];
+        expect(cells[0]!.className).toContain('max-sm:col-span-2');
+        expect(cells.slice(1).map((td) => td.dataset.label)).toEqual([
+            'Ordered',
+            'Received',
+            'Outstanding',
+            'Expected cost',
+        ]);
+        for (const td of cells.slice(1))
+            expect(td.className).toContain(
+                'max-sm:before:content-[attr(data-label)]',
+            );
     });
 
     it("puts a saved draft's actions in the header", async () => {
