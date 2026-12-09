@@ -5,8 +5,8 @@
 //
 // It writes GroceryPOS-terminal-<ip>\ with the public Caddy root
 // (root.crt, never its key), terminal.json (server URL, the root's SHA-256
-// and thumbprint), JoinTerminal.ps1, README.txt and the local help (#637). A Windows terminal has
-// no Node: JoinTerminal.ps1 carries out `joinPlan` below, which is the
+// and thumbprint), JoinTerminal.ps1, README.txt and the local help
+// (#637). A Windows terminal has no Node: JoinTerminal.ps1 carries out `joinPlan` below, which is the
 // tested specification of what it does.
 //
 // Exit codes: 0 done, 1 failed, 2 usage, 3 refused (nothing written).

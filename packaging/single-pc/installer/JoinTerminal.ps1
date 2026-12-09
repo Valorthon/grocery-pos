@@ -292,6 +292,7 @@ if ($recorded -and -not $replacing -and $rootTrusted) {
     }
     # #637: a newer package's help (or a missing copy) is not complete.
     if ($hasHelp) {
+        if (-not (Test-Path -LiteralPath $helpIcon)) { $complete = $false }
         foreach ($link in $helpShortcuts) {
             if (-not (Test-Path -LiteralPath $link)) { $complete = $false }
         }
@@ -389,6 +390,9 @@ if ($hasHelp) {
         Copy-Item -LiteralPath (Join-Path (Join-Path $here 'help') $entry.Name) -Destination (Join-Path $helpPartial $entry.Name) -Force
     }
     Remove-Item -LiteralPath $helpDir -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $helpDir) {
+        Stop-Failed "Could not replace the old help in $helpDir (a file in it may be open). Close the help window, then run this again."
+    }
     Rename-Item -LiteralPath $helpPartial -NewName 'help'
     $packageHelpIcon = Join-Path $here 'grocery-pos-help.ico'
     if (Test-Path -LiteralPath $packageHelpIcon) { Copy-Item -LiteralPath $packageHelpIcon -Destination $helpIcon -Force }

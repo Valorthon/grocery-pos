@@ -709,6 +709,19 @@ test('the package carries the help; join copies it and makes "Grocery POS help" 
         script,
         /\$shortcuts \+ \$rejoinShortcuts \+ \$helpShortcuts\)\) \{ Remove-Item[\s\S]*Remove-Item -LiteralPath \$helpDir -Recurse/,
     );
+    // The help is checked before the first change and copied before TLS.
+    const checkAt = script.indexOf('$info.helpSha256.PSObject.Properties');
+    assert.ok(checkAt > 0);
+    assert.ok(checkAt < script.indexOf('& certutil.exe -addstore'));
+    assert.ok(checkAt < script.indexOf('if ($replacing) { Remove-Root'));
+    const copyAt = script.indexOf('Rename-Item -LiteralPath $helpPartial');
+    assert.ok(copyAt > 0);
+    assert.ok(copyAt < script.lastIndexOf('Invoke-WebRequest'));
+    assert.match(script, /Could not replace the old help/);
+    assert.match(
+        script,
+        /if \(-not \(Test-Path -LiteralPath \$helpIcon\)\) \{ \$complete = \$false \}/,
+    );
     // A newer package's help makes an already-joined terminal incomplete.
     assert.match(
         script,

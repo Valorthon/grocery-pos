@@ -111,6 +111,8 @@ powershell -ExecutionPolicy Bypass -File .\JoinTerminal.ps1 -Mode leave
 
 It removes the store's certificate and both shortcuts from that PC. Close
 its shifts and let its offline cash sync first. The clock setting stays.
+Run it from the package this terminal joined with (or a newer one): an
+older package's script leaves the "Grocery POS help" shortcut and its copy.
 
 ## 6. Phone for admin access (Android)
 
