@@ -1399,7 +1399,7 @@ describe('Purchase order editor layout and order view (#275)', () => {
         expect(foot.className).toContain('max-sm:block');
         expect(foot.querySelector('tr')!.className).toContain('max-sm:flex');
         expect(document.querySelector('thead')!.className).toContain(
-            'max-sm:hidden',
+            'max-sm:sr-only',
         );
     });
 
@@ -1513,6 +1513,31 @@ describe('Purchase order editor layout and order view (#275)', () => {
         qty.dispatchEvent(new Event('input'));
         await flush();
         expect(lineCell().textContent).toContain('₱81.00');
+        // Phone cards (#628): captioned cells and explicit table roles.
+        const row = lineCell().closest('tr')!;
+        expect(
+            [...row.querySelectorAll('td[data-label]')].map(
+                (td) => (td as HTMLElement).dataset.label,
+            ),
+        ).toEqual(['Ordered', 'Expected cost', 'Line total']);
+        expect(row.getAttribute('role')).toBe('row');
+        expect(
+            [...row.querySelectorAll('td')].every(
+                (td) => td.getAttribute('role') === 'cell',
+            ),
+        ).toBe(true);
+        expect(row.querySelector('td:last-child')!.className).toContain(
+            'max-sm:self-end',
+        );
+        const table = document.querySelector('table')!;
+        expect(table.getAttribute('role')).toBe('table');
+        for (const group of table.querySelectorAll('thead, tbody, tfoot'))
+            expect(group.getAttribute('role')).toBe('rowgroup');
+        expect(
+            [...table.querySelectorAll('thead th')].every(
+                (th) => th.getAttribute('role') === 'columnheader',
+            ),
+        ).toBe(true);
         const foot = document.querySelector('tfoot tr')!;
         const label = foot.querySelector('th')!;
         expect(label.getAttribute('colspan')).toBe('3');

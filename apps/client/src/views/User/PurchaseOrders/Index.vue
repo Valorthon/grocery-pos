@@ -242,13 +242,21 @@
                     </BaseButton>
                 </div>
                 <div :class="poLinesTable.wrap">
-                    <table :class="poLinesTable.table">
-                        <thead :class="poLinesTable.head">
-                            <tr :class="draftTable.headRow">
-                                <th scope="col" :class="draftTable.th">
+                    <table role="table" :class="poLinesTable.table">
+                        <thead role="rowgroup" :class="poLinesTable.head">
+                            <tr role="row" :class="draftTable.headRow">
+                                <th
+                                    role="columnheader"
+                                    scope="col"
+                                    :class="draftTable.th"
+                                >
                                     Product
                                 </th>
-                                <th scope="col" :class="draftTable.thNum">
+                                <th
+                                    role="columnheader"
+                                    scope="col"
+                                    :class="draftTable.thNum"
+                                >
                                     <span
                                         class="inline-flex items-center gap-0.5"
                                         data-column-help
@@ -265,6 +273,7 @@
                                 </th>
                                 <th
                                     v-if="!isDraft"
+                                    role="columnheader"
                                     scope="col"
                                     :class="draftTable.thNum"
                                 >
@@ -272,12 +281,17 @@
                                 </th>
                                 <th
                                     v-if="!isDraft"
+                                    role="columnheader"
                                     scope="col"
                                     :class="draftTable.thNum"
                                 >
                                     Outstanding
                                 </th>
-                                <th scope="col" :class="draftTable.thNum">
+                                <th
+                                    role="columnheader"
+                                    scope="col"
+                                    :class="draftTable.thNum"
+                                >
                                     <span
                                         class="inline-flex items-center gap-0.5"
                                         data-column-help
@@ -294,6 +308,7 @@
                                 </th>
                                 <th
                                     v-if="isDraft"
+                                    role="columnheader"
                                     scope="col"
                                     :class="draftTable.thNum"
                                 >
@@ -301,6 +316,7 @@
                                 </th>
                                 <th
                                     v-if="isDraft"
+                                    role="columnheader"
                                     scope="col"
                                     :class="draftTable.thNum"
                                 >
@@ -308,12 +324,18 @@
                                 </th>
                             </tr>
                         </thead>
-                        <tbody v-if="isDraft" :class="poLinesTable.body">
+                        <tbody
+                            v-if="isDraft"
+                            role="rowgroup"
+                            :class="poLinesTable.body"
+                        >
                             <tr
                                 v-if="draft.length === 0"
+                                role="row"
                                 :class="poLinesTable.empty"
                             >
                                 <td
+                                    role="cell"
                                     colspan="5"
                                     :class="poLinesTable.emptyCell"
                                     data-testid="po-no-lines"
@@ -342,9 +364,10 @@
                             <tr
                                 v-for="(line, index) in draft"
                                 :key="line.product"
+                                role="row"
                                 :class="poLinesTable.row"
                             >
-                                <td :class="poLinesTable.tdName">
+                                <td role="cell" :class="poLinesTable.tdName">
                                     {{ line.name }}
                                     <span
                                         class="block text-xs font-normal text-muted num"
@@ -352,6 +375,7 @@
                                     >
                                 </td>
                                 <td
+                                    role="cell"
                                     :class="poLinesTable.tdNum"
                                     data-label="Ordered"
                                 >
@@ -371,6 +395,7 @@
                                     />
                                 </td>
                                 <td
+                                    role="cell"
                                     :class="poLinesTable.tdNum"
                                     data-label="Expected cost"
                                 >
@@ -388,6 +413,7 @@
                                     />
                                 </td>
                                 <td
+                                    role="cell"
                                     :class="poLinesTable.tdNum"
                                     data-label="Line total"
                                     data-testid="po-line-total"
@@ -399,8 +425,9 @@
                                     }}
                                 </td>
                                 <td
+                                    role="cell"
                                     :class="draftTable.tdActions"
-                                    class="max-sm:self-end max-sm:p-0"
+                                    v-bind="{ class: poLinesTable.tdActions }"
                                 >
                                     <DraftRowActions
                                         :editable="false"
@@ -411,13 +438,18 @@
                                 </td>
                             </tr>
                         </tbody>
-                        <tbody v-else-if="current" :class="poLinesTable.body">
+                        <tbody
+                            v-else-if="current"
+                            role="rowgroup"
+                            :class="poLinesTable.body"
+                        >
                             <tr
                                 v-for="line in current.lines"
                                 :key="line._id"
+                                role="row"
                                 :class="poLinesTable.row"
                             >
-                                <td :class="poLinesTable.tdName">
+                                <td role="cell" :class="poLinesTable.tdName">
                                     {{ line.name }}
                                     <span
                                         class="block text-xs font-normal text-muted num"
@@ -425,6 +457,7 @@
                                     >
                                 </td>
                                 <td
+                                    role="cell"
                                     :class="poLinesTable.tdNum"
                                     data-label="Ordered"
                                 >
@@ -436,6 +469,7 @@
                                     }}
                                 </td>
                                 <td
+                                    role="cell"
                                     :class="poLinesTable.tdNum"
                                     data-label="Received"
                                 >
@@ -447,6 +481,7 @@
                                     }}
                                 </td>
                                 <td
+                                    role="cell"
                                     :class="poLinesTable.tdNum"
                                     data-label="Outstanding"
                                 >
@@ -458,6 +493,7 @@
                                     }}
                                 </td>
                                 <td
+                                    role="cell"
                                     :class="poLinesTable.tdNum"
                                     data-label="Expected cost"
                                 >
@@ -468,18 +504,23 @@
                             </tr>
                         </tbody>
                         <tfoot
+                            role="rowgroup"
                             :class="poLinesTable.foot"
                             data-testid="po-expected-total"
                         >
-                            <tr :class="poLinesTable.footRow">
+                            <tr role="row" :class="poLinesTable.footRow">
                                 <th
+                                    role="rowheader"
                                     scope="row"
                                     :colspan="isDraft ? 3 : 4"
                                     :class="poLinesTable.footLabel"
                                 >
                                     Expected total
                                 </th>
-                                <td class="py-3 px-5 text-right num">
+                                <td
+                                    role="cell"
+                                    class="py-3 px-5 text-right num"
+                                >
                                     {{
                                         formatCurrency(
                                             isDraft
@@ -490,6 +531,7 @@
                                 </td>
                                 <td
                                     v-if="isDraft"
+                                    role="cell"
                                     :class="poLinesTable.footFiller"
                                 />
                             </tr>
