@@ -236,7 +236,11 @@ Rules:
   in-table "No lines yet" row and Expected
   total as the table footer. An existing order shows a #260-style heading
   (supplier, total), a muted meta line (created in store time, by, Closed
-  short, View receipts) and the note when set.
+  short, View receipts) and the note when set. Below `sm` (#628) the
+  lines are captioned cards (`PurchaseOrder/lines-table.ts`, `data-label`,
+  explicit table roles, headers `sr-only`), the empty state's own Add
+  product hides (the Lines header's stays) and Expected total is one
+  full-width row.
 - Every PO action (create, edit draft, send, cancel, receive) writes an
   allowlisted `PURCHASE_ORDER.*` audit entry in the change's transaction
   (#123 round 3): reference, supplier, status, version, `lineCount`, `lines`
