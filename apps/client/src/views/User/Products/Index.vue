@@ -111,6 +111,7 @@
                         ><StatusBadge
                             :status="item.stockStatus"
                             :map="STATUS"
+                            class="whitespace-nowrap"
                             data-testid="stock-status" /></span
                 ></template>
                 <template #cell-reorderLevel="{ item }"
