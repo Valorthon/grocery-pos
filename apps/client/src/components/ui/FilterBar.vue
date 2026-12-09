@@ -25,9 +25,13 @@
                     @update:model-value="emit('update:search', $event)"
                     @clear="emit('search')"
                 />
-                <BaseButton type="submit" class="min-h-11">
+                <BaseButton
+                    type="submit"
+                    class="min-h-11 min-w-11"
+                    data-search-submit
+                >
                     <template #icon><SearchIcon :size="16" /></template>
-                    Search
+                    <span class="max-sm:sr-only">Search</span>
                 </BaseButton>
             </div>
             <div class="contents *:min-w-36 *:flex-1 sm:*:flex-none sm:*:w-48">
@@ -49,7 +53,7 @@
             <BaseButton
                 v-if="clearable"
                 variant="outline"
-                class="min-h-11"
+                :class="['min-h-11', !active && 'max-sm:hidden']"
                 data-clear-filters
                 :disabled="!active"
                 @click="emit('clear')"
@@ -78,33 +82,76 @@
             </BaseModal>
         </div>
         <div v-else class="flex flex-wrap items-end gap-3">
-            <BaseInput
+            <!-- #632: below sm the box and an icon-only Search share one line. -->
+            <div
                 v-if="searchable"
-                :id="searchId"
-                :model-value="search"
-                :label="searchLabel"
-                :aria-describedby="searchHint ? hintId : undefined"
-                :placeholder="placeholder"
-                :maxlength="maxlength"
-                clearable
-                class="min-w-0 flex-1 basis-60"
-                @update:model-value="emit('update:search', $event)"
-                @clear="emit('search')"
-            />
-            <BaseButton v-if="searchable" type="submit" class="min-h-11">
-                <template #icon><SearchIcon :size="16" /></template>
-                Search
-            </BaseButton>
+                class="flex w-full min-w-0 items-end gap-2 sm:contents"
+            >
+                <BaseInput
+                    :id="searchId"
+                    :model-value="search"
+                    :label="searchLabel"
+                    :aria-describedby="searchHint ? hintId : undefined"
+                    :placeholder="placeholder"
+                    :maxlength="maxlength"
+                    clearable
+                    class="min-w-0 flex-1 basis-60"
+                    @update:model-value="emit('update:search', $event)"
+                    @clear="emit('search')"
+                />
+                <BaseButton
+                    type="submit"
+                    class="min-h-11 min-w-11"
+                    data-search-submit
+                >
+                    <template #icon><SearchIcon :size="16" /></template>
+                    <span class="max-sm:sr-only">Search</span>
+                </BaseButton>
+            </div>
             <!-- #261: inputs and selects stop at 16rem; chips keep their width. -->
             <div
+                v-if="wide || !$slots.default"
                 class="contents *:min-w-40 *:flex-1 *:basis-40 *:max-w-64 *:data-segmented:max-w-none"
             >
                 <slot />
             </div>
+            <!-- #632: on a phone the filters wait behind one Filters button. -->
+            <template v-else>
+                <BaseButton
+                    variant="outline"
+                    class="min-h-11"
+                    data-more-filters
+                    aria-haspopup="dialog"
+                    :aria-expanded="moreOpen"
+                    @click="moreOpen = true"
+                >
+                    <template #icon><SlidersHorizontal :size="16" /></template>
+                    {{ filtersCount ? `Filters · ${filtersCount}` : 'Filters' }}
+                </BaseButton>
+                <BaseModal
+                    v-model="moreOpen"
+                    title="Filters"
+                    max-width="24rem"
+                    scrollable
+                >
+                    <div class="flex flex-col gap-3">
+                        <slot />
+                    </div>
+                    <template #footer>
+                        <BaseButton
+                            class="ml-auto min-h-11"
+                            @click="moreOpen = false"
+                        >
+                            Done
+                        </BaseButton>
+                    </template>
+                </BaseModal>
+            </template>
             <BaseButton
                 v-if="clearable"
                 variant="outline"
-                class="ml-auto min-h-11"
+                :class="['ml-auto min-h-11', !active && 'max-sm:hidden']"
+                data-clear-filters
                 :disabled="!active"
                 @click="emit('clear')"
             >
@@ -141,13 +188,19 @@
  * the modal stack (only when that slot is given; N is `filtersCount`, the
  * page's count of applied filters in it), the `actions` slot, then Clear.
  * Below `sm` the search takes its own line.
+ *
+ * Phones (#632): below `sm` the Search button is an icon (named for
+ * screen readers) beside the box, and Clear Filters shows only while
+ * `active`. The labelled row's filters move behind a "Filters · N" button
+ * and dialog (N is `filtersCount`, the page's applied filters there).
  */
-import { ref, useId } from 'vue';
+import { ref, useId, watch } from 'vue';
 import { Search as SearchIcon, SlidersHorizontal, X } from '@lucide/vue';
 import BaseButton from './BaseButton.vue';
 import BaseInput from './BaseInput.vue';
 import BaseModal from './BaseModal.vue';
-import { COMPACT_HEIGHT } from './filter-bar';
+import { useMediaQuery } from '@/composables/useMediaQuery';
+import { COMPACT_HEIGHT, SM_QUERY } from './filter-bar';
 
 withDefaults(
     defineProps<{
@@ -167,7 +220,7 @@ withDefaults(
         active?: boolean;
         /** The compact row of #254 (see above). */
         compact?: boolean;
-        /** How many filters in the `more` dialog are applied. */
+        /** How many filters in the Filters dialog are applied. */
         filtersCount?: number;
     }>(),
     {
@@ -193,4 +246,11 @@ const emit = defineEmits<{
 
 const hintId = useId();
 const moreOpen = ref(false);
+/** At `sm` and up; true without matchMedia (the wide layout). */
+const wide = useMediaQuery(SM_QUERY, true);
+// Growing past `sm` unmounts the labelled row's dialog: close it, so
+// shrinking again doesn't reopen it and take the focus.
+watch(wide, (isWide) => {
+    if (isWide) moreOpen.value = false;
+});
 </script>
