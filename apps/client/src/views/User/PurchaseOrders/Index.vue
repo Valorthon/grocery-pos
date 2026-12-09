@@ -767,18 +767,20 @@ const headers = [
         hideBelow: 'sm' as const,
     },
 ];
+const router = useRouter();
 const rows = ref<PurchaseOrderView[]>([]);
 const totalItems = ref(0);
 // Chips (#261): '' is "All" (SegmentedFilter has no null) and sends no status.
 // `?status=` (Home's To do, #583) picks the chip the page opens with.
-function statusQuery(
-    candidate: unknown = useRouter().currentRoute?.value.query.status,
-): PurchaseOrderStatus | '' {
+// Pure (#620): watchers call these outside setup, so no useRouter() here.
+function statusQuery(candidate: unknown): PurchaseOrderStatus | '' {
     return (
         Object.values(PurchaseOrderStatus).find((s) => s === candidate) ?? ''
     );
 }
-const statusFilter = ref<PurchaseOrderStatus | ''>(statusQuery());
+const statusFilter = ref<PurchaseOrderStatus | ''>(
+    statusQuery(router.currentRoute?.value.query.status),
+);
 const statusOptions = [
     { label: 'All', value: '' as const },
     ...Object.values(PurchaseOrderStatus).map((value) => ({
@@ -788,14 +790,14 @@ const statusOptions = [
 ];
 const { page, limit, search } = useListPaging(() => load(), 10);
 /** `?supplier=<id>`, a supplier's "View orders" (#584). */
-function supplierQuery(
-    candidate: unknown = useRouter().currentRoute?.value.query.supplier,
-): string {
+function supplierQuery(candidate: unknown): string {
     return typeof candidate === 'string' && /^[a-f0-9]{24}$/i.test(candidate)
         ? candidate
         : '';
 }
-const supplierFilter = ref(supplierQuery());
+const supplierFilter = ref(
+    supplierQuery(router.currentRoute?.value.query.supplier),
+);
 /** The linked supplier's name: from its loaded orders, else looked up. */
 const linkedSupplierName = ref('');
 const { applied, apply } = useAppliedFilters(
@@ -887,7 +889,6 @@ const isDraft = computed(
 const blockers = computed(() =>
     current.value ? draftSendBlockers(current.value) : [],
 );
-const router = useRouter();
 function viewReceipts(id: string) {
     void router.push({ name: 'Restocks', query: { purchaseOrder: id } });
 }
