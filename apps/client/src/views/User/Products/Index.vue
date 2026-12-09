@@ -22,6 +22,7 @@
                 v-model:search="searchTerm"
                 search-label="Search name or barcode"
                 :active="filtersActive"
+                :filters-count="filtersApplied"
                 class="px-5 py-4 border-b border-line"
                 @search="onSearch"
                 @clear="resetFilters"
@@ -493,6 +494,13 @@ const deepLinkNote = computed(() =>
           : '',
 );
 
+/** Applied filters behind the phone Filters button (#632). */
+const filtersApplied = computed(
+    () =>
+        (stockFilter.value !== 'all' ? 1 : 0) +
+        (productStatus.value !== 'active' ? 1 : 0) +
+        (categoryFilter.value ? 1 : 0),
+);
 /** Clear Filters is enabled while any filter or deep link is set (#215). */
 const filtersActive = computed(
     () =>

@@ -886,6 +886,11 @@ requestId}`. A 5xx never carries details or internals.
   empty: Sales Cashier/Category for ADMIN, Reports Cashier/Payment/Category),
   the `actions` slot (Reports' Run report), then Clear. Below `sm` the
   search has its own line. Other FilterBar screens keep the labelled row.
+- Phones (#632, below `sm`, `SM_QUERY`): every FilterBar's Search is an
+  icon button (sr-only "Search") beside the box, and Clear Filters shows
+  only while `active`. The labelled row's filters (Catalogue) move into a
+  "Filters · N" dialog (`filtersCount`, applied non-default filters); the
+  compact row keeps its controls inline. From `sm` nothing changes.
 - `DateRangeFilter` is a button naming the preset or range ("Today",
   "Nov 1 – Nov 11") that opens the presets and From/To in a dialog; it
   stays open after a pick (Done/Escape close it). Specs open it with
