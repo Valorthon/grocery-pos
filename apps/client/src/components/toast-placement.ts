@@ -11,9 +11,10 @@ export interface Placement {
 const CENTER = 'left-1/2 -translate-x-1/2 items-center';
 
 const FIXED: Record<Exclude<ToastPlacement, 'register'>, Placement> = {
+    /** Bottom-centre below sm, the phone convention (#631); top-right from sm. */
     'top-right': {
-        stack: 'top-4 right-4 items-end max-h-[calc(100vh-2rem)]',
-        items: 'items-end',
+        stack: 'bottom-4 left-1/2 -translate-x-1/2 items-center max-h-[calc(100vh-2rem)] sm:bottom-auto sm:top-4 sm:left-auto sm:right-4 sm:translate-x-0 sm:items-end',
+        items: 'items-center sm:items-end',
     },
     'bottom-center': {
         stack: `bottom-4 ${CENTER} max-h-[calc(100vh-2rem)]`,
@@ -31,6 +32,10 @@ export const REGISTER_BOTTOM = {
     aboveUndo:
         'bottom-44 max-h-[calc(100vh-12rem)] lg:bottom-24 lg:max-h-[calc(100vh-7rem)]',
 } as const;
+
+/** Admin layout with a modal open: top-centre on phones, top-right from sm. */
+export const ADMIN_MODAL_TOP =
+    'top-4 left-1/2 -translate-x-1/2 items-center max-h-[calc(100vh-2rem)] sm:left-auto sm:right-4 sm:translate-x-0 sm:items-end';
 
 /** While the tender sheet is open: the top of the page, centred. */
 export const REGISTER_TOP = `top-4 ${CENTER} max-h-[calc(100vh-2rem)]`;
@@ -69,8 +74,9 @@ export function toastPlacement(
     register: RegisterToastState,
     modalOpen = false,
 ): Placement {
-    if (modalOpen && placement !== 'top-right')
-        return { stack: REGISTER_TOP, items: 'items-center' };
+    if (modalOpen && placement === 'top-right')
+        return { stack: ADMIN_MODAL_TOP, items: 'items-center sm:items-end' };
+    if (modalOpen) return { stack: REGISTER_TOP, items: 'items-center' };
     return placement === 'register'
         ? registerPlacement(register)
         : FIXED[placement];

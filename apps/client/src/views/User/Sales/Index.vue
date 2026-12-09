@@ -687,7 +687,7 @@
                         <template v-else>
                             <div
                                 v-if="canReverse"
-                                class="flex flex-col gap-2.5 sm:flex-row"
+                                class="grid grid-cols-2 gap-2.5 sm:flex sm:flex-row"
                                 data-testid="sale-reverse-actions"
                             >
                                 <BaseButton
@@ -715,7 +715,7 @@
                             >
                             <BaseButton
                                 variant="outline"
-                                class="min-h-11"
+                                class="min-h-11 max-sm:hidden"
                                 data-testid="sale-close"
                                 @click="isDialogOpen = false"
                                 >Close</BaseButton
@@ -886,7 +886,7 @@ const canSell = computed(() => authStore.hasRole(Role.Seller));
 const router = useRouter();
 const route = useRoute();
 const inSellerLayout = computed(() => route?.name === 'Sales');
-const { page, limit, search } = useListPaging(() => fetchSales());
+const { page, limit, search } = useListPaging(() => fetchSales(), 10);
 const {
     categories,
     cashiers,

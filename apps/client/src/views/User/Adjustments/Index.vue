@@ -117,7 +117,7 @@ const detailsId = computed(() => {
 /** The `?details=` id whose dialog already opened, so a reload won't reopen it. */
 let detailsShown: string | undefined;
 const uiStore = useUIStore();
-const { page, limit, search } = useListPaging(() => fetchAdjust());
+const { page, limit, search } = useListPaging(() => fetchAdjust(), 10);
 const totalItems = ref(0);
 const serverItems = ref<AdjustmentListRow[]>([]);
 

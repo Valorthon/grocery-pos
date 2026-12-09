@@ -17,6 +17,7 @@
                     {{ settings.error }}
                 </p>
                 <BaseButton
+                    variant="outline"
                     :disabled="saving || loadingForm || settings.loading"
                     @click="reload"
                     >Reload settings</BaseButton

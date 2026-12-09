@@ -61,7 +61,7 @@
                 >Unit of measure
                 <select
                     v-model="formData.unit"
-                    class="w-full min-h-11 rounded-xl border border-slate-300 px-3"
+                    class="w-full min-h-11 px-3 py-2.5 rounded-control border border-line-strong bg-surface text-sm text-ink focus-ring focus-visible:border-leaf-600 transition-colors"
                 >
                     <option
                         v-for="unit in Object.values(UnitOfMeasure)"

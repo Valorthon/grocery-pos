@@ -72,6 +72,14 @@ it('shows persisted identity and the fixed owner policies', async () => {
         'Totals are non-VAT; this app computes no tax. VAT, SC/PWD discounts and BIR receipts are handled outside this app.',
     );
 });
+it('keeps Reload settings secondary to Save store settings (#631)', async () => {
+    await mount();
+    const reload = [...document.querySelectorAll('button')].find(
+        (b) => b.textContent?.trim() === 'Reload settings',
+    )!;
+    expect(reload.className).not.toContain('bg-leaf-600');
+});
+
 it('keeps edits after an API save failure and permits retry', async () => {
     await mount();
     input('Store name', 'New Shop');

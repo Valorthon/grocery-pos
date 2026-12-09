@@ -19,7 +19,7 @@
             <!-- From lg the sidebar shows the logo: one logo at every width (#193). -->
             <button
                 type="button"
-                class="lg:hidden flex items-center gap-2.5 min-h-11 min-w-11 focus-ring"
+                class="lg:hidden max-[340px]:hidden flex items-center gap-2.5 min-h-11 min-w-11 focus-ring"
                 aria-label="GroceryPOS dashboard"
                 data-testid="admin-appbar-logo"
                 @click="router.push({ name: 'Dashboard' })"

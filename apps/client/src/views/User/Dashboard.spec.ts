@@ -463,6 +463,18 @@ describe('Dashboard tiles per role (issue #166)', () => {
         expect(badges[0].className).toContain('bg-success-bg');
         expect(badges[1].className).toContain('bg-danger-bg');
         expect(badges[2].className).toContain('bg-warning-bg');
+        // Phones (#631): badges stack left-aligned, the date sits under the
+        // cashier while the Date column is hidden.
+        const stack = document.querySelector(
+            '[data-testid="recent-sale-badges"]',
+        )!;
+        expect(stack.classList).toContain('items-start');
+        expect(stack.classList).toContain('sm:flex-row');
+        const meta = document.querySelector(
+            '[data-testid="recent-sale-meta"]',
+        )!;
+        expect(meta.classList).toContain('sm:hidden');
+        expect(meta.textContent?.trim()).not.toBe('');
 
         const rows = [
             ...document.querySelectorAll<HTMLElement>(
