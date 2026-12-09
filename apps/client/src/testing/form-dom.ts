@@ -161,7 +161,7 @@ export function tileValue(label: string): string | undefined {
         ...document.querySelectorAll('[data-testid="stock-history-tiles"] > *'),
     ]
         .find((el) => el.querySelector('p')?.textContent?.trim() === label)
-        ?.querySelector('.font-display')
+        ?.querySelector('[data-tile-value]')
         ?.textContent?.trim();
 }
 

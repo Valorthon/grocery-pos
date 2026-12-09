@@ -177,6 +177,14 @@ it('shows Current stock from the server, reorder level and EAN tiles', async () 
     expect(tile('Current stock')).toBe('1.550 kg');
     expect(tile('Low stock at')).toBe('10.000 kg');
     expect(tile('EAN')).toBe('4800000000017');
+    // The barcode wraps in a smaller font instead of being cut on phones (#629).
+    const ean = [
+        ...document.querySelectorAll<HTMLElement>(
+            '[data-testid="stock-history-tiles"] [data-small]',
+        ),
+    ];
+    expect(ean.map((el) => el.textContent?.trim())).toEqual(['4800000000017']);
+    expect(ean[0].classList).toContain('break-all');
 });
 it('shows skeletons while the check loads', async () => {
     api.get.mockReturnValue(new Promise(() => {}));

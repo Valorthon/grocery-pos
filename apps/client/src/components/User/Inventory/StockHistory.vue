@@ -35,7 +35,7 @@
                     :value="reorderLevel || '—'"
                     :help="INVENTORY_HELP.reorderLevel"
                 />
-                <StatTile label="EAN" :value="ean || '—'" />
+                <StatTile label="EAN" :value="ean || '—'" small />
                 <div
                     class="flex flex-col gap-1 rounded-card border border-line bg-surface p-4 shadow-card"
                     data-testid="ledger-status"
