@@ -11,7 +11,7 @@
                 v-model="formData.EAN"
                 v-model:selected="selectedProduct"
                 :options="matchOptions"
-                label="Search Product (EAN or Name)"
+                label="Search product (barcode or name)"
                 placeholder="Start typing..."
                 :maxlength="STRING_LIMITS.PRODUCT_NAME"
                 :loading="isLoadingMatches"

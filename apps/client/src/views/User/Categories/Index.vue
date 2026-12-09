@@ -14,6 +14,17 @@
             @click:row="begin"
             @retry="refresh"
         >
+            <template #cell-name="{ item }">
+                <span class="break-words">{{ item.name }}</span>
+                <!-- Phones (#635): the hidden Status under the name, so a long name has the row. -->
+                <span
+                    class="mt-1 block sm:hidden"
+                    data-testid="category-status-meta"
+                    ><Badge :color="item.isActive ? 'success' : 'neutral'">{{
+                        item.isActive ? 'Active' : 'Archived'
+                    }}</Badge></span
+                >
+            </template>
             <template #cell-status="{ item }">
                 <Badge :color="item.isActive ? 'success' : 'neutral'">{{
                     item.isActive ? 'Active' : 'Archived'
@@ -36,19 +47,21 @@
             :title="editing ? 'Edit category' : 'Add category'"
             :closable="!saving"
         >
-            <BaseInput
-                v-model="name"
-                label="Category name"
-                :maxlength="CATEGORY_NAME_MAX"
-            />
-            <BaseInput
-                v-model="sortOrder"
-                label="Sort order"
-                type="number"
-                :min="0"
-                :max="CATEGORY_SORT_MAX"
-                :step="1"
-            />
+            <div class="space-y-4">
+                <BaseInput
+                    v-model="name"
+                    label="Category name"
+                    :maxlength="CATEGORY_NAME_MAX"
+                />
+                <BaseInput
+                    v-model="sortOrder"
+                    label="Sort order"
+                    type="number"
+                    :min="0"
+                    :max="CATEGORY_SORT_MAX"
+                    :step="1"
+                />
+            </div>
             <p v-if="saveError" role="alert" class="text-danger-fg">
                 {{ saveError }}
             </p>
@@ -103,7 +116,12 @@ const headers: TableHeader[] = [
         hideBelow: 'sm',
         help: CATEGORY_HELP.sortOrder,
     },
-    { key: 'status', title: 'Status', help: CATEGORY_HELP.status },
+    {
+        key: 'status',
+        title: 'Status',
+        hideBelow: 'sm',
+        help: CATEGORY_HELP.status,
+    },
     { key: 'actions', title: 'Actions', align: 'right' },
 ];
 const rows = computed(() =>

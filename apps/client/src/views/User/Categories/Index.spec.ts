@@ -255,7 +255,19 @@ describe('category administration', () => {
         expect(headerClasses('Order')).toEqual(
             expect.arrayContaining(['hidden', 'sm:table-cell']),
         );
-        for (const shown of ['Name', 'Status', 'Actions'])
+        for (const shown of ['Name', 'Actions'])
             expect(headerClasses(shown)).not.toContain('hidden');
+    });
+
+    it('moves Status under the name on phones (#635)', async () => {
+        await mount();
+        expect(headerClasses('Status')).toEqual(
+            expect.arrayContaining(['hidden', 'sm:table-cell']),
+        );
+        const meta = document.querySelector(
+            '[data-testid="category-status-meta"]',
+        );
+        expect(meta?.className).toContain('sm:hidden');
+        expect(meta?.textContent).toMatch(/Active|Archived/);
     });
 });

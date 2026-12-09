@@ -12,13 +12,13 @@
             </BaseButton>
             <BaseButton size="sm" @click="openCreate">
                 <Plus class="w-4 h-4" />
-                Add User
+                Add user
             </BaseButton>
         </template>
         <PageCard>
             <FilterBar
                 v-model:search="searchName"
-                search-label="Search Name"
+                search-label="Search name"
                 :maxlength="STRING_LIMITS.USERNAME"
                 :clearable="false"
                 class="px-5 py-4 border-b border-line"
@@ -87,7 +87,7 @@
 
     <BaseModal
         v-model="createModel"
-        title="Add User"
+        title="Add user"
         scrollable
         max-width="36rem"
         :closable="!saving"
@@ -114,7 +114,7 @@
             <div>
                 <span
                     id="create-roles-heading"
-                    class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2"
+                    class="block text-xs font-bold uppercase tracking-wider text-muted mb-2"
                     >Roles</span
                 >
                 <RoleCards
@@ -151,7 +151,7 @@
 
     <BaseModal
         v-model="editModel"
-        title="Edit User"
+        title="Edit user"
         scrollable
         max-width="36rem"
         :closable="!saving"
@@ -167,7 +167,7 @@
             <BaseInput
                 v-if="canResetPassword"
                 v-model="editForm.password"
-                label="New Password (optional)"
+                label="New password (optional)"
                 type="password"
                 :placeholder="`${PASSWORD_HINT}, or blank to keep it`"
                 :error="editPasswordError"
@@ -175,7 +175,7 @@
             <div>
                 <span
                     id="edit-roles-heading"
-                    class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2"
+                    class="block text-xs font-bold uppercase tracking-wider text-muted mb-2"
                     >Roles</span
                 >
                 <RoleCards

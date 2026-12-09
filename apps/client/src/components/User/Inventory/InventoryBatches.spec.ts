@@ -293,6 +293,11 @@ it('says no products track expiry instead of the filters and table (#233)', asyn
         document.querySelector('[data-testid="no-expiry-tracking"]')
             ?.textContent,
     ).toContain('No products track expiry.');
+    // The shared empty state, as on the Catalogue (#635).
+    expect(
+        document.querySelector('[data-testid="no-expiry-tracking"]')
+            ?.textContent,
+    ).toContain('Track expiry and batches');
     expect(document.querySelector('table')).toBeNull();
     expect(document.body.textContent).not.toContain('Show expiring');
     expect(document.body.textContent).not.toContain('No matching batches.');

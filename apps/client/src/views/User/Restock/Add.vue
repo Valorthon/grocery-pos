@@ -149,7 +149,7 @@
                                     Unit Cost
                                     <InfoTooltip
                                         class="-my-3 -ml-3"
-                                        label="About Unit Cost"
+                                        label="About unit cost"
                                         >{{
                                             RESTOCK_HELP.unitCost
                                         }}</InfoTooltip

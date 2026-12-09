@@ -46,7 +46,7 @@
                     v-model="formData.EAN"
                     v-model:selected="selectedProduct"
                     :options="matchOptions"
-                    label="Search Product (EAN or Name)"
+                    label="Search product (barcode or name)"
                     placeholder="Start typing..."
                     :maxlength="STRING_LIMITS.PRODUCT_NAME"
                     :loading="isLoadingMatches"
@@ -101,12 +101,12 @@
                 />
                 <BaseInput
                     v-model="formData.unitCost"
-                    :label="`Unit Cost (₱/${unitLabel(picked?.unit ?? formData.unit)})`"
+                    :label="`Unit cost (₱/${unitLabel(picked?.unit ?? formData.unit)})`"
                     inputmode="decimal"
                     autocomplete="off"
                     placeholder="0.00"
                     :help="RESTOCK_HELP.unitCost"
-                    help-label="About Unit Cost"
+                    help-label="About unit cost"
                     :error="errors.unitCost"
                 />
             </div>
@@ -120,7 +120,7 @@
             <template v-if="formData.isNewProduct">
                 <BaseInput
                     v-model="formData.name"
-                    label="Product Name"
+                    label="Product name"
                     :maxlength="STRING_LIMITS.PRODUCT_NAME"
                     :error="errors.name"
                     @update:model-value="clearError('name')"

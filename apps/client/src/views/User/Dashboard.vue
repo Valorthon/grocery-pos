@@ -464,7 +464,7 @@ const attentionStats = computed<Stat[]>(() => {
         },
         {
             key: 'lowStock',
-            title: 'Low Stock Items',
+            title: 'Low stock items',
             value: count(d?.lowStockCount),
             hint: 'Active products at or below their low stock level',
             icon: AlertCircle,
@@ -472,7 +472,7 @@ const attentionStats = computed<Stat[]>(() => {
         },
         {
             key: 'outOfStock',
-            title: 'Out of Stock Items',
+            title: 'Out of stock items',
             value: count(d?.outOfStockCount),
             hint: 'Active products with zero or less on hand',
             icon: PackageX,
