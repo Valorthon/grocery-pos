@@ -9,6 +9,13 @@
         >
         <PageCard>
             <div class="space-y-5 p-5">
+                <p class="text-sm text-slate-600" data-testid="non-vat-notice">
+                    {{ NON_VAT_NOTICE }}
+                </p>
+                <p v-if="options" class="text-sm" data-testid="report-limits">
+                    Store timezone: {{ options.timeZone }} · Maximum
+                    {{ options.maxDays }} days. Weeks start Monday.
+                </p>
                 <FilterBar
                     :searchable="false"
                     compact
@@ -158,23 +165,11 @@
                         >
                             About these numbers
                         </summary>
-                        <div class="mt-2 space-y-2">
-                            <p class="text-sm text-slate-600">
-                                Event-date reports: sales use their original
-                                time; voids and refunds affect the day they
-                                happened. Costs use latest-receipt estimates.
-                            </p>
-                            <p
-                                class="text-sm text-slate-600"
-                                data-testid="non-vat-notice"
-                            >
-                                {{ NON_VAT_NOTICE }}
-                            </p>
-                            <p v-if="options" class="text-sm">
-                                Store timezone: {{ options.timeZone }} · Maximum
-                                {{ options.maxDays }} days. Weeks start Monday.
-                            </p>
-                        </div>
+                        <p class="mt-2 text-sm text-slate-600">
+                            Event-date reports: sales use their original time;
+                            voids and refunds affect the day they happened.
+                            Costs use latest-receipt estimates.
+                        </p>
                     </details>
                     <p class="text-sm" data-testid="cost-coverage">
                         {{ report.totals.knownCostLines }} known-cost /
@@ -187,76 +182,66 @@
                             }}. Missing costs are not zero.</span
                         >
                     </p>
-                    <svg
+                    <figure
                         v-if="chart"
-                        viewBox="0 0 600 200"
-                        role="img"
-                        :aria-label="chart.label"
                         data-testid="report-chart"
-                        class="h-48 w-full rounded-xl border border-slate-200 bg-surface"
+                        class="rounded-xl border border-slate-200 bg-surface p-3 text-xs text-slate-600"
                     >
-                        <line
-                            x1="10"
-                            :y1="chart.zero"
-                            x2="590"
-                            :y2="chart.zero"
-                            class="stroke-line-strong"
-                        />
-                        <text
-                            x="10"
-                            y="14"
-                            class="fill-slate-600 text-xs"
-                            data-chart="max"
+                        <div class="flex flex-wrap justify-between gap-2">
+                            <span v-if="chart.maxText" data-chart="max"
+                                >Highest: {{ chart.maxText }}</span
+                            >
+                            <span
+                                class="ml-auto font-bold text-slate-900"
+                                data-chart="last"
+                                >{{ chart.last.key }}:
+                                {{ chart.last.text }}</span
+                            >
+                        </div>
+                        <svg
+                            viewBox="0 0 600 180"
+                            role="img"
+                            :aria-label="chart.label"
+                            preserveAspectRatio="none"
+                            class="h-40 w-full"
                         >
-                            {{ chart.maxText }}
-                        </text>
-                        <polyline
-                            :points="
-                                chart.points
-                                    .map((p) => `${p.x},${p.y}`)
-                                    .join(' ')
-                            "
-                            fill="none"
-                            class="stroke-leaf-600"
-                            stroke-width="3"
-                        />
-                        <circle
-                            v-for="point in chart.points"
-                            :key="point.key"
-                            :cx="point.x"
-                            :cy="point.y"
-                            r="5"
-                            class="fill-leaf-600"
-                        >
-                            <title>{{ point.key }}: {{ point.text }}</title>
-                        </circle>
-                        <text
-                            :x="chart.last.x - 8"
-                            :y="Math.max(chart.last.y - 10, 14)"
-                            text-anchor="end"
-                            class="fill-slate-900 text-xs font-bold"
-                            data-chart="last"
-                        >
-                            {{ chart.last.text }}
-                        </text>
-                        <text
-                            x="10"
-                            y="194"
-                            class="fill-slate-600 text-xs"
-                            data-chart="from"
-                        >
-                            {{ chart.first.key }}
-                        </text>
-                        <text
-                            x="590"
-                            y="194"
-                            text-anchor="end"
-                            class="fill-slate-600 text-xs"
-                            data-chart="to"
-                        >
-                            {{ chart.last.key }}
-                        </text>
-                    </svg>
+                            <line
+                                x1="0"
+                                :y1="chart.zero"
+                                x2="600"
+                                :y2="chart.zero"
+                                class="stroke-line-strong"
+                            />
+                            <polyline
+                                :points="chart.polyline"
+                                fill="none"
+                                class="stroke-leaf-600"
+                                stroke-width="3"
+                                vector-effect="non-scaling-stroke"
+                            />
+                            <circle
+                                v-for="point in chart.points"
+                                :key="point.key"
+                                :cx="point.x"
+                                :cy="point.y"
+                                r="5"
+                                class="fill-leaf-600"
+                            >
+                                <title>{{ point.key }}: {{ point.text }}</title>
+                            </circle>
+                        </svg>
+                        <div class="flex justify-between gap-2">
+                            <span data-chart="from">{{ chart.from }}</span>
+                            <span v-if="chart.minText" data-chart="min"
+                                >Lowest: {{ chart.minText }} (line = ₱0)</span
+                            >
+                            <span data-chart="to">{{ chart.to }}</span>
+                        </div>
+                        <figcaption class="mt-1" data-chart="caption">
+                            Net sales per day; days without sales are left out.
+                            Each day's figures are in the table below.
+                        </figcaption>
+                    </figure>
                     <BaseTable
                         :headers="reportHeaders"
                         :items="report.rows"
@@ -699,36 +684,45 @@ async function exportCsv() {
         if (alive) exporting.value = false;
     }
 }
+function dayNumber(day: string) {
+    const [year, month, date] = day.split('-').map(Number);
+    return Date.UTC(year, month - 1, date) / 86_400_000;
+}
 /**
- * Daily trend (#630): drawn only for a day-grouped report with two or more
- * days (one day has no trend; its figures are in the tiles), with the end
- * dates, the top of the scale and the last day's value as text, and each
- * day's value as a point title.
+ * Daily trend (#630): only for a day-grouped report over more than one day
+ * with events. Rows exist only for days with events, so points sit at their
+ * date's offset in the report range; labels are HTML (readable at any width).
  */
 const chart = computed(() => {
     const current = report.value;
     if (!current || current.groupBy !== SalesReportGroup.DAY) return null;
     const rows = current.rows;
-    if (rows.length < 2) return null;
+    const start = dayNumber(current.from);
+    const span = dayNumber(current.to) - start;
+    if (rows.length === 0 || span < 1) return null;
     const values = rows.map((row) => row.netSales);
-    const min = Math.min(0, ...values);
-    const max = Math.max(0, ...values, 1);
-    const y = (value: number) => 170 - ((value - min) / (max - min)) * 150;
-    const points = rows.map((row, index) => ({
+    const realMax = Math.max(...values);
+    const realMin = Math.min(...values);
+    const min = Math.min(0, realMin);
+    const max = Math.max(0, realMax, 1);
+    const y = (value: number) => 170 - ((value - min) / (max - min)) * 160;
+    const points = rows.map((row) => ({
         key: row.key,
-        x: 10 + (index / (rows.length - 1)) * 580,
+        x: ((dayNumber(row.key) - start) / span) * 600,
         y: y(row.netSales),
         text: formatCurrency(row.netSales),
     }));
-    const first = points[0];
     const last = points[points.length - 1];
     return {
         points,
-        first,
         last,
+        polyline: points.map((p) => `${p.x},${p.y}`).join(' '),
+        from: current.from,
+        to: current.to,
         zero: y(0),
-        maxText: formatCurrency(max),
-        label: `Daily net sales trend, ${first.key} to ${last.key}; last day ${last.text}`,
+        maxText: realMax > 0 ? formatCurrency(realMax) : '',
+        minText: realMin < 0 ? formatCurrency(realMin) : '',
+        label: `Daily net sales trend, ${current.from} to ${current.to}; last sales day ${last.key} ${last.text}. Figures per day are in the table below.`,
     };
 });
 onMounted(() => void initialize());
