@@ -123,6 +123,10 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
         ],
     },
     {
+        title: 'Seller dashboard',
+        rows: [reg('GO_TO_REGISTER'), reg('LAST_ZREAD')],
+    },
+    {
         title: 'Other',
         rows: [reg('MENU'), reg('SHORTCUTS')],
     },

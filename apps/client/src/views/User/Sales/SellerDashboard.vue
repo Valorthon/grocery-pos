@@ -1,5 +1,5 @@
 <template>
-    <div class="flex-1 overflow-y-auto bg-paper p-4 sm:p-6 lg:p-8">
+    <div ref="root" class="flex-1 overflow-y-auto bg-paper p-4 sm:p-6 lg:p-8">
         <PageFrame :description="`Welcome back, ${userName}!`">
             <section
                 class="bg-surface rounded-card border border-line shadow-card p-5 sm:p-6"
@@ -121,12 +121,18 @@
                             size="lg"
                             class="min-h-11 min-w-11"
                             data-testid="go-to-register"
+                            :aria-keyshortcuts="REGISTER_KEYS.GO_TO_REGISTER"
                             @click="router.push({ name: 'Sell' })"
                         >
                             <template #icon>
                                 <ShoppingCart class="w-5 h-5" />
                             </template>
                             Go to register
+                            <span class="hidden sm:inline-flex"
+                                ><KeyHint>{{
+                                    REGISTER_KEYS.GO_TO_REGISTER
+                                }}</KeyHint></span
+                            >
                         </BaseButton>
                         <BaseButton
                             v-else-if="!shift"
@@ -134,12 +140,18 @@
                             size="lg"
                             class="min-h-11 min-w-11"
                             data-testid="start-shift"
+                            :aria-keyshortcuts="REGISTER_KEYS.GO_TO_REGISTER"
                             @click="shiftStore.shiftInOpen = true"
                         >
                             <template #icon>
                                 <Banknote class="w-5 h-5" />
                             </template>
                             Start shift
+                            <span class="hidden sm:inline-flex"
+                                ><KeyHint>{{
+                                    REGISTER_KEYS.GO_TO_REGISTER
+                                }}</KeyHint></span
+                            >
                         </BaseButton>
                         <BaseButton
                             v-if="shift && !shiftStore.otherTerminalNotice"
@@ -160,6 +172,7 @@
                         size="lg"
                         class="min-h-11 min-w-11"
                         data-testid="last-shift-report"
+                        :aria-keyshortcuts="REGISTER_KEYS.LAST_ZREAD"
                         :loading="loadingReport"
                         @click="showLastReport"
                     >
@@ -167,6 +180,11 @@
                             <FileText class="w-5 h-5" />
                         </template>
                         Last Z-read
+                        <span class="hidden sm:inline-flex"
+                            ><KeyHint>{{
+                                REGISTER_KEYS.LAST_ZREAD
+                            }}</KeyHint></span
+                        >
                     </BaseButton>
                 </div>
             </section>
@@ -175,7 +193,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import {
+    computed,
+    nextTick,
+    onBeforeUnmount,
+    onMounted,
+    ref,
+    watch,
+} from 'vue';
 import { terminalDisplay } from '@grocery-pos/contracts';
 import { useRouter } from 'vue-router';
 import {
@@ -188,6 +213,11 @@ import {
 import BaseButton from '@/components/ui/BaseButton.vue';
 import PageFrame from '@/components/ui/PageFrame.vue';
 import Spinner from '@/components/ui/Spinner.vue';
+import KeyHint from '@/components/ui/KeyHint.vue';
+import {
+    REGISTER_KEYS,
+    useRegisterShortcuts,
+} from '@/composables/useRegisterShortcuts';
 import { useAuthStore } from '@/stores/auth';
 import { apiErrorMessage, useShiftStore } from '@/stores/shift';
 import { Color, useUIStore } from '@/stores/ui';
@@ -226,6 +256,51 @@ onBeforeUnmount(() => clearInterval(timer));
 const openFor = computed(() =>
     shift.value ? formatShiftDuration(shift.value.openedAt, now.value) : '',
 );
+
+const root = ref<HTMLElement | null>(null);
+const canGoToRegister = computed(
+    () => !!shift.value && !shiftStore.otherTerminalNotice,
+);
+const canStartShift = computed(() => shiftStore.loaded && !shift.value);
+
+/**
+ * Initial focus (#642, owner decision 2026-12-08): once the shift is
+ * known, Go to register or Start shift takes the focus, unless the
+ * cashier already moved it (or a dialog is on top).
+ */
+function focusPrimary() {
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    root.value
+        ?.querySelector<HTMLElement>(
+            '[data-testid="go-to-register"], [data-testid="start-shift"]',
+        )
+        ?.focus();
+}
+watch(
+    () => shiftStore.loaded,
+    async (loaded) => {
+        if (!loaded) return;
+        await nextTick();
+        focusPrimary();
+    },
+    { immediate: true },
+);
+
+// Alt+G and Alt+Z (#642): only where the button would work.
+useRegisterShortcuts({
+    [REGISTER_KEYS.GO_TO_REGISTER]: {
+        when: () => canGoToRegister.value || canStartShift.value,
+        run: () => {
+            if (canGoToRegister.value) void router.push({ name: 'Sell' });
+            else shiftStore.shiftInOpen = true;
+        },
+    },
+    [REGISTER_KEYS.LAST_ZREAD]: {
+        when: () => !loadingReport.value,
+        run: showLastReport,
+    },
+});
 
 async function showLastReport() {
     loadingReport.value = true;

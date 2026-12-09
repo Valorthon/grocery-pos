@@ -14,6 +14,7 @@ describe('keyboard shortcuts list (#557)', () => {
             'Payment',
             'Transaction complete',
             'Parked tickets',
+            'Seller dashboard',
             'Other',
         ]);
     });

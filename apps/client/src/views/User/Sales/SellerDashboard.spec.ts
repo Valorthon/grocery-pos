@@ -246,6 +246,91 @@ describe('SellerDashboard shift hero (#167)', () => {
     });
 });
 
+describe('SellerDashboard keyboard (#642)', () => {
+    const openShift = (shift: ReturnType<typeof useShiftStore>) => {
+        shift.activeShift = {
+            _id: 's1',
+            status: ShiftStatus.OPEN,
+            cashierName: 'ana',
+            terminal: DEFAULT_TERMINAL,
+            openedAt: '2026-09-25T00:00:00.000Z',
+            openingFloat: 100_000,
+            movements: [],
+            onThisTerminal: true,
+        };
+        shift.loaded = true;
+    };
+    const press = (code: string, repeat = false) => {
+        const event = new KeyboardEvent('keydown', {
+            code,
+            key: code.slice(3).toLowerCase(),
+            altKey: true,
+            repeat,
+            bubbles: true,
+            cancelable: true,
+        });
+        window.dispatchEvent(event);
+        return event;
+    };
+    const byTestId = (id: string) =>
+        document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+
+    it('focuses Start shift once the shift is known; Alt+G starts one', async () => {
+        const shift = useShiftStore();
+        mount();
+        await flush();
+        expect(document.activeElement).toBe(document.body);
+        shift.loaded = true;
+        await flush();
+        const start = byTestId('start-shift');
+        expect(document.activeElement).toBe(start);
+        expect(start?.getAttribute('aria-keyshortcuts')).toBe('Alt+G');
+        expect(start?.textContent).toContain('Alt+G');
+
+        expect(press('KeyG').defaultPrevented).toBe(true);
+        expect(shift.shiftInOpen).toBe(true);
+    });
+
+    it('focuses Go to register with a shift open; Alt+G goes there, first press only', async () => {
+        openShift(useShiftStore());
+        mount();
+        await flush();
+        expect(document.activeElement).toBe(byTestId('go-to-register'));
+        press('KeyG', true);
+        expect(push).not.toHaveBeenCalled();
+        press('KeyG');
+        expect(push).toHaveBeenCalledWith({ name: 'Sell' });
+    });
+
+    it('leaves Alt+G alone while the shift is unknown or on another terminal', async () => {
+        const shift = useShiftStore();
+        mount();
+        await flush();
+        expect(press('KeyG').defaultPrevented).toBe(false);
+        openShift(shift);
+        shift.activeShift!.onThisTerminal = false;
+        shift.activeShift!.terminal = 'Lane 2';
+        await flush();
+        expect(shift.otherTerminalNotice).toBeTruthy();
+        expect(press('KeyG').defaultPrevented).toBe(false);
+        expect(push).not.toHaveBeenCalled();
+        expect(shift.shiftInOpen).toBe(false);
+    });
+
+    it('opens the last Z-read with Alt+Z', async () => {
+        const report = { shiftId: 's0' };
+        api.get.mockResolvedValue({ data: { report } });
+        useShiftStore().loaded = true;
+        mount();
+        await flush();
+        const button = byTestId('last-shift-report');
+        expect(button?.getAttribute('aria-keyshortcuts')).toBe('Alt+Z');
+        expect(press('KeyZ').defaultPrevented).toBe(true);
+        await flush();
+        expect(api.get).toHaveBeenCalledTimes(1);
+    });
+});
+
 describe('formatShiftDuration', () => {
     const t0 = Date.parse('2026-09-25T00:00:00.000Z');
     it('formats minutes and hours', () => {
