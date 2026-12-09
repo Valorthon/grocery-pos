@@ -128,6 +128,37 @@ afterEach(() => {
     vi.unstubAllGlobals();
 });
 
+function chartFigure() {
+    return document.querySelector<HTMLElement>('[data-testid="report-chart"]')!;
+}
+function chartText(name: string) {
+    return chartFigure()
+        .querySelector(`[data-chart="${name}"]`)
+        ?.textContent?.replace(/\s+/g, ' ')
+        .trim();
+}
+async function mountDays(from: string, to: string, days: [string, number][]) {
+    const base = response().rows[0];
+    const original = api.get.getMockImplementation()!;
+    api.get.mockImplementation((url, config) =>
+        url === '/reports/sales'
+            ? Promise.resolve({
+                  data: response({
+                      from,
+                      to,
+                      rows: days.map(([key, netSales]) => ({
+                          ...base,
+                          key,
+                          label: key,
+                          netSales,
+                      })),
+                  }),
+              })
+            : original(url, config),
+    );
+    await mount();
+}
+
 describe('event-date reports UI', () => {
     it('uses server timezone date, shows weighted quantity, margin and reconciliation', async () => {
         await mount();
@@ -162,9 +193,10 @@ describe('event-date reports UI', () => {
         ).toContain('· Day ·');
         expect(document.body.textContent).toContain('0.450 kg');
         expect(document.body.textContent).toContain('₱35.00');
+        // One day has no trend chart (#630).
         expect(
-            document.querySelector('svg[aria-label="Daily net sales trend"]'),
-        ).not.toBeNull();
+            document.querySelector('[data-testid="report-chart"]'),
+        ).toBeNull();
         await openMoreFilters();
         expect(document.body.textContent).toContain('Frozen (archived)');
     });
@@ -560,11 +592,90 @@ describe('event-date reports UI', () => {
             'No matching sales or reversal events',
         );
         expect(
-            document.querySelector('svg[aria-label="Daily net sales trend"]'),
+            document.querySelector('[data-testid="report-chart"]'),
         ).toBeNull();
         expect(
             document.querySelector('[data-testid="report-totals"]'),
         ).toBeNull();
+    });
+    it('labels the trend chart from the report range in HTML (#630)', async () => {
+        await mountDays('2026-11-01', '2026-11-07', [
+            ['2026-11-02', 5000],
+            ['2026-11-06', 12000],
+        ]);
+        const fig = chartFigure();
+        expect(chartText('from')).toBe('2026-11-01');
+        expect(chartText('to')).toBe('2026-11-07');
+        expect(chartText('last')).toContain('2026-11-06');
+        expect(chartText('last')).toContain('120.00');
+        expect(chartText('max')).toContain('120.00');
+        expect(chartText('min')).toBeUndefined();
+        // Labels live outside the scaled SVG.
+        expect(fig.querySelector('svg text')).toBeNull();
+        expect(fig.querySelector('svg')?.getAttribute('aria-label')).toContain(
+            '2026-11-01 to 2026-11-07',
+        );
+        expect(chartText('caption')).toContain('table below');
+        // Non-adjacent days sit at their date offsets (day 1 and 5 of 6).
+        const xs = [...fig.querySelectorAll('circle')].map((c) =>
+            Number(c.getAttribute('cx')),
+        );
+        expect(xs).toEqual([100, 500]);
+    });
+    it('labels the lowest value when a day nets negative (#630)', async () => {
+        await mountDays('2026-11-05', '2026-11-06', [
+            ['2026-11-05', 3000],
+            ['2026-11-06', -2000],
+        ]);
+        expect(chartText('min')).toContain('20.00');
+        expect(chartText('min')).toContain('₱0');
+        expect(chartText('max')).toContain('30.00');
+    });
+    it('hides the highest label on an all-zero report (#630)', async () => {
+        await mountDays('2026-11-05', '2026-11-06', [
+            ['2026-11-05', 0],
+            ['2026-11-06', 0],
+        ]);
+        expect(chartFigure()).not.toBeNull();
+        expect(chartText('max')).toBeUndefined();
+        expect(chartText('min')).toBeUndefined();
+    });
+    it('keeps the limits and non-VAT notice visible before a report loads; collapses only the event-date note (#630)', async () => {
+        const pending = deferred<{ data: SalesReport }>();
+        const original = api.get.getMockImplementation()!;
+        api.get.mockImplementation((url, config) =>
+            url === '/reports/sales' ? pending.promise : original(url, config),
+        );
+        await mount();
+        const shown = (testid: string) => {
+            const el = document.querySelector(`[data-testid="${testid}"]`);
+            return !!el && !el.closest('details:not([open])');
+        };
+        expect(shown('non-vat-notice')).toBe(true);
+        expect(shown('report-limits')).toBe(true);
+        expect(
+            document.querySelector('[data-testid="report-limits"]')
+                ?.textContent,
+        ).toContain('Weeks start Monday');
+        pending.resolve({ data: response() });
+        await flush();
+        expect(shown('non-vat-notice')).toBe(true);
+        const figures = document.querySelector(
+            '[data-testid="report-figures"]',
+        )!;
+        const notes = document.querySelector<HTMLDetailsElement>(
+            '[data-testid="report-notes"]',
+        )!;
+        expect(figures.className).toContain('grid-cols-2');
+        expect(notes.open).toBe(false);
+        expect(notes.querySelector('summary')?.textContent?.trim()).toBe(
+            'About these numbers',
+        );
+        expect(notes.textContent).toContain('Event-date reports');
+        expect(
+            figures.compareDocumentPosition(notes) &
+                Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
     });
     it('right-aligns every numeric column with tabular figures (#170)', async () => {
         await mount();

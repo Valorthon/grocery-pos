@@ -2,15 +2,18 @@
     <div
         class="relative bg-surface rounded-card border border-line overflow-hidden shadow-card"
     >
-        <div class="overflow-x-auto">
+        <div class="@container overflow-x-auto">
             <table class="w-full text-left border-collapse">
                 <caption
                     v-if="caption"
-                    class="px-5 py-3 text-left text-sm text-muted"
+                    class="py-3 text-left text-sm text-muted"
                 >
-                    {{
-                        caption
-                    }}
+                    <!-- Wraps at the scroller's width, not the wide table's (#630). -->
+                    <span
+                        data-testid="table-caption"
+                        class="sticky left-0 block max-w-[100cqw] px-5"
+                        >{{ caption }}</span
+                    >
                 </caption>
                 <thead>
                     <tr
