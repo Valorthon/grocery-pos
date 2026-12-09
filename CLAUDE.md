@@ -852,6 +852,10 @@ requestId}`. A 5xx never carries details or internals.
   change goes back to page 1, and `search()` (filter change, Enter, Search
   button, Clear Filters) goes to page 1 with a single load.
 - Text searches run on Enter, a Search button or clearing the box (×).
+  No search-as-you-type: the Catalogue dims its rows with "Tap Search or
+  press Enter to update the list." while the typed text differs from the
+  applied search (#635), and its empty state (shared `EmptyState`, as on
+  Expiring) offers Clear filters.
   Select and date filters apply on change. `BaseSelect`'s opt-in
   `allLabel` adds an "All" option that maps to `null`.
 - Filter bars (#215): `FilterBar` is one inline, wrapping row: the search

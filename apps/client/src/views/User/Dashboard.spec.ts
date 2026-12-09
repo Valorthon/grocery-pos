@@ -664,7 +664,7 @@ it('links the low-stock tile to the filtered inventory list for inventory roles'
     const link = document.querySelector<HTMLAnchorElement>(
         'a[href="/products?lowStock=true"]',
     );
-    expect(link?.textContent).toContain('Low Stock Items');
+    expect(link?.textContent).toContain('Low stock items');
     link!.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }));
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(router.currentRoute.value).toMatchObject({

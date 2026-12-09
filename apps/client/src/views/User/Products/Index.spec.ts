@@ -154,6 +154,42 @@ describe('product list FilterBar (#171, #215)', () => {
     });
 });
 
+describe('product list unsearched text (#635)', () => {
+    const pending = () =>
+        document.querySelector('[data-testid="search-pending-note"]');
+    it('dims the rows while the typed text is not searched yet', async () => {
+        await mount();
+        expect(pending()).toBeNull();
+        await type('Search name or barcode', 'milk');
+        expect(pending()?.textContent).toContain('Tap Search');
+        expect(
+            document.querySelector('[data-search-pending]')?.className,
+        ).toContain('opacity-50');
+        await click('Search');
+        expect(pending()).toBeNull();
+        expect(document.querySelector('[data-search-pending]')).toBeNull();
+    });
+
+    it('offers Clear filters in the empty state of a filtered list', async () => {
+        api.get.mockResolvedValue({
+            data: { data: [], totalItems: 0 },
+        });
+        await mount();
+        expect(
+            document.querySelector('[data-testid="empty-clear-filters"]'),
+        ).toBeNull();
+        await type('Search name or barcode', 'zzz');
+        await click('Search');
+        const clear = document.querySelector<HTMLButtonElement>(
+            '[data-testid="empty-clear-filters"]',
+        )!;
+        expect(document.body.textContent).toContain('No products found');
+        clear.click();
+        await new Promise((r) => setTimeout(r));
+        expect(field('Search name or barcode').value).toBe('');
+    });
+});
+
 describe('product list search (issue #20)', () => {
     it('searches from the Search button', async () => {
         await mount();

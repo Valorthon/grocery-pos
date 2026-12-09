@@ -252,6 +252,9 @@ describe('event-date reports UI', () => {
         )!;
         expect(link.getAttribute('href')).toBe('/shifts');
         expect(link.className).toContain('min-h-11');
+        // A text link, not a 3-line wrapped button on a phone (#635).
+        expect(link.className).toContain('underline');
+        expect(link.className).not.toContain('border');
         expect(link.textContent).toContain(
             'Review original Z-reads and late addenda',
         );

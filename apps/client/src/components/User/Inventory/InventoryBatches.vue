@@ -16,13 +16,14 @@
             expiry date. Expired batches cannot be sold. Reconciliation batches
             need review.
         </p>
-        <p
+        <EmptyState
             v-if="trackedProducts === 0"
-            class="text-sm text-muted"
             data-testid="no-expiry-tracking"
+            title="No products track expiry."
+            hint="Turn on Track expiry and batches in a product's details (at zero stock)."
         >
-            No products track expiry.
-        </p>
+            <template #icon><CalendarClock :size="24" /></template>
+        </EmptyState>
         <template v-else>
             <div class="flex flex-wrap items-end gap-3">
                 <BaseInput
@@ -146,15 +147,15 @@ import {
 import api from '@/axios';
 import { apiErrorText } from '@/utils/api-error';
 import BaseInput from '@/components/ui/BaseInput.vue';
+import EmptyState from '@/components/ui/EmptyState.vue';
 import BaseButton from '@/components/ui/BaseButton.vue';
 import BaseTable from '@/components/ui/BaseTable.vue';
 import RowActions from '@/components/ui/RowActions.vue';
 import type { RowAction } from '@/components/ui/row-actions';
-import EmptyState from '@/components/ui/EmptyState.vue';
 import ProductCell from '@/components/ui/ProductCell.vue';
 import StatusBadge from '@/components/ui/StatusBadge.vue';
 import type { TableHeader } from '@/components/ui/types';
-import { PackageSearch } from '@lucide/vue';
+import { CalendarClock, PackageSearch } from '@lucide/vue';
 import { useAuthStore } from '@/stores/auth';
 import { useAdjustmentPrefillStore } from '@/stores/adjustmentPrefill';
 import { useSettingsStore } from '@/stores/settings';

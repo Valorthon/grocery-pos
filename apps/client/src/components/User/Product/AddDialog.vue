@@ -38,7 +38,7 @@
             />
             <BaseInput
                 v-model="formData.name"
-                label="Product Name"
+                label="Product name"
                 :maxlength="STRING_LIMITS.PRODUCT_NAME"
                 :error="errors.name"
                 @blur="onNameBlur"

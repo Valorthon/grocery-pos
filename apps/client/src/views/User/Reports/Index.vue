@@ -351,7 +351,7 @@
                             <RouterLink
                                 :to="{ name: 'Shifts' }"
                                 data-testid="reconciliation-shifts"
-                                :class="[...buttonClass('outline'), 'min-h-11']"
+                                class="inline-flex min-h-11 items-center rounded-control text-sm font-semibold text-leaf-700 underline focus-ring"
                                 >Review original Z-reads and late
                                 addenda</RouterLink
                             >
@@ -393,7 +393,6 @@ import { apiErrorText } from '@/utils/api-error';
 import { formatCurrency } from '@/utils/currency';
 import { useSalesLookups } from '@/composables/useSalesLookups';
 import StatTile from '@/components/ui/StatTile.vue';
-import { buttonClass } from '@/components/ui/button-class';
 import { presetRange, type ReportPreset } from './presets';
 
 const {

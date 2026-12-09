@@ -63,7 +63,7 @@ async function open(item?: AddForm, scanned?: ScannedLine) {
 }
 
 async function searchAndPick(text: string) {
-    await type('Search Product', text);
+    await type('Search product', text);
     await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     await flush();
     await pickFirstMatch();
@@ -72,12 +72,12 @@ async function searchAndPick(text: string) {
 describe('Adjustments AddDialog (#17)', () => {
     it('rejects typed text that was never picked from the matches', async () => {
         await open();
-        await type('Search Product', 'bear');
+        await type('Search product', 'bear');
         await type('Change', '3');
         await type('Reason', 'recount');
         await click('Adjust');
         expect(added).toEqual([]);
-        expect(fieldError('Search Product')).toBe(
+        expect(fieldError('Search product')).toBe(
             'Pick a product from the matches',
         );
     });
@@ -98,7 +98,7 @@ describe('Adjustments AddDialog (#17)', () => {
     it('adds a picked product with its id, EAN and a negative change', async () => {
         const isOpen = await open();
         await searchAndPick('bear');
-        expect(field('Search Product').value).toBe(MILK.EAN);
+        expect(field('Search product').value).toBe(MILK.EAN);
         expect(document.body.textContent).toContain('Selected:');
         await type('Change', '-2');
         await type('Reason', ' expired ');
@@ -119,7 +119,7 @@ describe('Adjustments AddDialog (#17)', () => {
     it('drops the pick once the search text is edited', async () => {
         await open();
         await searchAndPick('bear');
-        await type('Search Product', 'bea');
+        await type('Search product', 'bea');
         await type('Change', '1');
         await type('Reason', 'recount');
         await click('Adjust');
@@ -144,10 +144,10 @@ describe('Adjustments AddDialog (#17)', () => {
     it('recovers from a failed search', async () => {
         api.get.mockRejectedValue(new Error('Network Error'));
         await open();
-        await type('Search Product', 'bear');
+        await type('Search product', 'bear');
         await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
         await flush();
-        expect(fieldError('Search Product')).toBe(
+        expect(fieldError('Search product')).toBe(
             'Could not search products. Try again.',
         );
         expect(document.body.querySelector('.animate-spin')).toBeNull();
@@ -161,24 +161,24 @@ describe('Adjustments AddDialog (#17)', () => {
 
     it('shows a correct pick made after a failed submit', async () => {
         await open();
-        await type('Search Product', 'bear');
+        await type('Search product', 'bear');
         await click('Adjust');
-        expect(fieldError('Search Product')).toBe(
+        expect(fieldError('Search product')).toBe(
             'Pick a product from the matches',
         );
         await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
         await flush();
         await pickFirstMatch();
-        expect(fieldError('Search Product')).toBe('');
+        expect(fieldError('Search product')).toBe('');
         expect(document.body.textContent).toContain('Selected:');
     });
 
     it('clears the stale error as soon as the search text is edited', async () => {
         await open();
-        await type('Search Product', 'bear');
+        await type('Search product', 'bear');
         await click('Adjust');
-        await type('Search Product', 'bear b');
-        expect(fieldError('Search Product')).toBe('');
+        await type('Search product', 'bear b');
+        expect(fieldError('Search product')).toBe('');
     });
 });
 

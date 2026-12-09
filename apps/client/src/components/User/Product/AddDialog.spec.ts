@@ -123,13 +123,13 @@ describe('Product AddDialog (#17)', () => {
         expect(field('Selling Price').getAttribute('inputmode')).toBe(
             'decimal',
         );
-        expect(field('Product Name').getAttribute('maxlength')).toBe('50');
+        expect(field('Product name').getAttribute('maxlength')).toBe('50');
     });
 
     it('rejects a blank price without checking the server', async () => {
         await open();
         await type('EAN / Barcode', VALID.EAN);
-        await type('Product Name', 'Pens');
+        await type('Product name', 'Pens');
         await click('Add to Draft');
         expect(fieldError('Selling Price')).toBe('This field is required');
         expect(
@@ -143,7 +143,7 @@ describe('Product AddDialog (#17)', () => {
     it('adds the price in centavos', async () => {
         await open();
         await type('EAN / Barcode', VALID.EAN);
-        await type('Product Name', 'Pens');
+        await type('Product name', 'Pens');
         await type('Selling Price', '19.99');
         await click('Add to Draft');
         expect(added).toEqual([
@@ -180,7 +180,7 @@ describe('Product AddDialog (#17)', () => {
 
         async function submit() {
             await type('EAN / Barcode', VALID.EAN);
-            await type('Product Name', 'Pens');
+            await type('Product name', 'Pens');
             await type('Selling Price', '20.00');
             await click('Add to Draft');
         }
@@ -189,14 +189,14 @@ describe('Product AddDialog (#17)', () => {
             await open();
             api.get.mockRejectedValue(duplicate(['name already exists']));
             await submit();
-            expect(fieldError('Product Name')).toBe(
+            expect(fieldError('Product name')).toBe(
                 'A product with this name already exists',
             );
             expect(toasts()).toEqual([]);
             expect(added).toEqual([]);
 
-            await type('Product Name', 'Pencils');
-            expect(fieldError('Product Name')).toBe('');
+            await type('Product name', 'Pencils');
+            expect(fieldError('Product name')).toBe('');
         });
 
         it('shows a taken barcode under EAN / Barcode too (#470)', async () => {
@@ -205,7 +205,7 @@ describe('Product AddDialog (#17)', () => {
                 duplicate(['EAN already exists', 'name already exists']),
             );
             await submit();
-            expect(fieldError('Product Name')).toBe(
+            expect(fieldError('Product name')).toBe(
                 'A product with this name already exists',
             );
             expect(fieldError('EAN / Barcode')).toBe(
@@ -216,7 +216,7 @@ describe('Product AddDialog (#17)', () => {
 
             await type('EAN / Barcode', '036000291452');
             expect(fieldError('EAN / Barcode')).toBe('');
-            expect(fieldError('Product Name')).toBe(
+            expect(fieldError('Product name')).toBe(
                 'A product with this name already exists',
             );
         });
@@ -225,7 +225,7 @@ describe('Product AddDialog (#17)', () => {
             await open();
             api.get.mockRejectedValue(duplicate(['something else']));
             await submit();
-            expect(fieldError('Product Name')).toBe('');
+            expect(fieldError('Product name')).toBe('');
             expect(fieldError('EAN / Barcode')).toBe('');
             expect(toasts()).toEqual(['something else']);
         });
@@ -233,24 +233,24 @@ describe('Product AddDialog (#17)', () => {
 
     it('checks the name characters on blur (#507)', async () => {
         await open();
-        await type('Product Name', 'QA 🍎 APPLE');
-        field('Product Name').dispatchEvent(new Event('blur'));
+        await type('Product name', 'QA 🍎 APPLE');
+        field('Product name').dispatchEvent(new Event('blur'));
         await flush();
-        expect(fieldError('Product Name')).toBe(
+        expect(fieldError('Product name')).toBe(
             "Use only letters, numbers, spaces and . , - & ' / ( ) %",
         );
-        await type('Product Name', 'Piña (1/2 kg)');
-        field('Product Name').dispatchEvent(new Event('blur'));
+        await type('Product name', 'Piña (1/2 kg)');
+        field('Product name').dispatchEvent(new Event('blur'));
         await flush();
-        expect(fieldError('Product Name')).toBe('');
-        await type('Product Name', 'Mama’s Best');
-        field('Product Name').dispatchEvent(new Event('blur'));
+        expect(fieldError('Product name')).toBe('');
+        await type('Product name', 'Mama’s Best');
+        field('Product name').dispatchEvent(new Event('blur'));
         await flush();
-        expect(fieldError('Product Name')).toBe('');
-        await type('Product Name', '');
-        field('Product Name').dispatchEvent(new Event('blur'));
+        expect(fieldError('Product name')).toBe('');
+        await type('Product name', '');
+        field('Product name').dispatchEvent(new Event('blur'));
         await flush();
-        expect(fieldError('Product Name')).toBe('');
+        expect(fieldError('Product name')).toBe('');
     });
 
     describe('a repeat of another draft (#478)', () => {
@@ -303,10 +303,10 @@ describe('Product AddDialog (#17)', () => {
         it('flags a repeated name as stored, and refuses Add', async () => {
             await open(undefined, DRAFTS);
             await type('EAN / Barcode', '036000291452');
-            await type('Product Name', '  milk ');
+            await type('Product name', '  milk ');
             await type('Selling Price', '10');
             await click('Add to Draft');
-            expect(fieldError('Product Name')).toBe(
+            expect(fieldError('Product name')).toBe(
                 'Another draft above already uses this name',
             );
             expect(added).toEqual([]);
@@ -319,7 +319,7 @@ describe('Product AddDialog (#17)', () => {
         it('refuses Add while the barcode repeats', async () => {
             await open(undefined, DRAFTS);
             await type('EAN / Barcode', '4006381333931');
-            await type('Product Name', 'Other');
+            await type('Product name', 'Other');
             await type('Selling Price', '10');
             await click('Add to Draft');
             expect(fieldError('EAN / Barcode')).toBe(
@@ -330,8 +330,8 @@ describe('Product AddDialog (#17)', () => {
 
         it('Edit that draft names the earlier draft and whether input is discarded', async () => {
             await open(undefined, DRAFTS);
-            await type('Product Name', 'pens');
-            blur('Product Name');
+            await type('Product name', 'pens');
+            blur('Product name');
             await flush();
             repeatButton('name')!.click();
             await flush();
@@ -354,10 +354,10 @@ describe('Product AddDialog (#17)', () => {
         it('never flags the draft being edited', async () => {
             await open(DRAFTS[0], DRAFTS, 'd1');
             blur('EAN / Barcode');
-            blur('Product Name');
+            blur('Product name');
             await click('Update Draft');
             expect(fieldError('EAN / Barcode')).toBe('');
-            expect(fieldError('Product Name')).toBe('');
+            expect(fieldError('Product name')).toBe('');
             expect(added).toHaveLength(1);
         });
 

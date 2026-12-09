@@ -78,20 +78,49 @@
             >
                 {{ deepLinkNote }}
             </p>
+            <p
+                v-if="searchPending"
+                class="px-5 py-2 text-sm text-muted"
+                data-testid="search-pending-note"
+                aria-live="polite"
+            >
+                Tap Search or press Enter to update the list.
+            </p>
             <BaseTable
                 v-model:page="page"
                 v-model:items-per-page="limit"
+                :class="{ 'opacity-50': searchPending }"
+                :data-search-pending="searchPending || undefined"
                 :headers="headers"
                 :items="serverItems"
                 :loading="loading"
                 :error="loadError"
                 row-click
                 :row-hint="rowHint"
-                empty-text="No products found"
                 :items-length="totalItems"
                 @click:row="openRow"
                 @retry="fetchCatalogue"
             >
+                <template #empty>
+                    <EmptyState
+                        title="No products found"
+                        :hint="
+                            filtersActive
+                                ? 'Try another search or clear the filters.'
+                                : undefined
+                        "
+                    >
+                        <template #icon><Inbox :size="24" /></template>
+                        <template v-if="filtersActive" #action>
+                            <BaseButton
+                                variant="outline"
+                                data-testid="empty-clear-filters"
+                                @click="resetFilters"
+                                >Clear filters</BaseButton
+                            >
+                        </template>
+                    </EmptyState>
+                </template>
                 <template #cell-name="{ item }"
                     ><ProductCell :name="item.name" :ean="item.EAN" /><span
                         v-if="item.isActive === false"
@@ -178,6 +207,8 @@ import type {
 import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import FilterBar from '@/components/ui/FilterBar.vue';
+import EmptyState from '@/components/ui/EmptyState.vue';
+import { Inbox } from '@lucide/vue';
 import api from '@/axios';
 import PageCard from '@/components/ui/PageCard.vue';
 import PageFrame from '@/components/ui/PageFrame.vue';
@@ -325,6 +356,13 @@ async function createPurchaseOrder() {
 const { page, limit, search } = useListPaging(() => fetchCatalogue(), 25);
 const totalItems = ref(0);
 const searchTerm = ref('');
+// Typed but not yet searched (#635): the rows still answer the last
+// search, so they are dimmed until Search/Enter (no search-as-you-type, #20).
+const searchPending = computed(
+    () =>
+        searchTerm.value.trim() !==
+        (applied.value.EAN || applied.value.name || ''),
+);
 // A scanned code searches barcodes; any other term, names.
 const searchEAN = ref('');
 const saving = ref(false);

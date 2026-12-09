@@ -132,7 +132,7 @@ describe('users save errors (issue #18)', () => {
     async function createUser() {
         api.get.mockResolvedValue({ data: USERS });
         await mount();
-        await click('Add User');
+        await click('Add user');
         await type('Username', 'bea');
         await type('Password', 'long-enough-1');
         await checkRole(Role.Seller, true);
@@ -154,7 +154,7 @@ describe('users save errors (issue #18)', () => {
         // The dialog stays open with what was typed.
         expect(
             [...document.querySelectorAll('h2')].map((h) => h.textContent),
-        ).toContain('Add User');
+        ).toContain('Add user');
     });
 
     it('shows the server message of a failed update', async () => {
@@ -185,7 +185,7 @@ describe('users save errors (issue #18)', () => {
         await createUser();
         const addTitle = () =>
             [...document.querySelectorAll('h2')].some(
-                (h) => h.textContent === 'Add User',
+                (h) => h.textContent === 'Add user',
             );
 
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
@@ -260,7 +260,7 @@ describe('user editor (issue #20)', () => {
     it('blocks a blank create and says why for each field', async () => {
         api.get.mockResolvedValue({ data: USERS });
         await mount();
-        await click('Add User');
+        await click('Add user');
         await type('Username', '   ');
 
         await click('Save');
@@ -277,7 +277,7 @@ describe('user editor (issue #20)', () => {
     it('blocks a short password', async () => {
         api.get.mockResolvedValue({ data: USERS });
         await mount();
-        await click('Add User');
+        await click('Add user');
         await type('Username', 'bea');
         await type('Password', 'short');
         await checkRole(Role.Seller, true);
@@ -291,12 +291,12 @@ describe('user editor (issue #20)', () => {
     it('opens Add User empty after a Cancel', async () => {
         api.get.mockResolvedValue({ data: USERS });
         await mount();
-        await click('Add User');
+        await click('Add user');
         await type('Username', 'bea');
         await click('Save');
         await click('Cancel');
 
-        await click('Add User');
+        await click('Add user');
 
         expect(field('Username').value).toBe('');
         expect(fieldError('Username')).toBe('');
@@ -307,9 +307,9 @@ describe('users search and create errors (issue #20 review)', () => {
     it('pages and retries with the last search, not unsearched text', async () => {
         api.get.mockResolvedValue({ data: { ...USERS, totalItems: 30 } });
         await mount();
-        await type('Search Name', 'Ana');
+        await type('Search name', 'Ana');
         await click('Search');
-        await type('Search Name', 'bob');
+        await type('Search name', 'bob');
         api.get.mockClear();
         api.get.mockRejectedValueOnce(
             httpError(500, { message: 'Internal server error' }),
@@ -329,9 +329,9 @@ describe('users search and create errors (issue #20 review)', () => {
         api.get.mockResolvedValue({ data: USERS });
         await mount();
         expect(
-            field('Search Name').form?.querySelector('button[type="submit"]'),
+            field('Search name').form?.querySelector('button[type="submit"]'),
         ).not.toBeNull();
-        await type('Search Name', 'Ana');
+        await type('Search name', 'Ana');
         await click('Search');
         api.get.mockClear();
 
@@ -350,7 +350,7 @@ describe('users search and create errors (issue #20 review)', () => {
     it('clears each Save error once its field is edited', async () => {
         api.get.mockResolvedValue({ data: USERS });
         await mount();
-        await click('Add User');
+        await click('Add user');
         await click('Save');
         const rolesError = () =>
             document.querySelector('[data-testid="create-roles-error"]');
@@ -373,7 +373,7 @@ describe('users search and create errors (issue #20 review)', () => {
         api.get.mockResolvedValue({ data: USERS });
         api.post.mockResolvedValueOnce({ data: {} });
         await mount();
-        await click('Add User');
+        await click('Add user');
         // The limit inside spaces: the API trims, so this is accepted.
         await type('Username', `  ${'a'.repeat(STRING_LIMITS.USERNAME)}  `);
         await type('Password', 'long-enough-1');
@@ -599,7 +599,7 @@ describe('renaming users (issue #106)', () => {
         ]);
     });
 
-    it('scrolls a tall Edit User body inside the dialog (#217)', async () => {
+    it('scrolls a tall Edit user body inside the dialog (#217)', async () => {
         api.get.mockResolvedValue({ data: ROWS });
         await mount();
         await editRow('ana');
@@ -617,7 +617,7 @@ describe('renaming users (issue #106)', () => {
         await answer('Cancel');
 
         expect(api.patch).not.toHaveBeenCalled();
-        expect(dialogTitles()).toContain('Edit User');
+        expect(dialogTitles()).toContain('Edit user');
         expect(field('Username').value).toBe('bea');
     });
 
@@ -699,7 +699,7 @@ describe('renaming users (issue #106)', () => {
 
         expect(fieldError('Username')).toBe('This username is already taken');
         expect(useUIStore().toasts).toEqual([]);
-        expect(dialogTitles()).toContain('Edit User');
+        expect(dialogTitles()).toContain('Edit user');
 
         await type('Username', 'bea');
         expect(fieldError('Username')).toBe('');
@@ -942,7 +942,7 @@ describe('manager PIN entry point (#34)', () => {
             new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
         );
         await flush();
-        expect(document.body.textContent).toContain('Edit User');
+        expect(document.body.textContent).toContain('Edit user');
     });
     it('does not offer manager PIN management to a user manager', async () => {
         useAuthStore().user = {
@@ -1031,7 +1031,7 @@ describe('role cards (#297)', () => {
         api.get.mockResolvedValue({ data: USERS });
         api.post.mockResolvedValueOnce({ data: {} });
         await mount();
-        await click('Add User');
+        await click('Add user');
 
         expect(cards()).toEqual([...ASSIGNABLE_ROLES]);
         for (const role of ASSIGNABLE_ROLES) {
@@ -1078,7 +1078,7 @@ describe('role cards (#297)', () => {
         useAuthStore().user = { username: 'boss', roles: [Role.UserManager] };
         api.get.mockResolvedValue({ data: USERS });
         await mount();
-        await click('Add User');
+        await click('Add user');
 
         expect(cards()).toEqual([Role.Seller, Role.Adjuster, Role.Restocker]);
     });
@@ -1199,7 +1199,7 @@ describe('step-up re-auth (#310)', () => {
             .mockRejectedValueOnce(reauthRequired())
             .mockResolvedValue({ data: undefined });
         await mount();
-        await click('Add User');
+        await click('Add user');
         await type('Username', 'bea');
         await type('Password', 'long-enough-1');
         await checkRole(Role.Seller, true);
@@ -1229,7 +1229,7 @@ describe('step-up re-auth (#310)', () => {
         ]);
     });
 
-    it('Edit User with a guarded change prompts, then succeeds', async () => {
+    it('Edit user with a guarded change prompts, then succeeds', async () => {
         api.get.mockResolvedValue({ data: USERS });
         api.patch
             .mockRejectedValueOnce(reauthRequired())
