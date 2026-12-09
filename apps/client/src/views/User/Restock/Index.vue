@@ -160,7 +160,7 @@ const deepLinkNote = computed(() =>
 );
 // Defensive: the route already needs RESTOCKER/ADMIN (see the helper).
 const uiStore = useUIStore();
-const { page, limit, search } = useListPaging(() => fetchRestock());
+const { page, limit, search } = useListPaging(() => fetchRestock(), 10);
 const totalItems = ref(0);
 const serverItems = ref<RestockListRow[]>([]);
 

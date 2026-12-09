@@ -440,4 +440,12 @@ describe('admin app bar logo touch size (#626)', () => {
         expect(logo).toMatch(/\bmin-h-11\b/);
         expect(logo).toMatch(/\bmin-w-11\b/);
     });
+
+    it('hides the logo below 340px so the bar fits large text (#631)', () => {
+        const bar = sources['/src/components/User/Navigation/UserAppbar.vue'];
+        const logo = /<button\b[^>]*data-testid="admin-appbar-logo"[^>]*>/.exec(
+            bar,
+        )?.[0];
+        expect(logo).toContain('max-[340px]:hidden');
+    });
 });

@@ -293,7 +293,7 @@ import {
 } from '@/composables/useListFetch';
 import { apiErrorMessages, isDuplicateName } from '@/utils/api-error';
 
-const { page, limit, search } = useListPaging(() => fetchUsers());
+const { page, limit, search } = useListPaging(() => fetchUsers(), 10);
 const totalItems = ref(0);
 const searchName = ref('');
 // What the list was last searched for: paging and Retry reuse it.

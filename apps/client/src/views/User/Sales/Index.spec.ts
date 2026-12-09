@@ -979,7 +979,7 @@ describe('sales-history applied filters and receipt identity', () => {
         expect(salesParams()).toMatchObject({ paymentType: 'CASH' });
         button('Clear Filters').click();
         await flush();
-        expect(salesParams()).toEqual({ page: 1, limit: 5 });
+        expect(salesParams()).toEqual({ page: 1, limit: 10 });
     });
     it('a date preset loads page 1 once with the server today; an edit makes it Custom; Clear resets it (#215)', async () => {
         serve(CASH_SALE, []);
@@ -1010,7 +1010,7 @@ describe('sales-history applied filters and receipt identity', () => {
         expect(count()).toBe(before + 1);
         expect(salesParams()).toEqual({
             page: 1,
-            limit: 5,
+            limit: 10,
             dateFrom: '2026-11-10',
             dateTo: '2026-11-10',
         });
@@ -1023,7 +1023,7 @@ describe('sales-history applied filters and receipt identity', () => {
 
         button('Clear Filters')!.click();
         await flush();
-        expect(salesParams()).toEqual({ page: 1, limit: 5 });
+        expect(salesParams()).toEqual({ page: 1, limit: 10 });
         expect(preset.value).not.toBe('Custom');
         expect(button('Clear Filters')?.disabled).toBe(true);
     });
@@ -1203,6 +1203,9 @@ describe('sale details receipt (#218)', () => {
         const actions = byTestId('sale-reverse-actions')!;
         for (const b of actions.querySelectorAll('button'))
             expect(b.className).toContain('text-danger');
+        // Phones (#631): Void/Refund side by side, Close is the header ×.
+        expect(actions.className).toContain('grid-cols-2');
+        expect(byTestId('sale-close')?.className).toContain('max-sm:hidden');
         expect(byTestId('sale-view-summary')?.className).toContain(
             'sm:ml-auto',
         );
@@ -1501,6 +1504,31 @@ describe('sale details receipt (#218)', () => {
         await flush();
         expect(byTestId('sale-void')).toBeNull();
         expect(document.activeElement).toBe(byTestId('sale-close'));
+    });
+
+    it('Back skips the Close hidden on phones (#631)', async () => {
+        await openSale(CASH_SALE, [openShift(OTHER_SHIFT, 'ben')]);
+        byTestId('sale-void')!.click();
+        await flush();
+        useOfflineStore().connected = false;
+        await flush();
+        const proto = HTMLElement.prototype as Partial<HTMLElement>;
+        const original = proto.checkVisibility;
+        proto.checkVisibility = function (this: HTMLElement) {
+            return this.dataset.testid !== 'sale-close';
+        };
+        try {
+            byTestId('reversal-back')!.click();
+            await flush();
+        } finally {
+            if (original) proto.checkVisibility = original;
+            else delete proto.checkVisibility;
+        }
+        const summary = byTestId('sale-view-summary') as HTMLButtonElement;
+        const expected = summary.disabled
+            ? document.querySelector('[data-modal-close]')
+            : summary;
+        expect(document.activeElement).toBe(expected);
     });
 
     /** `/shifts` answers held until the test resolves them, in call order. */

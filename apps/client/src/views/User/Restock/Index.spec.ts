@@ -155,7 +155,7 @@ describe('restock history errors (issue #18)', () => {
             });
         });
         await mount();
-        expect(document.body.textContent).toContain('Page 1 / 6');
+        expect(document.body.textContent).toContain('Page 1 / 3');
 
         fail = true;
         await click('Next');
@@ -192,7 +192,7 @@ describe('restock history filters and paging (issue #20)', () => {
         { _id: 'u2', name: 'sam' },
     ];
 
-    function serve(totalItems = 30) {
+    function serve(totalItems = 60) {
         api.get.mockImplementation((url: string) =>
             Promise.resolve({
                 data:
@@ -261,7 +261,7 @@ describe('restock history filters and paging (issue #20)', () => {
         await click('Next');
         await click('Next');
         await click('Next');
-        expect(listCalls().slice(-1)[0]).toMatchObject({ page: 4, limit: 5 });
+        expect(listCalls().slice(-1)[0]).toMatchObject({ page: 4, limit: 10 });
         api.get.mockClear();
 
         await choose(pageSize(), '50');

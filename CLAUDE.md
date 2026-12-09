@@ -737,7 +737,7 @@ requestId}`. A 5xx never carries details or internals.
   `useListFetch` (BaseTable `error`/`@retry`), and only the latest load
   writes.
 - While any modal is open (`anyModalOpen`) the toast stack sits at the top,
-  centred (top-right stays), clear of dialog footers; the toast × is 44px;
+  centred (top-right stays top-right from `sm`), clear of dialog footers; the toast × is 44px;
   the router's "no access" notice is an info toast (#423).
 - Error toasts stay until dismissed (`role=alert`); success/info close by
   themselves. The stack is capped at 5 and cleared when the session changes.
@@ -866,7 +866,7 @@ requestId}`. A 5xx never carries details or internals.
   "Showing receipts for PO-…" (owner-default assumption, reversible).
   Purchase orders and Users have no Clear button. In the labelled row each
   slotted input or select stops at `max-w-64` (16rem) and the search box is
-  uncapped; a `SegmentedFilter` (`data-segmented`) is exempt and wraps
+  uncapped; a `SegmentedFilter` (`data-segmented`) is exempt and wraps from `sm`; below `sm` its chips stay on one sideways-scrolling row (#631)
   (#261). Purchase orders filter status with `SegmentedFilter` chips (All ·
   Draft · Sent · Partially received · Received · Cancelled, labels from
   `STATUS_LABELS`, "All" is `''` and sends no status) inside the card,
@@ -1160,7 +1160,7 @@ requestId}`. A 5xx never carries details or internals.
   stops (#558): − and + are `tabindex="-1"` (still 44px, clickable), and
   ↑/↓ in a field move to the previous/next denomination field (#647, no
   wrap, value selected); counting is typed or − / +.
-- Toasts (#85): top-right in the admin layout; bottom-center in the seller
+- Toasts (#85): top-right in the admin layout from `sm`, bottom-centre below it (#631); bottom-center in the seller
   layout (`uiStore.toastPlacement`, set by `SellerLayout`). On the
   register (`uiStore.registerToast`, set by `Sell.vue`;
   `components/toast-placement.ts`) they sit at the bottom, centred on the

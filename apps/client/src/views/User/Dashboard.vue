@@ -156,6 +156,12 @@
                 >
                     <template #cell-cashier="{ item }">
                         <span class="font-medium">{{ item.cashier }}</span>
+                        <!-- Phones (#631): the hidden Date under the cashier. -->
+                        <span
+                            class="block text-xs text-muted sm:hidden"
+                            data-testid="recent-sale-meta"
+                            >{{ item.createdAt }}</span
+                        >
                     </template>
                     <template #cell-amount="{ item }">
                         <span class="font-display num font-semibold">{{
@@ -163,20 +169,25 @@
                         }}</span>
                     </template>
                     <template #cell-paymentType="{ item }">
-                        <Badge
-                            :color="
-                                item.paymentType === PaymentType.CASH
-                                    ? 'success'
-                                    : 'info'
-                            "
-                            >{{ item.paymentType }}</Badge
+                        <!-- Stacked and left-aligned on phones (#631). -->
+                        <div
+                            class="flex flex-col items-start gap-1 sm:flex-row sm:items-center"
+                            data-testid="recent-sale-badges"
                         >
-                        <StatusBadge
-                            :status="item.status"
-                            :map="SALE_STATUS"
-                            class="ml-1"
-                            data-testid="recent-sale-status"
-                        />
+                            <Badge
+                                :color="
+                                    item.paymentType === PaymentType.CASH
+                                        ? 'success'
+                                        : 'info'
+                                "
+                                >{{ item.paymentType }}</Badge
+                            >
+                            <StatusBadge
+                                :status="item.status"
+                                :map="SALE_STATUS"
+                                data-testid="recent-sale-status"
+                            />
+                        </div>
                     </template>
                     <template #cell-createdAt="{ item }">
                         <span class="text-xs text-muted">{{
@@ -547,7 +558,7 @@ const saleHeaders: TableHeader[] = [
     { key: 'cashier', title: 'Cashier' },
     { key: 'amount', title: 'Amount', align: 'right', help: SALE_HELP.amount },
     { key: 'paymentType', title: 'Payment', help: SALE_HELP.payment },
-    { key: 'createdAt', title: 'Date' },
+    { key: 'createdAt', title: 'Date', hideBelow: 'sm' },
 ];
 
 const saleRows = computed(() =>

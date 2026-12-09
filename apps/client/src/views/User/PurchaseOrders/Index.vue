@@ -100,12 +100,12 @@
                             class="block text-xs text-muted sm:hidden"
                             data-testid="row-meta"
                             >{{ supplierLabel(item) }} ·
-                            {{ formatDate(item.createdAt) }} ·
+                            {{ formatStoreDateTimeShort(item.createdAt) }} ·
                             {{ formatCurrency(item.expectedTotal) }}</span
                         >
                     </template>
                     <template #cell-createdAt="{ item }">
-                        {{ formatDate(item.createdAt) }}
+                        {{ formatStoreDateTime(item.createdAt) }}
                     </template>
                     <template #cell-supplier="{ item }">
                         {{ supplierLabel(item) }}
@@ -697,7 +697,10 @@ import { poLinesTable } from '@/components/User/PurchaseOrder/lines-table';
 import type { Breadcrumb } from '@/components/ui/page-primitives';
 import { META_ITEM } from '@/components/User/details-meta';
 import { useAuthStore } from '@/stores/auth';
-import { formatStoreDateTime } from '@/utils/datetime';
+import {
+    formatStoreDateTime,
+    formatStoreDateTimeShort,
+} from '@/utils/datetime';
 import { canOpenRoute, type RouteAccessMeta } from '@/router/access';
 import SupplierSelect from '@/components/User/Supplier/SupplierSelect.vue';
 import { zeroCostRequest } from '@/components/User/Restock/validation';
@@ -859,9 +862,6 @@ function supplierLabel(po: PurchaseOrderView) {
     return po.supplier.isActive
         ? po.supplier.name
         : `${po.supplier.name} (archived)`;
-}
-function formatDate(value: string) {
-    return new Date(value).toLocaleString();
 }
 function decimalUnit(unit?: UnitOfMeasure) {
     return quantityScale(unit) === 1000;
