@@ -140,6 +140,41 @@ if (-not $expected.ContainsKey('node/node.exe') -or
 # A fresh folder under Program Files: only administrators and SYSTEM can
 # write there, so nothing can change between verification and execution.
 $programDir = Join-Path $env:ProgramFiles 'Valorthon\GroceryPOS'
+
+# Removes a run folder (#622). Windows PowerShell 5.1's Remove-Item -Recurse
+# fails on read-only files and while node.exe's handles are still closing,
+# so clear the attributes, retry, then fall back to rd. Never throws.
+function Remove-RunFolder([string]$path) {
+    for ($try = 0; $try -lt 5 -and (Test-Path -LiteralPath $path); $try++) {
+        if ($try -gt 0) { Start-Sleep -Seconds 1 }
+        try {
+            # Never follow a reparse point out of the folder.
+            if ((Get-Item -LiteralPath $path -Force).Attributes -band [System.IO.FileAttributes]::ReparsePoint) { return }
+            Get-ChildItem -LiteralPath $path -Recurse -Force -Attributes !ReparsePoint -ErrorAction SilentlyContinue |
+                Where-Object { -not $_.PSIsContainer -and $_.IsReadOnly } |
+                ForEach-Object { $_.IsReadOnly = $false }
+            Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction Stop
+        } catch {
+            & cmd.exe /d /c rd /s /q "`"$path`"" 2>$null | Out-Null
+        }
+    }
+}
+
+# Every installer-run-* folder this script made: its own, and stale ones
+# an earlier run could not remove. Runs after this run's node has exited.
+function Remove-StaleRunFolders {
+    if (-not (Test-Path -LiteralPath $programDir)) { return }
+    foreach ($old in Get-ChildItem -LiteralPath $programDir -Directory -Force -Filter 'installer-run-*' -ErrorAction SilentlyContinue) {
+        if ($old.Name -match '^installer-run-[0-9a-f]{32}$') { Remove-RunFolder $old.FullName }
+    }
+}
+
+# One installer run at a time (#622): another run's cleanup would delete
+# this run's folder. Held until the process exits.
+$installerMutex = New-Object System.Threading.Mutex($false, 'Global\GroceryPOS-Installer')
+try { $owned = $installerMutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $owned = $true }
+if (-not $owned) { Stop-Refused 'another Grocery POS installer is running. Wait for it to finish, then try again.' }
+
 $run = Join-Path $programDir ('installer-run-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $run -Force | Out-Null
 $code = 1
@@ -221,7 +256,13 @@ try {
     Write-Host ('Refused: ' + $_.Exception.Message.Substring(8))
     $code = 3
 } finally {
-    Remove-Item -LiteralPath $run -Recurse -Force -ErrorAction SilentlyContinue
+    # This script runs from the bundle, never from $run, so nothing it
+    # executes lives in the folder being removed.
+    Remove-RunFolder $run
+    Remove-StaleRunFolders
+    if (Test-Path -LiteralPath $run) {
+        Write-Host "Note: could not remove $run; the next installer run removes it."
+    }
 }
 if ($Mode -eq 'uninstall' -and (Test-Path -LiteralPath $programDir) -and
     -not (Get-ChildItem -LiteralPath $programDir -Force)) {
