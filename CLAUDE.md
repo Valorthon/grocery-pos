@@ -646,7 +646,8 @@ requestId}`. A 5xx never carries details or internals.
   transaction (`revokeAllForUser(s)` take its `session`), so it never
   commits without them. Refresh rotation is one transaction too: deleting
   the old token conflicts with a revocation or logout, so no new token
-  survives either. Re-auth locks the verified credential like login.
+  survives either. Exception: a logout sent with an already rotated
+  refresh cookie finds no session and ends nothing. Re-auth locks the verified credential like login.
 - An ADMIN's reset of another user's password is temporary (#361, owner
   decision 2026-11-14): it sets `mustChangePassword`, so that user gets
   the same restriction and required change dialog at next login as the
