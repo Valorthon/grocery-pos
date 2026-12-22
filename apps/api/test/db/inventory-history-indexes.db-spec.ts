@@ -141,7 +141,7 @@ for (const [model, actor, route] of [
                 const page = cursorExplain(
                     await collection
                         .find(filter)
-                        .sort({ createdAt: -1 })
+                        .sort({ createdAt: -1, _id: -1 })
                         .limit(5)
                         .explain('executionStats'),
                 );

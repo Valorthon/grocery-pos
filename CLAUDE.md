@@ -219,7 +219,7 @@ Rules:
   the API still requires one).
 - Suppliers rows' ⋯ menu has View orders (`/purchase-orders?supplier=`)
   and View receipts (`/restocks?supplier=`, `RestockListQuery.supplier`,
-  index `{supplier, createdAt}`), each with a deep-link note ("Showing
+  index `{supplier, createdAt, _id}`), each with a deep-link note ("Showing
   orders/receipts from <supplier>", the name from the loaded rows, else
   looked up via `GET /suppliers`); Receipts' Clear Filters clears it, and
   on Purchase orders the "All" chip does (re-picked too), in one load. Both
@@ -899,6 +899,9 @@ requestId}`. A 5xx never carries details or internals.
 - Paged lists use `useListPaging`: a page change loads once, a page-size
   change goes back to page 1, and `search()` (filter change, Enter, Search
   button, Clear Filters) goes to page 1 with a single load.
+- Every paged API list sorts on a total order: a unique last key, usually
+  `_id` in the direction of the date (#695), else paging repeats and skips
+  rows with equal keys. Receipt and adjustment indexes end in it too.
 - Text searches run on Enter, a Search button or clearing the box (×).
   No search-as-you-type: the Catalogue dims its rows with "Tap Search or
   press Enter to update the list." while the typed text differs from the

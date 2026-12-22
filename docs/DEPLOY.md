@@ -324,6 +324,7 @@ commit against the target `DATABASE_URL`. See the README's
 [Deploy notes](../README.md#deploy-notes-operator):
 
 - dropping the old `shift_1` sales index (#16);
+- dropping the old receipt and adjustment history indexes (#695);
 - `pnpm migrate:decode-entities` (#15), with the API stopped.
 
 ## MongoDB
