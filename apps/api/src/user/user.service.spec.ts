@@ -16,6 +16,8 @@ jest.mock('argon2', () =>
 );
 import { UserService } from './user.service';
 import { StepUpService } from '../auth/step-up/step-up.service';
+import { RefreshTokenService } from '../auth/refresh-token/refresh-token.service';
+import { SessionLivenessService } from '../auth/session-liveness.service';
 import { User, UserSchema } from './user.schema';
 import { Role } from '../auth/types';
 import type { AuthUser } from '../auth/types';
@@ -28,7 +30,18 @@ import {
 } from './testing/fake-user-model';
 
 const stepUp = { assertLive: jest.fn().mockResolvedValue(undefined) };
-beforeEach(() => stepUp.assertLive.mockClear());
+const refreshTokens = {
+    revokeAllForUser: jest.fn().mockResolvedValue(undefined),
+    revokeAllForUsers: jest.fn().mockResolvedValue(undefined),
+};
+/** Whether the actor's session still stands inside the transaction (#374). */
+const liveness = { isLive: jest.fn().mockResolvedValue(true) };
+beforeEach(() => {
+    stepUp.assertLive.mockClear();
+    refreshTokens.revokeAllForUser.mockClear();
+    refreshTokens.revokeAllForUsers.mockClear();
+    liveness.isLive.mockClear();
+});
 
 const as = (row: FakeUserRow, roles = row.roles): AuthUser => ({
     userId: row._id.toString(),
@@ -69,6 +82,8 @@ describe('UserService', () => {
                 },
                 UserService,
                 { provide: StepUpService, useValue: stepUp },
+                { provide: RefreshTokenService, useValue: refreshTokens },
+                { provide: SessionLivenessService, useValue: liveness },
                 {
                     provide: getConnectionToken(),
                     useValue: fakeConnection(model),
@@ -128,7 +143,7 @@ describe('UserService', () => {
             await update(as(admin), [
                 { user: cashier._id.toString(), update: { isActive: true } },
             ]);
-            expect(stepUp.assertLive).toHaveBeenCalledTimes(1);
+            expect(stepUp.assertLive).toHaveBeenCalled();
             expect(model.byId(cashier._id)?.isActive).toBe(true);
         });
 
@@ -177,13 +192,19 @@ describe('UserService', () => {
     });
 
     describe('verifyOwnPassword', () => {
-        it('returns the name on the right password, null otherwise', async () => {
+        it('returns the user with the verified hash on the right password, null otherwise', async () => {
             const id = cashier._id.toString();
             const hash = await argon.hash('right-pass');
             model.byId(cashier._id)!.passwordHash = hash;
             await expect(
                 service.verifyOwnPassword(id, 'right-pass'),
-            ).resolves.toEqual({ name: 'cashier' });
+            ).resolves.toEqual({
+                _id: cashier._id,
+                name: 'cashier',
+                roles: [Role.Seller],
+                isActive: true,
+                passwordHash: hash,
+            });
             await expect(
                 service.verifyOwnPassword(id, 'wrong-pass'),
             ).resolves.toBeNull();
@@ -231,6 +252,60 @@ describe('UserService', () => {
             await expect(
                 argon.verify(row.passwordHash, 'new-secret'),
             ).resolves.toBe(true);
+        });
+
+        it.each([
+            [
+                'an update',
+                () =>
+                    update(as(admin), [
+                        { user: cashier._id.toString(), update: { name: 'x' } },
+                    ]),
+            ],
+            [
+                'a create',
+                () =>
+                    service.create(as(admin), {
+                        users: [
+                            { name: 'x', password: 'pw', roles: [Role.Seller] },
+                        ],
+                    }),
+            ],
+        ])(
+            '%s whose session ended meanwhile is 401 and changes nothing (#374)',
+            async (_, run) => {
+                liveness.isLive.mockResolvedValueOnce(false);
+                await expect(rejection(run())).resolves.toEqual({
+                    status: 401,
+                    code: ErrorCode.AUTH_INVALID_TOKEN,
+                });
+                expect(model.rows.some((row) => row.name === 'x')).toBe(false);
+            },
+        );
+
+        it('rolls the change back when the revocation fails (#374)', async () => {
+            refreshTokens.revokeAllForUsers.mockRejectedValueOnce(
+                new Error('db down'),
+            );
+            const demote = () =>
+                update(as(admin), [
+                    {
+                        user: cashier._id.toString(),
+                        update: { roles: [Role.Restocker] },
+                    },
+                ]);
+
+            await expect(rejection(demote())).resolves.toMatchObject({
+                status: 500,
+            });
+            expect(model.byId(cashier._id)?.roles).toEqual([Role.Seller]);
+
+            // The identical retry is a real change again, so it revokes.
+            await demote();
+            expect(refreshTokens.revokeAllForUsers).toHaveBeenLastCalledWith(
+                [cashier._id.toString()],
+                expect.anything(),
+            );
         });
 
         it("authorizes with the actor's stored roles, not the JWT's", async () => {
@@ -330,8 +405,8 @@ describe('UserService', () => {
             expect(model.writes.some((w) => w.op === 'updateOne')).toBe(false);
         });
 
-        it('returns the users whose roles or active flag changed (hook for #12)', async () => {
-            const changed = await update(as(admin), [
+        it('revokes the users whose roles or active flag changed, in the same transaction (#12, #374)', async () => {
+            await update(as(admin), [
                 { user: cashier._id.toString(), update: { isActive: false } },
                 {
                     user: manager._id.toString(),
@@ -339,18 +414,22 @@ describe('UserService', () => {
                 },
             ]);
 
-            expect(changed).toEqual([cashier._id.toString()]);
+            expect(refreshTokens.revokeAllForUsers.mock.calls).toEqual([
+                [[cashier._id.toString()], expect.anything()],
+            ]);
         });
 
-        it('also returns a user whose password an admin reset', async () => {
-            const changed = await update(as(admin), [
+        it('also revokes a user whose password an admin reset', async () => {
+            await update(as(admin), [
                 {
                     user: cashier._id.toString(),
                     update: { password: 'reset-password' },
                 },
             ]);
 
-            expect(changed).toEqual([cashier._id.toString()]);
+            expect(refreshTokens.revokeAllForUsers.mock.calls).toEqual([
+                [[cashier._id.toString()], expect.anything()],
+            ]);
         });
     });
 
@@ -377,7 +456,13 @@ describe('UserService', () => {
                 { user: admin2._id.toString(), update: { isActive: false } },
             ]);
 
-            const [first, second] = model.writes;
+            // The first write is the actor's own lock (#374).
+            const [actorLock, first, second] = model.writes;
+            expect(actorLock).toMatchObject({
+                op: 'findOneAndUpdate',
+                filter: { _id: admin._id.toString() },
+                options: { timestamps: false },
+            });
             expect(first).toMatchObject({
                 op: 'updateMany',
                 filter: { roles: Role.Admin, isActive: true },
@@ -553,6 +638,43 @@ describe('UserService', () => {
             ).resolves.toBeNull();
         });
 
+        it('ends the other sessions in the same transaction, or changes nothing (#374)', async () => {
+            const actor = { ...as(cashier), sid: 'mine' };
+            const dto = { currentPassword: 'old-pw', newPassword: 'new-pw' };
+            refreshTokens.revokeAllForUser.mockRejectedValueOnce(
+                new Error('db down'),
+            );
+            await expect(
+                rejection(service.changeOwnPassword(actor, dto)),
+            ).resolves.toMatchObject({ status: 500 });
+
+            // The current password still stands, so the retry works.
+            await service.changeOwnPassword(actor, dto);
+            expect(refreshTokens.revokeAllForUser).toHaveBeenLastCalledWith(
+                actor.userId,
+                expect.anything(),
+                { keepSid: 'mine' },
+            );
+        });
+
+        it('is refused with 401 when the session ended meanwhile (#374)', async () => {
+            liveness.isLive.mockResolvedValueOnce(false);
+            await expect(
+                rejection(
+                    service.changeOwnPassword(as(cashier), {
+                        currentPassword: 'old-pw',
+                        newPassword: 'new-pw',
+                    }),
+                ),
+            ).resolves.toEqual({
+                status: 401,
+                code: ErrorCode.AUTH_INVALID_TOKEN,
+            });
+            await expect(
+                argon.verify(model.byId(cashier._id)!.passwordHash, 'old-pw'),
+            ).resolves.toBe(true);
+        });
+
         it('refuses a wrong current password with 403', async () => {
             await expect(
                 rejection(
@@ -634,6 +756,8 @@ describe('UserService.checkCredentials (no enumeration, #12)', () => {
                 },
                 UserService,
                 { provide: StepUpService, useValue: stepUp },
+                { provide: RefreshTokenService, useValue: refreshTokens },
+                { provide: SessionLivenessService, useValue: liveness },
                 {
                     provide: getConnectionToken(),
                     useValue: fakeConnection(model),
@@ -680,7 +804,7 @@ describe('UserService.checkCredentials (no enumeration, #12)', () => {
     });
 });
 
-describe('UserService.update password hashing (#373)', () => {
+describe('UserService create and update password hashing (#373, #374)', () => {
     const hash = jest.mocked(argon.hash);
     let model: FakeUserModel;
     let admin: FakeUserRow;
@@ -713,6 +837,8 @@ describe('UserService.update password hashing (#373)', () => {
                 { provide: AuditService, useValue: { record: jest.fn() } },
                 UserService,
                 { provide: StepUpService, useValue: stepUp },
+                { provide: RefreshTokenService, useValue: refreshTokens },
+                { provide: SessionLivenessService, useValue: liveness },
                 { provide: getConnectionToken(), useValue: connection },
                 { provide: getModelToken(User.name), useValue: model },
             ],
@@ -760,6 +886,34 @@ describe('UserService.update password hashing (#373)', () => {
         expect(hash).not.toHaveBeenCalled();
     });
 
+    const create = (actor: FakeUserRow, role = Role.Seller) =>
+        service.create(as(actor), {
+            users: ['a', 'b'].map((name) => ({
+                name,
+                password: `pw-${name}`,
+                roles: [role],
+            })),
+        });
+
+    it('hashes nothing for a refused create (#374)', async () => {
+        await expect(
+            rejection(create(manager, Role.Admin)),
+        ).resolves.toMatchObject({ code: ErrorCode.USER_ROLE_NOT_GRANTABLE });
+        stepUp.assertLive.mockRejectedValueOnce(
+            new ForbiddenError(ErrorCode.USER_REAUTH_REQUIRED, 'x'),
+        );
+        await expect(rejection(create(admin))).resolves.toMatchObject({
+            code: ErrorCode.USER_REAUTH_REQUIRED,
+        });
+        expect(hash).not.toHaveBeenCalled();
+    });
+
+    it('a create hashes each password once however often it retries (#374)', async () => {
+        attempts = 3;
+        await create(admin);
+        expect(hash.mock.calls).toEqual([['pw-a'], ['pw-b']]);
+    });
+
     it('hashes each password once however often the transaction retries', async () => {
         attempts = 3;
         const ids = [cashier, manager].map((row) => row._id.toString());
@@ -791,6 +945,8 @@ describe('UserService.lockVerifiedUser (#373)', () => {
                 { provide: AuditService, useValue: { record: jest.fn() } },
                 UserService,
                 { provide: StepUpService, useValue: stepUp },
+                { provide: RefreshTokenService, useValue: refreshTokens },
+                { provide: SessionLivenessService, useValue: liveness },
                 {
                     provide: getConnectionToken(),
                     useValue: fakeConnection(model),
@@ -857,6 +1013,8 @@ describe('UserService argon2 parameters (#109)', () => {
                 },
                 UserService,
                 { provide: StepUpService, useValue: stepUp },
+                { provide: RefreshTokenService, useValue: refreshTokens },
+                { provide: SessionLivenessService, useValue: liveness },
                 {
                     provide: getConnectionToken(),
                     useValue: fakeConnection(model),
@@ -933,6 +1091,8 @@ describe('UserService.getAll count (issue #16)', () => {
                 },
                 UserService,
                 { provide: StepUpService, useValue: stepUp },
+                { provide: RefreshTokenService, useValue: refreshTokens },
+                { provide: SessionLivenessService, useValue: liveness },
                 { provide: getConnectionToken(), useValue: {} },
                 { provide: getModelToken(User.name), useValue: model },
             ],

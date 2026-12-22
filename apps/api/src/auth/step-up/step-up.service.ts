@@ -47,7 +47,9 @@ export class StepUpService {
     /**
      * Refuses with 403 `USER_REAUTH_REQUIRED` unless the actor's session
      * still exists (a live refresh token of that family) and holds a live
-     * step-up. Read in `session`, so the change commits only with both.
+     * step-up. Read in `session`, which must also write the actor's row:
+     * revocation and logout write it too, so the change commits only with
+     * both still in place (#374).
      */
     async assertLive(actor: AuthUser, session: ClientSession): Promise<void> {
         const { sid } = actor;
@@ -69,13 +71,19 @@ export class StepUpService {
     }
 
     /** Whether the session `sid` of `userId` still has a refresh token. */
-    async sessionExists(userId: string, sid: string): Promise<boolean> {
+    async sessionExists(
+        userId: string,
+        sid: string,
+        session?: ClientSession,
+    ): Promise<boolean> {
         if (!Types.ObjectId.isValid(sid)) return false;
-        const live = await this.tokens.exists({
-            user: new Types.ObjectId(userId),
-            family: new Types.ObjectId(sid),
-            expiry: { $gt: new Date() },
-        });
+        const live = await this.tokens
+            .exists({
+                user: new Types.ObjectId(userId),
+                family: new Types.ObjectId(sid),
+                expiry: { $gt: new Date() },
+            })
+            .session(session ?? null);
         return live !== null;
     }
 }

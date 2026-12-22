@@ -163,7 +163,7 @@ describe('Users (e2e)', () => {
                 { provide: getModelToken(User.name), useValue: model },
                 {
                     provide: getConnectionToken(),
-                    useValue: fakeConnection(model),
+                    useValue: fakeConnection(model, tokens, stepUps),
                 },
                 {
                     provide: TypedConfigService,

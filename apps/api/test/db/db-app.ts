@@ -22,7 +22,7 @@ import { getConnectionToken, getModelToken } from '@nestjs/mongoose';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import cookieParser from 'cookie-parser';
-import mongoose, { Connection, Model, Types } from 'mongoose';
+import mongoose, { ClientSession, Connection, Model, Types } from 'mongoose';
 import {
     gtinCheckDigit,
     PaymentType,
@@ -196,15 +196,19 @@ export async function bootDbApp(
 
 /** See the file comment: production checks, minus the suite's shortcuts. */
 class SuiteSessionLiveness extends SessionLivenessService {
-    override async isLive(payload: JWTPayload): Promise<boolean> {
+    override async isLive(
+        payload: JWTPayload,
+        session?: ClientSession,
+    ): Promise<boolean> {
         const row = await this.users
             .findById(payload.userId)
             .select('isActive')
+            .session(session ?? null)
             .lean<{ isActive?: boolean }>();
         if (!row) return true;
         if (row.isActive === false) return false;
         if (payload.sid === payload.userId) return true;
-        return super.isLive(payload);
+        return super.isLive(payload, session);
     }
 }
 

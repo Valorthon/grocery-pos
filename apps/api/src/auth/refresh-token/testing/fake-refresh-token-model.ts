@@ -4,7 +4,7 @@
  * (tsconfig.build.json).
  *
  * Covers exactly what RefreshTokenService calls: `create([doc])`,
- * `findById(id).populate().lean()`, `deleteOne(filter)` and
+ * `findById(id).populate().session().lean()`, `deleteOne(filter)` and
  * `deleteMany(filter)`, with the filters it builds (`_id`, `user`, `user:
  * {$in}`, `family: {$ne}`). `populate('user')` resolves through `users`,
  * returning `null` for an id it does not know, as Mongoose does for a
@@ -28,13 +28,7 @@ export interface TokenOwner {
     isActive: boolean;
 }
 
-type Method =
-    | 'create'
-    | 'findById'
-    | 'deleteOne'
-    | 'deleteMany'
-    | 'exists'
-    | 'findOneAndDelete';
+type Method = 'create' | 'findById' | 'deleteOne' | 'deleteMany' | 'exists';
 type Filter = Record<string, unknown>;
 
 const HOUR_MS = 3_600_000;
@@ -79,6 +73,15 @@ export class FakeRefreshTokenModel {
             );
         }
         return Promise.resolve().then(run);
+    }
+
+    /** For `fakeConnection`: puts the tokens back as they are now. */
+    snapshot(): () => void {
+        const saved = [...this.rows];
+        return () => {
+            this.rows.clear();
+            for (const [id, row] of saved) this.rows.set(id, row);
+        };
     }
 
     addUser(user: TokenOwner): TokenOwner {
@@ -133,7 +136,16 @@ export class FakeRefreshTokenModel {
                 : null;
         };
         return {
-            populate: () => ({ lean: () => this.settle('findById', run) }),
+            lean: () =>
+                this.settle(
+                    'findById',
+                    () => this.rows.get(String(id)) ?? null,
+                ),
+            populate: () => ({
+                session: () => ({
+                    lean: () => this.settle('findById', run),
+                }),
+            }),
         };
     });
 
@@ -167,15 +179,4 @@ export class FakeRefreshTokenModel {
         const query = this.settle('exists', run);
         return Object.assign(query, { session: () => query });
     });
-
-    findOneAndDelete = jest.fn((filter: Filter) => ({
-        lean: () =>
-            this.settle('findOneAndDelete', () => {
-                const hit = [...this.rows.values()].find((row) =>
-                    matches(row, filter),
-                );
-                if (hit) this.rows.delete(hit._id.toString());
-                return hit ?? null;
-            }),
-    }));
 }

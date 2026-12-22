@@ -114,6 +114,14 @@ export class FakeUserModel {
         return this.rows.find((row) => row._id.equals(id));
     }
 
+    /** For `fakeConnection`: puts the rows back as they are now. */
+    snapshot(): () => void {
+        const saved = this.rows.map(clone);
+        return () => {
+            this.rows = saved;
+        };
+    }
+
     find(filter: Filter): FakeQuery<FakeUserRow[]> {
         return new FakeQuery(() =>
             this.rows.filter((row) => matches(row, filter)).map(clone),
@@ -140,7 +148,8 @@ export class FakeUserModel {
     updateOne(
         filter: Filter,
         update: {
-            $set: Record<string, unknown>;
+            $set?: Record<string, unknown>;
+            $inc?: Record<string, number>;
             $unset?: Record<string, unknown>;
         },
         options: Record<string, unknown> = {},
@@ -148,8 +157,11 @@ export class FakeUserModel {
         this.writes.push({ op: 'updateOne', filter, update, options });
         const row = this.rows.find((r) => matches(r, filter));
         if (!row) return Promise.resolve({ matchedCount: 0 });
-        if (options.runValidators) this.validate(update.$set);
+        if (options.runValidators) this.validate(update.$set ?? {});
         Object.assign(row, update.$set);
+        const counters = row as unknown as Record<string, number>;
+        for (const [key, by] of Object.entries(update.$inc ?? {}))
+            counters[key] = (counters[key] ?? 0) + by;
         for (const key of Object.keys(update.$unset ?? {}))
             delete (row as unknown as Record<string, unknown>)[key];
         return Promise.resolve({ matchedCount: 1 });
@@ -216,21 +228,21 @@ export class FakeUserModel {
 }
 
 /**
- * Connection whose transactions run one at a time and restore the rows when
- * the callback throws.
+ * Connection whose transactions run one at a time and restore the rows of
+ * every given model when the callback throws.
  */
-export function fakeConnection(model: FakeUserModel) {
+export function fakeConnection(...models: { snapshot(): () => void }[]) {
     let queue: Promise<unknown> = Promise.resolve();
 
     const startSession = () =>
         Promise.resolve({
             withTransaction: (fn: (s: ClientSession) => Promise<unknown>) => {
                 const run = queue.then(async () => {
-                    const snapshot = model.rows.map(clone);
+                    const restores = models.map((model) => model.snapshot());
                     try {
                         return await fn({} as ClientSession);
                     } catch (err) {
-                        model.rows = snapshot;
+                        for (const restore of restores) restore();
                         throw err;
                     }
                 });
