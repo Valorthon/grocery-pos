@@ -679,6 +679,55 @@ export class InventoryService {
     }
 
     /**
+     * Takes one line of an uploaded offline sale out of stock (#37) and
+     * returns whether stock was short. Unlike `sell`, the goods and the cash
+     * have already changed hands, so there is no `$gte` guard: stock may go
+     * negative (`offlineShortfall` marks the known deficit) and a missing
+     * row is created. A tracked product's quantity goes to an undated
+     * reconciliation batch instead of a guessed lot. `cashier` becomes the
+     * row's `updatedBy`. The caller posts the ledger once the sale exists.
+     */
+    async takeOfflineLine(
+        {
+            product,
+            quantity,
+            tracksExpiry,
+        }: { product: string; quantity: number; tracksExpiry: boolean },
+        cashier: Types.ObjectId,
+        session: ClientSession,
+    ): Promise<boolean> {
+        const current = await this.model
+            .findOne({ product })
+            .session(session)
+            .lean();
+        const stock = current?.stock ?? 0;
+        if (
+            !Number.isSafeInteger(stock) ||
+            !Number.isSafeInteger(stock - quantity)
+        )
+            throw new InternalError('Invalid inventory quantity');
+        const short = stock < quantity;
+        await this.model.updateOne(
+            { product },
+            {
+                $inc: { stock: -quantity },
+                $set: {
+                    updatedBy: cashier,
+                    ...(short ? { offlineShortfall: true } : {}),
+                },
+            },
+            { session, upsert: true },
+        );
+        if (tracksExpiry)
+            await this.batches.reconcileOffline(
+                new Types.ObjectId(product),
+                quantity,
+                session,
+            );
+        return short;
+    }
+
+    /**
      * Reads current stock for the given products inside the session, keyed
      * by product id. Rows whose product no longer exists are left out.
      */
