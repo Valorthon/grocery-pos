@@ -430,18 +430,38 @@ describe('Auth session flow (e2e)', () => {
                 ErrorCode.AUTH_TOKEN_EXPIRED,
             ));
 
-        it('reused (already rotated) token', async () => {
+        it('reused token, once the one that replaced it was rotated too', async () => {
             const refreshId = model.seed(SELLER);
             const first = await call('POST', '/auth/refresh', [
                 refreshCookie(refreshId),
             ]);
             expect(first.status).toBe(201);
+            const second = await call('POST', '/auth/refresh', [
+                `refresh=${setCookies(first).refresh}`,
+            ]);
+            expect(second.status).toBe(201);
 
             await expectRejected(
                 [refreshCookie(refreshId)],
                 ErrorCode.AUTH_INVALID_TOKEN,
             );
         });
+    });
+
+    it('repeats a refresh whose answer was lost with the same cookies (#708)', async () => {
+        const refreshId = model.seed(SELLER);
+        const lost = await call('POST', '/auth/refresh', [
+            refreshCookie(refreshId),
+        ]);
+        const again = await call('POST', '/auth/refresh', [
+            refreshCookie(refreshId),
+        ]);
+
+        expect(again.status).toBe(201);
+        expect(setCookies(again).refresh).toBe(setCookies(lost).refresh);
+        expect(model.tokensOf(SELLER)).toHaveLength(1);
+        const { jwt } = setCookies(again);
+        expect((await call('GET', '/probe', [`jwt=${jwt}`])).status).toBe(200);
     });
 
     it('keeps the session when refresh fails for a non-auth reason', async () => {
