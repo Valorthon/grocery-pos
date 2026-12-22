@@ -97,6 +97,22 @@ describe('RowActions (#172)', () => {
         expect(menu()!.style.bottom).not.toBe('');
         expect(menu()!.style.top).toBe('');
     });
+    it.each([
+        [200, ''],
+        [2000, `${window.innerHeight - 144 - 16}px`],
+    ])('a %ipx menu is capped to the room there is', async (height, max) => {
+        mount(['milk'], () => [{ label: 'Edit', onSelect: vi.fn() }]);
+        vi.spyOn(trigger('milk'), 'getBoundingClientRect').mockReturnValue(
+            DOMRect.fromRect({ x: 100, y: 100, width: 44, height: 44 }),
+        );
+        vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(
+            height,
+        );
+        trigger('milk').click();
+        await flush();
+        expect(menu()!.style.maxHeight).toBe(max);
+        expect(menu()!.style.overflowY).toBe(max && 'auto');
+    });
     it('aligns to the trigger right edge, kept 8px inside the viewport (#298)', async () => {
         mount(['milk'], () => [{ label: 'Edit', onSelect: vi.fn() }]);
         vi.spyOn(trigger('milk'), 'getBoundingClientRect').mockReturnValue(

@@ -46,14 +46,21 @@ export function useStickyFocus(
          * (#26).
          */
         holdsFocus?: (el: Element | null) => boolean;
+        /**
+         * An open menu's item that a typed key leaves for the target, so
+         * a scan never presses it (#702).
+         */
+        leaveOnTyping?: (el: Element) => boolean;
     } = {},
 ) {
-    function refocus() {
+    function refocus(typing = false) {
         const el = target();
         if (!el || anyModalOpen.value) return;
         if (el instanceof HTMLInputElement && el.disabled) return;
-        if (!canTakeFocusFrom(document.activeElement)) return;
-        if (options.holdsFocus?.(document.activeElement)) return;
+        const active = document.activeElement;
+        const leaves = typing && !!active && options.leaveOnTyping?.(active);
+        if (!leaves && !canTakeFocusFrom(active)) return;
+        if (options.holdsFocus?.(active)) return;
         el.focus({ preventScroll: true });
     }
 
@@ -70,13 +77,13 @@ export function useStickyFocus(
         if (event.defaultPrevented || anyModalOpen.value) return;
         if (event.ctrlKey || event.altKey || event.metaKey) return;
         if (event.key.length !== 1 || event.key === ' ') return;
-        refocus();
+        refocus(true);
     }
 
     watch(
         anyModalOpen,
         (open) => {
-            if (!open) void nextTick(refocus);
+            if (!open) void nextTick(() => refocus());
         },
         { flush: 'post' },
     );

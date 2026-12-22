@@ -5097,6 +5097,147 @@ describe('Sell Alt + letter shortcuts (#556)', () => {
             ).toContain('hidden sm:inline-flex');
         }
     });
+
+    describe("the phone's Actions menu (#702)", () => {
+        const ITEMS = [
+            ['park-ticket', 'Park Ticket', 'Alt+P'],
+            ['parked-tickets', 'Parked (0)', 'Alt+R'],
+            ['cash-in', '+ Cash In', 'Alt+I'],
+            ['cash-drop', '- Cash Drop', 'Alt+O'],
+            ['end-shift', 'End Shift', 'Alt+S'],
+        ];
+        let media: ReturnType<typeof stubMatchMedia>;
+        beforeEach(() => {
+            media = stubMatchMedia(false);
+        });
+        afterEach(() => media.restore());
+
+        const el = (testid: string) =>
+            document.querySelector<HTMLButtonElement>(
+                `[data-testid="${testid}"]`,
+            );
+        const menu = () => document.querySelector('[role="menu"]');
+        /** The closing panel itself fades out for a moment. */
+        const isOpen = () =>
+            el('register-actions')?.getAttribute('aria-expanded') === 'true';
+        /** A tap: the click a pointer makes (`detail` 1). */
+        async function tapOpen() {
+            const button = el('register-actions')!;
+            await vi.advanceTimersByTimeAsync(10);
+            button.focus();
+            button.dispatchEvent(
+                new MouseEvent('click', { bubbles: true, detail: 1 }),
+            );
+            await flush();
+        }
+
+        it('holds every action, in order, with its name and key', async () => {
+            openShift();
+            withTicket();
+            mount();
+            expect(el('register-actions')!.textContent?.trim()).toBe('Actions');
+            expect(el('parked-count')!.textContent?.trim()).toBe('Parked (0)');
+            expect(el('end-shift')).toBeNull();
+            await tapOpen();
+            const items = [
+                ...menu()!.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+            ];
+            expect(
+                items.map((i) => [
+                    i.dataset.testid,
+                    i.textContent?.trim(),
+                    i.getAttribute('aria-keyshortcuts'),
+                ]),
+            ).toEqual(ITEMS);
+            for (const item of items)
+                expect(item.className).toContain('min-h-11');
+
+            // From sm up they are the same buttons again, and no menu.
+            media.set(true);
+            await flush();
+            expect(menu()).toBeNull();
+            expect(el('register-actions')).toBeNull();
+            for (const [testid, label, key] of ITEMS)
+                expect(el(testid)!.textContent?.trim()).toBe(`${label}${key}`);
+        });
+
+        it('keeps the disabled rules and hides the shift actions without a shift', async () => {
+            mount();
+            await tapOpen();
+            expect(el('park-ticket')!.disabled).toBe(true);
+            expect(el('parked-tickets')!.disabled).toBe(false);
+            expect(el('cash-in')).toBeNull();
+            expect(el('cash-drop')).toBeNull();
+            expect(el('end-shift')).toBeNull();
+        });
+
+        it('stays open after the tap that opened it; the next tap gives the focus to the scan box', async () => {
+            openShift();
+            mount();
+            await tapOpen();
+            expect(isOpen()).toBe(true);
+            expect(document.activeElement).toBe(el('register-actions'));
+            await tapOpen();
+            expect(isOpen()).toBe(false);
+            expect(document.activeElement).toBe(input());
+        });
+
+        it('Escape closes only the menu', async () => {
+            openShift();
+            mount();
+            await tapOpen();
+            await press('Escape');
+            expect(isOpen()).toBe(false);
+            expect(document.activeElement).toBe(el('register-actions'));
+        });
+
+        it('an item runs its action; the dialog closed, the scan box has the focus', async () => {
+            openShift();
+            withTicket();
+            mount();
+            const shift = useShiftStore();
+            await tapOpen();
+            await clickButton(el('cash-drop')!);
+            expect(isOpen()).toBe(false);
+            expect(shift.drawerAction).toBe(DrawerMovementType.CASH_DROP);
+            await tapOpen();
+            await clickButton(el('end-shift')!);
+            expect(shift.shiftOutOpen).toBe(true);
+            await tapOpen();
+            await clickButton(el('park-ticket')!);
+            expect(dialog('Label or customer note')).not.toBeNull();
+            await press('Escape');
+            expect(anyModalOpen.value).toBe(false);
+            expect(document.activeElement).toBe(input());
+        });
+
+        it('the Alt keys work with the menu open, and close it', async () => {
+            openShift();
+            withTicket();
+            mount();
+            await tapOpen();
+            await alt('R');
+            expect(isOpen()).toBe(false);
+            expect(anyModalOpen.value).toBe(true);
+        });
+
+        it.each(['button', 'item'])(
+            'a scanned digit leaves the open menu for the scan box (focus on the %s)',
+            async (where) => {
+                openShift();
+                withTicket();
+                mount();
+                await tapOpen();
+                if (where === 'item') await press('ArrowUp');
+                expect(document.activeElement).toBe(
+                    el(where === 'item' ? 'end-shift' : 'register-actions'),
+                );
+                await press('4');
+                expect(document.activeElement).toBe(input());
+                expect(isOpen()).toBe(false);
+            },
+        );
+    });
 });
 
 describe('Sell matches dialog (#572)', () => {

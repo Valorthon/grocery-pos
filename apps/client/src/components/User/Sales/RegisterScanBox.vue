@@ -1,5 +1,5 @@
 <template>
-    <form class="mt-3" @submit.prevent="onSubmit">
+    <form class="mt-2 sm:mt-3" @submit.prevent="onSubmit">
         <div class="relative flex-1">
             <div
                 class="absolute left-3.5 top-1/2 -translate-y-1/2 flex items-center gap-1.5 text-leaf-600 pointer-events-none"
@@ -64,7 +64,7 @@
     <div role="status" aria-live="polite" data-testid="scan-status">
         <div
             v-if="noMatch"
-            class="mt-2.5 p-2.5 rounded-card flex items-start gap-2 text-sm bg-info-bg border border-info-border text-info-fg"
+            class="mt-1.5 p-2 sm:mt-2.5 sm:p-2.5 rounded-card flex items-start gap-2 text-sm bg-info-bg border border-info-border text-info-fg"
             data-testid="no-match"
         >
             <SearchX class="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
@@ -77,14 +77,14 @@
         </div>
         <div
             v-if="scanFeedback?.type === 'success'"
-            class="mt-2.5 p-2.5 rounded-card flex items-center gap-2 text-sm font-bold bg-success-bg border border-success-border text-success-fg"
+            class="mt-1.5 p-2 sm:mt-2.5 sm:p-2.5 rounded-card flex items-center gap-2 text-sm font-bold bg-success-bg border border-success-border text-success-fg"
         >
             <CheckCircle2 class="w-4 h-4 shrink-0" aria-hidden="true" />
             <span>{{ scanFeedback.message }}</span>
         </div>
         <div
             v-if="stockWarning"
-            class="mt-2.5 p-2.5 rounded-card flex items-center gap-2 text-sm font-bold bg-warning-bg border border-warning-border text-warning-fg"
+            class="mt-1.5 p-2 sm:mt-2.5 sm:p-2.5 rounded-card flex items-center gap-2 text-sm font-bold bg-warning-bg border border-warning-border text-warning-fg"
             data-testid="stock-warning"
         >
             <TriangleAlert class="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -94,7 +94,7 @@
     <div role="alert" aria-live="assertive" data-testid="scan-alert">
         <div
             v-if="scanFeedback?.type === 'error'"
-            class="mt-2.5 p-2.5 rounded-card flex items-center gap-2 text-sm font-bold bg-danger-bg border border-danger-border text-danger-fg"
+            class="mt-1.5 p-2 sm:mt-2.5 sm:p-2.5 rounded-card flex items-center gap-2 text-sm font-bold bg-danger-bg border border-danger-border text-danger-fg"
         >
             <AlertCircle class="w-4 h-4 shrink-0" aria-hidden="true" />
             <span>{{ scanFeedback.message }}</span>

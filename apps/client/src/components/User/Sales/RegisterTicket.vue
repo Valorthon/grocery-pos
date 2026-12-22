@@ -1,13 +1,13 @@
 <template>
     <div
-        class="flex-1 overflow-y-auto p-4 sm:p-6 bg-paper flex flex-col justify-between"
+        class="flex-1 overflow-y-auto p-2 sm:p-6 bg-paper flex flex-col justify-between"
     >
         <div
             data-testid="ticket-section"
             class="bg-surface rounded-card border border-line shadow-card overflow-hidden flex flex-col h-full focus-within:ring-2 focus-within:ring-leaf-400"
         >
             <div
-                class="px-5 py-3 border-b border-line flex items-center justify-between gap-3"
+                class="px-5 py-1 sm:py-3 border-b border-line flex items-center justify-between gap-3"
             >
                 <div class="flex items-center gap-2">
                     <ShoppingBag
@@ -153,7 +153,7 @@
                                     ? 'true'
                                     : undefined
                             "
-                            class="transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-leaf-500 max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto_auto] max-sm:gap-x-3 max-sm:gap-y-1 max-sm:px-5 max-sm:py-2"
+                            class="transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-leaf-500 max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto_auto] max-sm:gap-x-3 max-sm:gap-y-1 max-sm:px-5 max-sm:py-1.5"
                             :class="
                                 /*
                                  * The selected line (#164): a leaf tint and
@@ -381,7 +381,7 @@
                 <div
                     v-if="undo"
                     data-testid="undo-bar"
-                    class="m-3 p-3 rounded-card bg-ink text-white flex items-center justify-between gap-3 text-sm font-semibold"
+                    class="m-2 p-1.5 pl-3 sm:m-3 sm:p-3 rounded-card bg-ink text-white flex items-center justify-between gap-3 text-sm font-semibold"
                 >
                     <span
                         >Removed
