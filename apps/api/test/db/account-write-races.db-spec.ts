@@ -77,6 +77,11 @@ const cookiesOf = (res: Response) =>
         .map((line) => line.split(';')[0])
         .join('; ');
 
+const refreshOf = (res: Response) =>
+    cookiesOf(res)
+        .split('; ')
+        .find((cookie) => cookie.startsWith('refresh='));
+
 async function login(name: string): Promise<string> {
     const res = await send('', 'POST', '/auth/login', {
         username: name,
@@ -612,14 +617,213 @@ describe('a change and its revocation stand or fall together', () => {
         expect(await countOf('RefreshToken', who)).toBe(0);
     });
 
-    it('two refreshes of one token: one wins, one session is left', async () => {
+    it('two refreshes of one token: the same new token, one session is left (#708)', async () => {
         const who = await account(Role.Seller);
-        const results = await Promise.all([
-            send(who.cookie, 'POST', '/auth/refresh'),
-            send(who.cookie, 'POST', '/auth/refresh'),
-        ]);
-        expect(results.map((res) => res.status).sort()).toEqual([201, 401]);
+        const gate = barrier();
+        const tokens = db.app.get(RefreshTokenService);
+        const original = tokens.create.bind(tokens);
+        jest.spyOn(tokens, 'create').mockImplementationOnce(async (...args) => {
+            gate.entered();
+            await gate.released;
+            return original(...args);
+        });
+        const first = send(who.cookie, 'POST', '/auth/refresh');
+        await gate.reached;
+        // The second one also tries to rotate, and is made to wait.
+        const deletes = jest.spyOn(db.model('RefreshToken'), 'deleteOne');
+        let second: Promise<Response>;
+        try {
+            ({ pending: second } = await expectBlocked(deletes, () =>
+                send(who.cookie, 'POST', '/auth/refresh'),
+            ));
+        } finally {
+            gate.resume();
+        }
+        const [a, b] = await Promise.all([first, second]);
+        expect([a.status, b.status]).toEqual([201, 201]);
+        expect(refreshOf(b)).toBe(refreshOf(a));
         expect(await countOf('RefreshToken', who)).toBe(1);
+        for (const res of [a, b])
+            expect(
+                (await send(cookiesOf(res), 'GET', '/users/profile')).status,
+            ).toBe(200);
+    });
+
+    it('many refreshes of one token at once leave one token (#708)', async () => {
+        const who = await account(Role.Seller);
+        const results = await Promise.all(
+            Array.from({ length: 8 }, () =>
+                send(who.cookie, 'POST', '/auth/refresh'),
+            ),
+        );
+        expect(results.map((res) => res.status)).toEqual(Array(8).fill(201));
+        expect(new Set(results.map(refreshOf)).size).toBe(1);
+        expect(await countOf('RefreshToken', who)).toBe(1);
+    });
+});
+
+describe('a refresh whose answer was lost is sent again (#708)', () => {
+    interface TokenRow {
+        _id: Types.ObjectId;
+        family: Types.ObjectId;
+        expiry: Date;
+        previousUntil?: Date;
+    }
+    const rowsOf = (who: Account) =>
+        db
+            .model<TokenRow>('RefreshToken')
+            .find({ user: new Types.ObjectId(who.id) })
+            .lean<TokenRow[]>();
+    const refresh = (cookie: string) => send(cookie, 'POST', '/auth/refresh');
+
+    /** An account whose browser never saw the answer of its refresh. */
+    async function lostAnswer(...roles: Role[]) {
+        const who = await account(...roles);
+        const [before] = await rowsOf(who);
+        const lost = await refresh(who.cookie);
+        expect(lost.status).toBe(201);
+        return { who, before, lost };
+    }
+
+    it('gets the same session and end, then rotates as usual', async () => {
+        const { who, before, lost } = await lostAnswer(Role.Seller);
+        const [successor] = await rowsOf(who);
+        const again = await refresh(who.cookie);
+        expect(again.status).toBe(201);
+        expect(refreshOf(again)).toBe(refreshOf(lost));
+        expect(await rowsOf(who)).toEqual([successor]);
+        expect(successor.family).toEqual(before.family);
+        expect(successor.expiry).toEqual(before.expiry);
+        expect(
+            (await send(cookiesOf(again), 'GET', '/users/profile')).status,
+        ).toBe(200);
+
+        const next = await refresh(cookiesOf(again));
+        expect(next.status).toBe(201);
+        const [rotated, ...rest] = await rowsOf(who);
+        expect(rest).toEqual([]);
+        expect(rotated._id).not.toEqual(successor._id);
+        expect(rotated.family).toEqual(before.family);
+        expect(rotated.expiry).toEqual(before.expiry);
+        // The first token is used up now, and says so without harm.
+        const spent = await refresh(who.cookie);
+        expect(spent.status).toBe(401);
+        expect(cookiesOf(spent)).toBe('');
+        expect(await rowsOf(who)).toEqual([rotated]);
+    });
+
+    it('is refused after the grace', async () => {
+        const { who } = await lostAnswer(Role.Seller);
+        await db
+            .model('RefreshToken')
+            .updateOne(
+                { user: new Types.ObjectId(who.id) },
+                { previousUntil: new Date(Date.now() - 1) },
+            );
+        const late = await refresh(who.cookie);
+        expect(late.status).toBe(401);
+        expect(cookiesOf(late)).toBe('');
+    });
+
+    it.each(ENDINGS)('%s before it: 401, no token left', async (_, end) => {
+        const { who, lost } = await lostAnswer(Role.Admin);
+        // `who` still holds the old cookie: the logout is sent with it.
+        expect((await end(who)).ok).toBe(true);
+        expect(await countOf('RefreshToken', who)).toBe(0);
+        expect((await refresh(who.cookie)).status).toBe(401);
+        expect((await refresh(cookiesOf(lost))).status).toBe(401);
+        expect(
+            (await send(cookiesOf(lost), 'GET', '/users/profile')).status,
+        ).toBe(401);
+    });
+
+    it.each(ENDINGS)(
+        '%s while it is being answered: the answer is worth nothing',
+        async (_, end) => {
+            const { who } = await lostAnswer(Role.Admin);
+            const gate = barrier();
+            const tokens = db.app.get(RefreshTokenService);
+            const original = tokens.rotate.bind(tokens);
+            jest.spyOn(tokens, 'rotate').mockImplementationOnce(async (id) => {
+                try {
+                    return await original(id);
+                } finally {
+                    gate.entered();
+                    await gate.released;
+                }
+            });
+            const repeating = refresh(who.cookie);
+            await gate.reached;
+            try {
+                expect((await end(who)).ok).toBe(true);
+            } finally {
+                gate.resume();
+            }
+            const repeated = await repeating;
+            expect(repeated.status).toBe(201);
+            const cookie = cookiesOf(repeated);
+            expect((await send(cookie, 'GET', '/users/profile')).status).toBe(
+                401,
+            );
+            expect((await refresh(cookie)).status).toBe(401);
+            expect((await refresh(who.cookie)).status).toBe(401);
+            expect(await countOf('RefreshToken', who)).toBe(0);
+        },
+    );
+
+    it('during a revocation not committed yet: its answer dies with the commit', async () => {
+        const { who } = await lostAnswer(Role.Seller);
+        const gate = barrier();
+        const tokens = db.app.get(RefreshTokenService);
+        const original = tokens.revokeAllForUsers.bind(tokens);
+        jest.spyOn(tokens, 'revokeAllForUsers').mockImplementationOnce(
+            async (...args) => {
+                await original(...args);
+                gate.entered();
+                await gate.released;
+            },
+        );
+        const revoking = patch(owner, who, { isActive: false });
+        await gate.reached;
+        let cookie: string;
+        try {
+            // Not committed yet, so the repeat still sees the session…
+            cookie = cookiesOf(await refresh(who.cookie));
+        } finally {
+            gate.resume();
+        }
+        expect((await revoking).status).toBe(200);
+        // …and its answer dies with it: reading it held nothing up.
+        expect((await refresh(cookie)).status).toBe(401);
+        expect((await refresh(who.cookie)).status).toBe(401);
+        expect(await countOf('RefreshToken', who)).toBe(0);
+    });
+
+    it('an own password change ends the grace but keeps the session', async () => {
+        const { who, lost } = await lostAnswer(Role.Seller);
+        expect((await changeOwn(cookiesOf(lost))).status).toBe(200);
+        expect((await refresh(who.cookie)).status).toBe(401);
+        expect((await refresh(cookiesOf(lost))).status).toBe(201);
+    });
+
+    it('races the next rotation without leaving a second token', async () => {
+        const { who, lost } = await lostAnswer(Role.Seller);
+        const [next, again] = await Promise.all([
+            refresh(cookiesOf(lost)),
+            refresh(who.cookie),
+        ]);
+        expect(next.status).toBe(201);
+        expect([201, 401]).toContain(again.status);
+        const rows = await rowsOf(who);
+        expect(rows).toHaveLength(1);
+        expect((await refresh(cookiesOf(next))).status).toBe(201);
+    });
+
+    it('is looked up by an index', async () => {
+        const indexes = await db.model('RefreshToken').collection.indexes();
+        expect(indexes).toContainEqual(
+            expect.objectContaining({ key: { previous: 1 }, sparse: true }),
+        );
     });
 });
 

@@ -4,8 +4,9 @@ import { readStorage, writeStorage } from './storage';
 /**
  * Keeps the tabs of one browser from refreshing the session at the same
  * time (#696). They share one refresh cookie, and the server lets it rotate
- * once: a second tab sending the same one is told 401 and has the shared
- * cookies cleared, which would end the session the first tab just renewed.
+ * once: a second tab sending the same one more than a moment later (#708)
+ * is told 401 and has the shared cookies cleared, which would end the
+ * session the first tab just renewed.
  */
 
 /** Changes with every successful refresh, by any tab. Never a secret. */
@@ -29,7 +30,7 @@ export const noteSessionRenewed = (): void => {
  * when its tab closes, reloads or crashes. A tab that still holds it after
  * `maxWaitMs` is stuck, so `refresh` then runs without it, as it does where
  * the Web Locks API is missing (an insecure origin, an old browser): that
- * can still lose the race, but never hangs.
+ * relies on the server repeating its answer (#708), but never hangs.
  */
 export async function withRefreshLock<T>(
     maxWaitMs: number,

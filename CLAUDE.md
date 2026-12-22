@@ -646,8 +646,9 @@ requestId}`. A 5xx never carries details or internals.
   transaction (`revokeAllForUser(s)` take its `session`), so it never
   commits without them. Refresh rotation is one transaction too: deleting
   the old token conflicts with a revocation or logout, so no new token
-  survives either. Exception: a logout sent with an already rotated
-  refresh cookie finds no session and ends nothing. Re-auth locks the verified credential like login.
+  survives either. A logout sent with the refresh cookie rotated last ends
+  the session too (#708); one with an older cookie finds no session and
+  ends nothing. Re-auth locks the verified credential like login.
 - An ADMIN's reset of another user's password is temporary (#361, owner
   decision 2026-11-14): it sets `mustChangePassword`, so that user gets
   the same restriction and required change dialog at next login as the
@@ -760,7 +761,14 @@ requestId}`. A 5xx never carries details or internals.
   request refused under an older id than the current one is only sent
   again, once; a second 401 refreshes. A self-rename always refreshes. A lock
   held longer than the API timeout plus 1 s, or no Locks API, refreshes
-  without it. The server still rotates a token once, with no grace period.
+  without it.
+- Lost refresh answers (#708): rotation deletes the old token and stores its
+  id on the successor (`previous`, `previousUntil`). For
+  `REFRESH_REPEAT_GRACE_S` (30 s from the rotation, never past the session
+  end) a refresh with the old cookie is answered with that same successor:
+  read-only, no new token, same `sid` and end. It is 401 once the successor
+  is rotated, revoked or logged out, or after an own password change (which
+  keeps the session). Two parallel refreshes thus share one new token.
 - Login errors are chosen by status only (`login-error.ts`): 400/401 the
   generic message, 429 "try again in…", network/5xx "can't reach the
   server". The login page has no Remember me, Privacy or Terms; a forgotten
