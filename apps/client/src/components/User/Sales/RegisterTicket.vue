@@ -381,7 +381,7 @@
 /**
  * The register's ticket table and Undo bar (#163). Each line shows its
  * name over a muted price/unit and EAN line, with tabular totals (#164). Selection, typed
- * quantities and removal live in Sell.vue; this renders them and reports
+ * quantities and removal live in ticket-lines.ts; this renders them and reports
  * the cashier's actions.
  */
 import { Barcode, Minus, Plus, ShoppingBag, Trash2 } from '@lucide/vue';

@@ -104,7 +104,8 @@
 <script setup lang="ts">
 /**
  * The register's scan box (#163): the scan/search input,
- * and the scan result regions. State lives in Sell.vue.
+ * and the scan result regions. State lives in register-scan.ts and
+ * scan-feedback.ts.
  */
 import { useTemplateRef } from 'vue';
 import {
