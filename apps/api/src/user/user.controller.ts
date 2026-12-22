@@ -78,9 +78,7 @@ export class UserController {
     /**
      * Revokes every session of the users deactivated, given different roles
      * or given a new password, after the change has committed. Their access
-     * tokens stay valid until they expire (`JWT_EXPIRY_S`); user management
-     * itself re-checks the actor in the database, so that window grants no
-     * user-management power.
+     * tokens stop working at the next request (SessionLivenessService, #480).
      */
     @Patch()
     async update(@CurrentUser() user: AuthUser, @Body() dto: UpdateBulkDto) {

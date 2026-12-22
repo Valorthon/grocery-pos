@@ -282,12 +282,21 @@ describe('the change arrives while the login is storing its session', () => {
             const gate = pauseWhileIssuing();
             const pending = login(who);
             await gate.reached;
+            // The change writes the user row once per attempt, so a second
+            // write means the first one conflicted with the login.
+            const writes = jest.spyOn(db.model('User'), 'updateOne');
             let answered = false;
             const changing = change().finally(() => (answered = true));
             try {
-                // Long enough for the change to finish if nothing held it.
-                await new Promise((resolve) => setTimeout(resolve, 750));
+                const deadline = Date.now() + 4_000;
+                while (
+                    !answered &&
+                    writes.mock.calls.length < 2 &&
+                    Date.now() < deadline
+                )
+                    await new Promise((resolve) => setTimeout(resolve, 10));
                 expect(answered).toBe(false);
+                expect(writes.mock.calls.length).toBeGreaterThan(1);
             } finally {
                 gate.resume();
             }

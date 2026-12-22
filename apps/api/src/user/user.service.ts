@@ -176,12 +176,10 @@ export class UserService implements OnModuleInit {
         dto: UpdateBulkDto,
         session?: ClientSession,
     ): Promise<string[]> {
-        // Hashed before the transaction: a target logging in at the same
-        // time conflicts with it (#373), and a retry must not hash again.
+        // Kept across retries: a target logging in at the same time
+        // conflicts with this transaction (#373), and a retry must not hash
+        // again.
         const hashes = new Map<string, string>();
-        for (const { user, update } of dto.updates)
-            if (update.password !== undefined)
-                hashes.set(user, await argon.hash(update.password));
 
         return await runInTransaction(
             async (session) => {
@@ -224,6 +222,14 @@ export class UserService implements OnModuleInit {
                     )
                 )
                     await this.stepUp.assertLive(actor, session);
+
+                // Only once authorized: a refused request costs no argon2.
+                for (const { target, update } of planned)
+                    if (update.password !== undefined && !hashes.has(target.id))
+                        hashes.set(
+                            target.id,
+                            await argon.hash(update.password),
+                        );
 
                 const demotesAdmin = planned.some(({ target, update }) =>
                     removesActiveAdmin(target, update),
