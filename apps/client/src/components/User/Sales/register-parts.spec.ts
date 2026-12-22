@@ -386,6 +386,59 @@ it('ticket design (#164): two-line item cell, no EAN or # column, tabular totals
     );
 });
 
+it('ticket on a phone (#697): stacked rows, total and trash in the row, still a table', () => {
+    const milk = {
+        product: 'p1',
+        EAN: '2000000000015',
+        name: 'milk',
+        unitPrice: 9500,
+        quantity: 2,
+    };
+    mount(() =>
+        h(RegisterTicket, {
+            items: [milk],
+            totalUnits: 2,
+            locked: false,
+            selectedLine: 'p1',
+            qtyDrafts: {},
+            qtyErrors: {},
+            undo: null,
+            bottomSpace: 16,
+            setLineEl: () => {},
+            setQtyEl: () => {},
+        }),
+    );
+    const table = q('[data-testid="ticket-scroll"] table');
+    expect(classesOf(table)).toContain('max-sm:block');
+    expect(classesOf(q('thead'))).toContain('max-sm:sr-only');
+    const row = q('[data-testid="ticket-line-0"]');
+    // The first column may shrink, so a long name wraps instead of
+    // pushing the total and the trash out.
+    expect(classesOf(row)).toEqual(
+        expect.arrayContaining([
+            'max-sm:grid',
+            'max-sm:grid-cols-[minmax(0,1fr)_auto_auto]',
+        ]),
+    );
+    // Item, quantity, total, trash: the order Tab follows is unchanged.
+    const cells = [...row.children];
+    expect(cells.map((cell) => cell.getAttribute('role'))).toEqual(
+        Array(4).fill('cell'),
+    );
+    const [item, quantity, total, remove] = cells;
+    expect(item!.getAttribute('data-testid')).toBe('line-item');
+    expect(quantity!.querySelector('input')).not.toBeNull();
+    expect(classesOf(quantity!)).toContain('max-sm:row-start-2');
+    expect(classesOf(total!)).toContain('max-sm:row-start-1');
+    expect(classesOf(remove!)).toContain('max-sm:row-start-2');
+    expect(remove!.querySelector('[aria-label="Remove milk"]')).not.toBeNull();
+    // `display` changes drop native table semantics, so they're explicit.
+    expect(table.getAttribute('role')).toBe('table');
+    expect(row.getAttribute('role')).toBe('row');
+    expect(document.querySelectorAll('[role="columnheader"]')).toHaveLength(4);
+    expect(document.querySelectorAll('[role="rowgroup"]')).toHaveLength(2);
+});
+
 it('tender panel design (#164): display total and one citrus CTA with ink text', () => {
     mount(() =>
         h(RegisterTenderPanel, {

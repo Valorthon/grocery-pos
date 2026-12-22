@@ -1273,9 +1273,13 @@ describe('Sell keeps the focused line in view (#559)', () => {
         scroll.mockClear();
         await press('F4');
         expect(scroll).toHaveBeenCalledWith({ block: 'nearest' });
-        expect(lastScrolled()).toBe(line(0));
+        // The row, then the quantity itself: a stacked phone row can be
+        // taller than the scroller (#697).
+        const lastTwo = () => scroll.mock.contexts.slice(-2) as unknown[];
+        expect(lastTwo()).toEqual([line(0), document.activeElement]);
         await press('ArrowDown');
-        expect(lastScrolled()).toBe(line(1));
+        expect(lastTwo()).toEqual([line(1), document.activeElement]);
+        expect(document.activeElement).toBe(line(1).querySelector('input'));
     });
 
     it('arrow keys in the ticket scroll the next line into view', async () => {
