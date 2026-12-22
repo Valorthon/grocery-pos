@@ -113,13 +113,14 @@ found). Steps, journaled in `state\provision.json`:
 
 1. **layout:** a non-empty root without our `install.json` is refused
    before anything is written. Then the lock (`state\provision.lock`,
-   `<pid> <token>`, created exclusively) is taken, and only under it is an
-   absent or empty root turned into a new installation (`install.json`
-   written once with `link`, never replaced) or another schema refused. A
-   concurrent run is refused. A dead run's lock is taken over by renaming
-   it aside first, so of several racing runs exactly one wins; a run that
-   moved a live lock puts it back and refuses. A run removes the lock only
-   while it still holds its own token.
+   `<pid> <token>`, created exclusively and complete) is taken, and only
+   under it is an absent or empty root turned into a new installation
+   (`install.json` written once with `link`, never replaced) or another
+   schema refused. A concurrent run is refused. A dead run's lock is removed only under a
+   claim on that exact lock (`provision.lock.stale-<hash>`, itself such a
+   lock) and after re-reading it, so of several racing runs exactly one
+   wins and a live lock is never moved. A run removes the lock only while
+   it still holds its own token.
 2. **secrets:** generated once. A secret missing or damaged after this stage
    completed is refused ("restore it from a backup"), never regenerated.
 3. **database:** writes `mongod.cfg`, starts a private mongod (if the port is

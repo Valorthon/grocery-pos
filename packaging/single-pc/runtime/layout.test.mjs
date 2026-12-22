@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import fsPromises, {
+    mkdtemp,
+    mkdir,
+    readdir,
+    rm,
+    writeFile,
+} from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -360,6 +368,66 @@ test('a stale lock is taken over by exactly one of several racing runs', async (
         assert.equal(await readFile(lock, 'utf8'), won[0].value);
         await releaseLock(lock, won[0].value);
         assert.deepEqual(await readdir(dir), []);
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});
+
+test('a run that read a stale lock late never displaces the run that took it over (#679)', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'gpos-lock-'));
+    const lock = join(dir, 'provision.lock');
+    const { readFile: realRead, rename: realRename } = fsPromises;
+    const attempt = () => acquireLock(lock).then((token) => runs.push(token));
+    const refused = (error) => assert.ok(error instanceof RefusedError);
+    const runs = [];
+    let reads = 0;
+    let moved = 0;
+    try {
+        const dead = spawnSync(process.execPath, ['-e', '']).pid;
+        await writeFile(lock, `${dead} stale`);
+        // The late run reads the stale lock, then a second run takes it
+        // over completely before the late run goes on. Should the late run
+        // move the live lock, a third run starts while it is away.
+        fsPromises.readFile = async (path, ...rest) => {
+            const text = await realRead(path, ...rest);
+            if (path === lock && reads++ === 0) await attempt();
+            return text;
+        };
+        fsPromises.rename = async (from, to) => {
+            const live = from === lock && runs.length > 0;
+            await realRename(from, to);
+            if (live && moved++ === 0) await attempt().catch(refused);
+        };
+        syncBuiltinESMExports();
+        await attempt().catch(refused);
+        assert.equal(runs.length, 1);
+        assert.equal(moved, 0);
+        assert.equal(await realRead(lock, 'utf8'), runs[0]);
+        assert.deepEqual(await readdir(dir), ['provision.lock']);
+    } finally {
+        fsPromises.readFile = realRead;
+        fsPromises.rename = realRename;
+        syncBuiltinESMExports();
+        await rm(dir, { recursive: true, force: true });
+    }
+});
+
+test('a takeover claim refuses while its run lives and is itself taken over after it died (#679)', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'gpos-lock-'));
+    try {
+        const dead = spawnSync(process.execPath, ['-e', '']).pid;
+        const lock = join(dir, 'provision.lock');
+        const stale = `${dead} stale`;
+        const hash = createHash('sha256').update(stale).digest('hex');
+        const claim = `${lock}.stale-${hash.slice(0, 32)}`;
+        await writeFile(lock, stale);
+        await writeFile(claim, `${process.pid} taking over`);
+        await assert.rejects(acquireLock(lock), RefusedError);
+        assert.equal(await readFile(lock, 'utf8'), stale);
+        await writeFile(claim, `${dead} interrupted`);
+        const token = await acquireLock(lock);
+        assert.equal(await readFile(lock, 'utf8'), token);
+        assert.deepEqual(await readdir(dir), ['provision.lock']);
     } finally {
         await rm(dir, { recursive: true, force: true });
     }

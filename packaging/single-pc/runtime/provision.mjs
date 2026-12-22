@@ -8,7 +8,7 @@
 //
 // Exit codes: 0 ready, 1 failure, 2 usage, 3 refused (nothing reset).
 import { execFileSync, spawn } from 'node:child_process';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { connect as netConnect } from 'node:net';
 import {
@@ -159,14 +159,17 @@ async function writeAtomic(path, text, mode) {
     }
 }
 
-/** Write once: link() refuses an existing name, so a secret is never replaced. */
+/** Write once: link() refuses an existing name, so a secret is never
+ *  replaced, and the file appears with its full content. True if written. */
 async function writeOnce(path, text) {
     const temp = `${path}.tmp-${process.pid}-${randomUUID()}`;
     await writeFile(temp, text, { flag: 'wx', mode: 0o600 });
     try {
         await link(temp, path);
+        return true;
     } catch (error) {
         if (error.code !== 'EEXIST') throw error;
+        return false;
     } finally {
         await unlink(temp);
     }
@@ -198,44 +201,46 @@ function pidAlive(pid) {
     }
 }
 
-/** The lock holds `<pid> <token>`. A stale lock (dead pid) is taken over
- *  by renaming it to a unique name first: only one run's rename succeeds,
- *  and a run that renamed a live lock puts it back and refuses. Ownership
- *  is re-read after every acquisition. */
+/** The lock holds `<pid> <token>`, unique to one acquisition, and appears
+ *  complete (writeOnce), so a run never sees a half-written one. A stale
+ *  lock (dead pid) is removed only by the run holding the claim on exactly
+ *  that content (`<lock>.stale-<hash>`, itself such a lock), after
+ *  re-reading it under the claim: a run that read the stale lock before
+ *  another took it over can never move the new, live one (#679). */
 export async function acquireLock(path) {
     const token = `${process.pid} ${randomUUID()}`;
-    const parse = (text) => Number(String(text).split(' ')[0]);
     for (let attempt = 0; attempt < 3; attempt++) {
-        try {
-            await writeFile(path, token, { flag: 'wx', mode: 0o600 });
-            if ((await readFile(path, 'utf8')) === token) return token;
-            throw new RefusedError('Another provisioning run is active.');
-        } catch (error) {
-            if (error.code !== 'EEXIST') throw error;
-        }
-        const seen = await readFile(path, 'utf8').catch(() => undefined);
+        if (await writeOnce(path, token)) return token;
+        const seen = await readLock(path);
         if (seen === undefined) continue; // released meanwhile
-        const pid = parse(seen);
+        const pid = Number(seen.split(' ')[0]);
         if (Number.isSafeInteger(pid) && pid > 0 && pidAlive(pid)) {
             throw new RefusedError('Another provisioning run is active.');
         }
-        const aside = `${path}.stale-${process.pid}-${randomUUID()}`;
+        const hash = createHash('sha256').update(seen).digest('hex');
+        const claim = `${path}.stale-${hash.slice(0, 32)}`;
+        const claimToken = await acquireLock(claim);
         try {
+            if ((await readLock(path)) !== seen) continue; // taken over
+            const aside = `${path}.stale-${process.pid}-${randomUUID()}`;
             await rename(path, aside);
-        } catch (error) {
-            if (error.code === 'ENOENT') continue; // another run took it
-            throw error;
+            await unlink(aside); // left by an interrupted run
+            if (await writeOnce(path, token)) return token;
+        } finally {
+            await releaseLock(claim, claimToken);
         }
-        const taken = await readFile(aside, 'utf8');
-        if (taken !== seen) {
-            // Raced: we moved a newer, live run's lock. Put it back.
-            await link(aside, path).catch(() => {});
-            await unlink(aside);
-            throw new RefusedError('Another provisioning run is active.');
-        }
-        await unlink(aside); // left by an interrupted run
     }
     throw new RefusedError('Could not take the provisioning lock.');
+}
+
+/** The lock's content, or undefined when there is none. */
+async function readLock(path) {
+    try {
+        return await readFile(path, 'utf8');
+    } catch (error) {
+        if (error.code === 'ENOENT') return undefined;
+        throw error;
+    }
 }
 
 /** Releases only a lock this run still owns. */
