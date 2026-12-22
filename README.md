@@ -175,6 +175,23 @@ db.adjustments.dropIndex('adjustedBy_1');
 Do not drop the old actor indexes before their replacements have finished building.
 This is an operator rollout step; the application does not drop indexes at startup.
 
+### Replace the receipt and adjustment history indexes (#695), once
+
+The receipts and adjustments lists break creation-time ties by `_id`, so their
+indexes now end in `_id: -1`. The API builds the new ones on its first startup
+after the deploy. The old ones are only redundant; once the new ones exist
+(check with `db.restocks.getIndexes()` and `db.adjustments.getIndexes()`), drop
+them in `mongosh`:
+
+```js
+db.restocks.dropIndex('createdAt_-1');
+db.restocks.dropIndex('restockedBy_1_createdAt_-1');
+db.restocks.dropIndex('purchaseOrder_1_createdAt_-1');
+db.restocks.dropIndex('supplier_1_createdAt_-1');
+db.adjustments.dropIndex('createdAt_-1');
+db.adjustments.dropIndex('adjustedBy_1_createdAt_-1');
+```
+
 ### Decode HTML entities in stored text (#15), once
 
 Before #15 the API stored request text HTML-encoded: `M&M's` became

@@ -149,7 +149,7 @@ export class UserService implements OnModuleInit {
         const [data, totalItems] = await Promise.all([
             this.model
                 .find(query)
-                .sort({ createdAt: -1 })
+                .sort({ createdAt: -1, _id: -1 })
                 .skip(skip)
                 .limit(limit)
                 .select('-passwordHash -__v')

@@ -24,8 +24,10 @@ export class Adjustment {
 
 export const AdjustmentSchema = SchemaFactory.createForClass(Adjustment);
 // History pages and dashboard activity share descending date order (#339).
-AdjustmentSchema.index({ createdAt: -1 });
-AdjustmentSchema.index({ adjustedBy: 1, createdAt: -1 });
+// `_id` is the lists' tie-break: without it every page would be an in-memory
+// sort of all matching rows (#695).
+AdjustmentSchema.index({ createdAt: -1, _id: -1 });
+AdjustmentSchema.index({ adjustedBy: 1, createdAt: -1, _id: -1 });
 
 /** An adjustment read with `adjustedBy` populated by name (null once deleted). */
 export type AdjustmentRowDoc = Omit<Adjustment, 'adjustedBy'> & {
