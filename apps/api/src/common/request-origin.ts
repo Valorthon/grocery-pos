@@ -4,7 +4,8 @@ import { isCspReport } from './local-access/local-access';
 import { isSinglePcEnv } from './typed-config/app-env';
 import { TypedConfigService } from './typed-config/typed-config.service';
 
-/** Methods that never change state here, so any page may cause them. */
+/** Methods that change no business or session state here, so any page may
+ *  cause them. (`GET /offline/catalog` only appends cost evidence.) */
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 /** The refusal's message: fixed, never quoting the request's headers. */

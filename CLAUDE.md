@@ -740,7 +740,8 @@ requestId}`. A 5xx never carries details or internals.
   (`common/request-origin.ts`, first in `useBodyParsers`, before parsers,
   guards and rate limits; every APP_ENV but single-pc, where
   `useLocalAccess` does it) guards every method but GET/HEAD/OPTIONS, so a
-  GET must never change state. An `Origin` must equal FRONTEND_URL's
+  GET must never change business or session state (`GET /offline/catalog`
+  only appends cost evidence). An `Origin` must equal FRONTEND_URL's
   exactly (sibling subdomains and `null` are refused); without one, a
   `Sec-Fetch-Site` other than `same-origin` is refused; with neither it is
   a non-browser client and allowed. Refusal: 403 `FORBIDDEN`, no cookies,
