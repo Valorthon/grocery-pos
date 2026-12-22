@@ -40,7 +40,12 @@ import {
     boundedWait,
     parseAvxProbe,
 } from '../proof/policy.mjs';
-import { acquireLock, provision, releaseLock } from '../runtime/provision.mjs';
+import {
+    acquireLock,
+    provision,
+    releaseLock,
+    removeLockLeftovers,
+} from '../runtime/provision.mjs';
 import {
     APP_DATABASE,
     LAN_SERVICE,
@@ -894,6 +899,8 @@ async function uninstall(options, ctx, log) {
             kept,
         };
     } finally {
+        // A crashed run's lock files would keep the folder (#679).
+        await removeLockLeftovers(loc.lock).catch(() => {});
         await releaseLock(loc.lock, token);
         await rmdir(loc.programDir).catch(() => {});
     }

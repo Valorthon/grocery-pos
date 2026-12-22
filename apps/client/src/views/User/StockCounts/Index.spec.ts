@@ -110,6 +110,11 @@ async function openNew() {
 }
 const inDialog = (selector: string) =>
     document.querySelectorAll<HTMLSelectElement>(`[role=dialog] ${selector}`);
+/** Titles of the dialogs in the page; a closed one stays while it fades out. */
+const dialogTitles = () =>
+    [...document.querySelectorAll('[role=dialog] h2')].map((h) =>
+        h.textContent?.trim(),
+    );
 async function enter(value: string) {
     const input = document.querySelector<HTMLInputElement>(`#count-${line}`)!;
     input.value = value;
@@ -669,9 +674,7 @@ describe('physical stock count workflow', () => {
         );
         expect(secondInput.hasAttribute('aria-invalid')).toBe(false);
         await exact('Submit for approval');
-        expect(document.querySelector('[role=dialog]')?.textContent).toContain(
-            'Submit stock count?',
-        );
+        expect(dialogTitles()).toContain('Submit stock count?');
         await exact('Cancel');
     });
     it('starts another count without showing missing-row errors from the previous count', async () => {
