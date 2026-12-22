@@ -327,9 +327,14 @@ it('answers health probes on the API port directly, and nothing else', async () 
     const direct = { host: '127.0.0.1:13000' };
     const live = await send('GET', '/health/live', direct);
     // The handler answered: 200, or 503 if the heap check trips late in
-    // the in-band run. Either way a terminus body, never the 403.
+    // the in-band run, which the global filter answers with the normal
+    // error body. Never the 403.
     expect([200, 503]).toContain(live.status);
-    expect(JSON.parse(live.body)).toHaveProperty('status');
+    expect(JSON.parse(live.body)).toMatchObject(
+        live.status === 200
+            ? { status: 'ok' }
+            : { statusCode: 503, path: '/v1/health/live' },
+    );
 
     const other = await send('GET', '/settings/today', direct);
     expect(other.status).toBe(403);
