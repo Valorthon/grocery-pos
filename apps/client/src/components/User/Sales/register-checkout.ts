@@ -220,6 +220,8 @@ export function useRegisterCheckout(deps: {
         submitSale,
         /** Drops the ticket's key, e.g. when the ticket is voided. */
         discardKey: checkout.discardKey,
+        /** This ticket's sale may exist on the server without its answer here. */
+        mayBeRecorded: checkout.mayBeRecorded,
         receipt,
         receiptNotice,
         isReceiptOpen,

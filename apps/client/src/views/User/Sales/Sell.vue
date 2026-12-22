@@ -627,7 +627,8 @@ const customerDisplay = useDisplayPublisher(() => ({
     items: cartStore.items,
     amounts: preview.value,
     receipt: checkout.receipt.value,
-    gcashDue: gcashDue.value,
+    // Never asked to pay again for a sale that may be recorded (#709).
+    gcashDue: checkout.mayBeRecorded() ? null : gcashDue.value,
     storeName: settings.settings.storeName,
     cashier:
         shiftStore.activeShift && !shiftStore.otherTerminalNotice

@@ -477,8 +477,9 @@ const emit = defineEmits<{
     (e: 'update:modelValue', value: boolean): void;
     /**
      * Centavos the customer pays by GCash as picked now: all of it, or a
-     * split's GCash part once the cash is typed. Null otherwise, and when
-     * the dialog closes. For the customer display (#603).
+     * split's GCash part once the cash is typed. Null otherwise, from
+     * Confirm on, and when the dialog closes. For the customer display
+     * (#603, #709).
      */
     (e: 'gcash-due', centavos: number | null): void;
 }>();
@@ -486,6 +487,13 @@ const emit = defineEmits<{
 const formId = useId();
 const fields = useTemplateRef<HTMLFieldSetElement>('fields');
 const processing = ref(false);
+/**
+ * Confirm was pressed for the payment as picked (#709). Whatever the answer,
+ * the customer may have paid already (a refused reference is often a typo),
+ * so only the cashier picking a method or typing another split asks again;
+ * a total the refusal itself changed does not.
+ */
+const submitted = ref(false);
 const error = ref<string | null>(null);
 
 const model = computed({
@@ -607,6 +615,7 @@ async function selectMethod(
         return;
     }
     methodNotice.value = null;
+    submitted.value = false;
     method.value = next;
     if (next === PaymentType.CASH && !amountTendered.value) {
         amountTendered.value = centavosToPesoInput(total.value);
@@ -700,6 +709,7 @@ function reset() {
     splitCashGiven.value = '';
     referenceNumber.value = '';
     processing.value = false;
+    submitted.value = false;
     error.value = null;
     methodNotice.value = null;
 }
@@ -712,9 +722,11 @@ watch(
     { immediate: true },
 );
 
+watch(splitCashGiven, () => (submitted.value = false), { flush: 'sync' });
+
 const gcashDue = computed(() => {
     // Offline it can't be recorded, so the customer must not pay it.
-    if (!props.modelValue || props.cashOnly) return null;
+    if (!props.modelValue || props.cashOnly || submitted.value) return null;
     if (method.value === PaymentType.GCASH) return total.value;
     if (
         method.value === PaymentType.SPLIT &&
@@ -731,6 +743,7 @@ async function finish() {
     if (!request || processing.value) return;
 
     processing.value = true;
+    submitted.value = true;
     error.value = null;
     try {
         await props.submit(request);

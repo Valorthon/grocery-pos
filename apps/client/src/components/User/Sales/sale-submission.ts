@@ -30,16 +30,24 @@ export function createCheckoutAttempt(
     generate = newUuid,
     store: AttemptStore = memoryAttemptStore(),
 ) {
+    /**
+     * The last claim whose key the server is known to have only ever refused
+     * (#709). A later send, another tab's too, writes another claim, and a
+     * reload forgets it: both are unknown again.
+     */
+    const refused = ref<string | null>(null);
     return {
         /**
          * The key for this ticket, with a new claim written into the stored
          * attempt on every send, so a later send of the same key (another
-         * tab too) can be told apart. `fresh` is true when the key is new.
+         * tab too) can be told apart. `fresh` is true when the key is new,
+         * `unrecorded` when no earlier send of it can have been recorded.
          */
         claim(ticket: SaleTicketRequest): {
             key: string;
             claim: string;
             fresh: boolean;
+            unrecorded: boolean;
         } {
             const signature = JSON.stringify(ticket);
             const current = store.get();
@@ -47,8 +55,22 @@ export function createCheckoutAttempt(
             const idempotencyKey =
                 reuse && current ? current.idempotencyKey : generate();
             const claim = newUuid();
+            const unrecorded = !reuse || current.claim === refused.value;
             store.set({ idempotencyKey, ticketSignature: signature, claim });
-            return { key: idempotencyKey, claim, fresh: !reuse };
+            return { key: idempotencyKey, claim, fresh: !reuse, unrecorded };
+        },
+        /** The server refused this send, and no earlier one was recorded. */
+        refuse(claim: string) {
+            refused.value = claim;
+        },
+        /**
+         * A send of the stored attempt is in flight or its outcome is unknown,
+         * so the sale may exist (#709). Stricter than "there is an attempt",
+         * which also outlives some refusals (see `nothingRecorded`).
+         */
+        mayBeRecorded(): boolean {
+            const current = store.get();
+            return !!current && current.claim !== refused.value;
         },
         /** The sale went through (or was dropped): the next checkout gets a new key. */
         settle() {
@@ -164,6 +186,8 @@ export function useSaleCheckout(deps: {
                 // recorded, unless another send has reused it since.
                 if (sent.fresh && nothingRecorded(error))
                     attempt.release(sent.claim);
+                if (sent.unrecorded && isRefusal(error))
+                    attempt.refuse(sent.claim);
                 throw error;
             }
             receipt = stored;
@@ -188,6 +212,7 @@ export function useSaleCheckout(deps: {
         inFlight,
         /** Drops the ticket's key, e.g. when the ticket is voided. */
         discardKey: () => attempt.settle(),
+        mayBeRecorded: () => attempt.mayBeRecorded(),
     };
 }
 
@@ -289,6 +314,22 @@ function nothingRecorded(error: unknown): boolean {
         // open on another terminal, so the ticket may be parked.
         code === ErrorCode.SHIFT_NOT_OPEN ||
         code === ErrorCode.SHIFT_OTHER_TERMINAL
+    );
+}
+
+/**
+ * True when the API itself refused this send: any typed 4xx but the two that
+ * say the key is, or may be, recorded.
+ */
+function isRefusal(error: unknown): boolean {
+    const code = apiErrorCode(error);
+    return (
+        isAxiosError(error) &&
+        !!error.response &&
+        error.response.status < 500 &&
+        code !== undefined &&
+        code !== ErrorCode.SALE_IN_PROGRESS &&
+        code !== ErrorCode.SALE_IDEMPOTENCY_MISMATCH
     );
 }
 
