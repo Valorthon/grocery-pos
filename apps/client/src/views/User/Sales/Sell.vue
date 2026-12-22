@@ -254,6 +254,7 @@
             :initial-method="checkoutMethod"
             :cash-only="offline.offline || !offline.connected"
             :submit="checkout.submitSale"
+            @gcash-due="gcashDue = $event"
         />
 
         <ConfirmDialog :request="confirmRequest" @answer="answerConfirm" />
@@ -291,6 +292,7 @@ import {
     ArrowUpRight,
     Calculator,
     CreditCard,
+    MonitorUp,
 } from '@lucide/vue';
 import { useOfflineStore } from '@/stores/offline';
 import BaseModal from '@/components/ui/BaseModal.vue';
@@ -316,6 +318,13 @@ import { useRegisterScan } from '@/components/User/Sales/register-scan';
 import { useScanFeedback } from '@/components/User/Sales/scan-feedback';
 import { useStockHints } from '@/components/User/Sales/stock-hints';
 import { useTicketLines } from '@/components/User/Sales/ticket-lines';
+import { customerDisplaySupported } from '@/customer-display/channel';
+import {
+    DISPLAY_OPENING_TEXT,
+    openCustomerDisplay,
+} from '@/customer-display/open-window';
+import { useDisplayPublisher } from '@/customer-display/useDisplayPublisher';
+import { useSettingsStore } from '@/stores/settings';
 import { formatCurrency } from '@/utils/currency';
 import {
     isTextEntry,
@@ -576,6 +585,7 @@ const actions = computed<RegisterAction[]>(() => [
         run: () => (parkedOpen.value = true),
     },
     ...(shiftStore.activeShift ? shiftActions : []),
+    ...(customerDisplaySupported() ? [displayAction] : []),
 ]);
 
 const shiftActions: RegisterAction[] = [
@@ -607,6 +617,47 @@ const shiftActions: RegisterAction[] = [
         run: () => (shiftStore.shiftOutOpen = true),
     },
 ];
+
+// ---- The customer's screen (#603): it follows this page, never the reverse
+
+/** Centavos the customer is asked to pay by GCash, while it is picked. */
+const gcashDue = ref<number | null>(null);
+const settings = useSettingsStore();
+const customerDisplay = useDisplayPublisher(() => ({
+    items: cartStore.items,
+    amounts: preview.value,
+    receipt: checkout.receipt.value,
+    gcashDue: gcashDue.value,
+    storeName: settings.settings.storeName,
+    cashier:
+        shiftStore.activeShift && !shiftStore.otherTerminalNotice
+            ? cartStore.owner
+            : null,
+}));
+
+const displayAction: RegisterAction = {
+    id: 'customer-display',
+    label: 'Open customer display',
+    title: 'Open customer display: show the sale to the customer on a second screen',
+    icon: MonitorUp,
+    tone: 'plain',
+    iconOnly: true,
+    run: () => void showCustomerDisplay(),
+};
+
+async function showCustomerDisplay() {
+    const opening = await openCustomerDisplay(
+        customerDisplay.findDisplay,
+    ).catch(() => 'blocked' as const);
+    uiStore.queueMessage(
+        opening === 'blocked' ? Color.ERROR : Color.INFO,
+        DISPLAY_OPENING_TEXT[opening],
+        opening === 'blocked' ? {} : { durationMs: 8000 },
+    );
+    // Ready for the next scan once this window is back in front; Chrome
+    // leaves the new one there and lets no page change that by itself.
+    sticky.refocus();
+}
 
 /** An action's Alt key: only while its button or menu item would work. */
 function actionShortcut(id: RegisterAction['id']): Shortcut {

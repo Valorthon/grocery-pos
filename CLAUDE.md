@@ -1304,6 +1304,33 @@ requestId}`. A 5xx never carries details or internals.
   effort, `LOGIN_HERO_URL`) or the README curl, over a gradient, gitignored,
   never committed.
 
+**Customer display** (#603, owner decisions on the issue)
+
+- `/customer-display` is its own small app (`src/customer-display/`): `main.ts`
+  mounts it by path, without router, pinia, axios calls, session or toasts, so
+  it is no route and never shows Login. It works offline from the shell. It has
+  no buttons; states are idle ("Welcome!"), basket, GCash and paid.
+- Everything arrives over the BroadcastChannel in contracts
+  `customer-display.ts` (versioned, parsed, anything else ignored). Messages
+  are built field by field (`display-state.ts`) and specs pin the exact keys:
+  never costs, stock, ids, references, discount reasons or people. Paid
+  figures come from the receipt only and stay until Next Sale. A newer
+  version makes the display reload, at most once a minute.
+- The register (`useDisplayPublisher`) sends only while a display is open,
+  after the render, and never throws into a sale. It sends nothing after its
+  `gone`, or the display would take the closed page up again. The QR is
+  read again on every GCash pick and shown only once that read succeeds.
+- Several register tabs: the display follows the one last in use (highest
+  `activeAt`, set on focus). A closed one says `gone` (idle at once); a crashed
+  one is dropped after 3 unanswered 5 s pings (about 20 s). Pings are answered
+  from the message handler, so throttled background tabs still count.
+- The screen button (`RegisterActions`, from `sm`, no Alt key) opens or
+  reuses one named window, on the other screen when Window Management is
+  allowed. Chrome can't open it full screen, nor give the focus back to
+  the register: the display takes one click for full screen, and the cashier
+  clicks back. A key typed on the display brings the register forward, which
+  drops full screen.
+
 **Parked tickets** (#35)
 
 - First iteration is local to this browser and cashier; no server draft
