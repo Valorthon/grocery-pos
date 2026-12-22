@@ -48,7 +48,7 @@ export async function migrateCategories(
                 const row = await categories.findOneAndUpdate(
                     { nameKey: categoryNameKey(name) },
                     { $setOnInsert: { name, isActive: true, sortOrder } },
-                    { upsert: true, new: true, session },
+                    { upsert: true, returnDocument: 'after', session },
                 );
                 await products.updateMany(
                     { category: name },

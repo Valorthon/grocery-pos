@@ -178,7 +178,7 @@ export class OfflineService {
                         $inc: { offlineLeaseLock: 1 },
                         $set: terminal.set,
                     },
-                    { new: true, session },
+                    { returnDocument: 'after', session },
                 )
                 .lean();
             if (!shift) {

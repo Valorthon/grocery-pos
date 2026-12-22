@@ -187,9 +187,7 @@ export class AuditService implements OnModuleInit {
         };
         const find = async (name: string, set: Set<string>) => {
             const model: Model<unknown> | undefined =
-                name === 'User'
-                    ? (this.users as unknown as Model<unknown>)
-                    : this.connection?.models[name];
+                name === 'User' ? this.users : this.connection?.models[name];
             if (!lookups[name] || !model) return [];
             return (await model
                 .find(

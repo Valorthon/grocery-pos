@@ -4,7 +4,7 @@ A point-of-sale and inventory system for a grocery store, as a pnpm workspace.
 
 | Package                  | Path                 | What it is                                                                                         |
 | ------------------------ | -------------------- | -------------------------------------------------------------------------------------------------- |
-| `grocery-pos-api`        | `apps/api`           | NestJS 11 + Mongoose 8 REST API (MongoDB)                                                          |
+| `grocery-pos-api`        | `apps/api`           | NestJS 11 + Mongoose 9 REST API (MongoDB)                                                          |
 | `grocery-pos-client`     | `apps/client`        | Vue 3 + Vite + Tailwind 4 SPA                                                                      |
 | `@grocery-pos/contracts` | `packages/contracts` | Shared by both: roles, limits, enums, error codes, money math and the wire types of every response |
 
@@ -595,7 +595,9 @@ MONGO_URI_TEST="mongodb://127.0.0.1:27017/?directConnection=true" \
 Each spec file creates its own `gpos_dbtest_*` database and drops it
 afterwards; nothing else on the server is touched. Without
 `MONGO_URI_TEST`, or when it is not a replica set, the run fails up front
-instead of skipping. CI runs it in the `db` job.
+instead of skipping. CI runs it in the `db` job. Run it through the script:
+it passes Node the `--experimental-vm-modules` flag, without which the
+MongoDB driver can't connect under Jest.
 
 ### CI
 

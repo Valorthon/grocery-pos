@@ -104,7 +104,7 @@ describe('persistent settings', () => {
         expect(model.findOneAndUpdate).toHaveBeenCalledWith(
             { key: 'store' },
             { $inc: { contextLock: 1 } },
-            { new: true, session },
+            { returnDocument: 'after', session },
         );
         lean.mockResolvedValueOnce(null);
         await expect(service.lockContext(session)).rejects.toThrow(
@@ -120,7 +120,7 @@ describe('persistent settings', () => {
         expect(model.findOneAndUpdate).toHaveBeenCalledWith(
             { key: 'store', version: 2 },
             { $set: { storeName: 'Next' }, $inc: { version: 1 } },
-            { new: true, session, runValidators: true },
+            { returnDocument: 'after', session, runValidators: true },
         );
         lean.mockResolvedValueOnce(null);
         await expect(service.replace(2, {}, session)).rejects.toThrow('Reload');

@@ -21,7 +21,7 @@ export class EanCounterService {
                     $inc: { counter: 1 },
                 },
                 {
-                    new: true,
+                    returnDocument: 'after',
                     upsert: true,
                     session,
                 },

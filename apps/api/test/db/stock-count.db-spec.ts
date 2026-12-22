@@ -23,6 +23,7 @@ import {
     type Caller,
 } from './db-app';
 import { approvalHeaders, ensureApprovalFixtures } from './approval-fixtures';
+import type { Category } from '../../src/category/category.schema';
 let db: DbApp;
 const actor = caller('counter', Role.Adjuster),
     admin = caller('count-admin', Role.Admin),
@@ -403,14 +404,12 @@ it('rejects cross-count tokens, demoted approvers and requester role changes wit
 });
 it('refuses expired approval and changed tracking; supports category scope and guards scope/body tampering', async () => {
     const product = await seedProduct(db, 100, 0);
-    const category = await db
-        .model<{ name: string; nameKey: string }>('Category')
-        .create({
-            name: 'Count scope',
-            nameKey: 'count scope',
-            isActive: true,
-            sortOrder: 0,
-        });
+    const category = await db.model<Category>('Category').create({
+        name: 'Count scope',
+        nameKey: 'count scope',
+        isActive: true,
+        sortOrder: 0,
+    });
     await db
         .model('Product')
         .collection.updateOne(

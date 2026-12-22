@@ -416,7 +416,7 @@ export class ShiftService {
                 .findOneAndUpdate(
                     { ...filter, status: ShiftStatus.OPEN, ...terminal.filter },
                     { $push: { movements: movement }, $set: terminal.set },
-                    { new: true, runValidators: true, session },
+                    { returnDocument: 'after', runValidators: true, session },
                 )
                 .lean<ShiftDoc>();
 
@@ -463,7 +463,7 @@ export class ShiftService {
             .findOneAndUpdate(
                 { ...this.openFilter(cashier), ...terminal.filter },
                 { $inc: { saleCount: 1 }, $set: terminal.set },
-                { session, new: true, projection: { _id: 1 } },
+                { session, returnDocument: 'after', projection: { _id: 1 } },
             )
             .lean<{ _id: Types.ObjectId }>();
 
@@ -553,7 +553,7 @@ export class ShiftService {
                         : { $set: terminal.set },
                     {
                         session,
-                        new: true,
+                        returnDocument: 'after',
                         runValidators: true,
                         projection: { _id: 1 },
                     },
@@ -830,7 +830,7 @@ export class ShiftService {
                         zRead,
                     },
                 },
-                { session, new: true },
+                { session, returnDocument: 'after' },
             )
             .lean<ShiftDoc>();
 

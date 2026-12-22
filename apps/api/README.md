@@ -1,6 +1,6 @@
 # Grocery POS API
 
-NestJS 11 + Mongoose 8. Setup, checks and deployment are in the
+NestJS 11 + Mongoose 9. Setup, checks and deployment are in the
 [root README](../../README.md) and [docs/DEPLOY.md](../../docs/DEPLOY.md);
 the commands below run from the **repo root**.
 
