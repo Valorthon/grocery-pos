@@ -8,10 +8,19 @@ import {
 import { Role } from '../types';
 import { AppError, ErrorCode } from '../../common/errors';
 import { TypedConfigService } from '../../common/typed-config/typed-config.service';
-import { Model } from 'mongoose';
+import type { ClientSession, Connection, Model } from 'mongoose';
+import type { User } from '../../user/user.schema';
+import {
+    FakeUserModel,
+    fakeConnection,
+} from '../../user/testing/fake-user-model';
 import { RefreshToken } from './refresh-token.schema';
 import type { StepUp } from '../step-up/step-up.schema';
 import { FakeStepUpModel } from '../step-up/testing/fake-step-up-model';
+
+/** The transaction of the account change that revokes. */
+const session = {} as ClientSession;
+const inSession = { session };
 
 const config = {
     get: (key: string) => (key === 'REFRESH_EXPIRY_S' ? 86_400 : undefined),
@@ -29,16 +38,20 @@ async function rejection(promise: Promise<unknown>) {
 describe('RefreshTokenService', () => {
     let model: FakeRefreshTokenModel;
     let stepUps: FakeStepUpModel;
+    let users: FakeUserModel;
     let service: RefreshTokenService;
     let cashier: TokenOwner;
 
     beforeEach(() => {
         model = new FakeRefreshTokenModel();
         stepUps = new FakeStepUpModel();
+        users = new FakeUserModel();
         service = new RefreshTokenService(
             model as unknown as Model<RefreshToken>,
             config,
             stepUps as unknown as Model<StepUp>,
+            users as unknown as Model<User>,
+            fakeConnection(model, stepUps) as unknown as Connection,
         );
         cashier = model.addUser({
             _id: new Types.ObjectId(),
@@ -161,7 +174,7 @@ describe('RefreshTokenService', () => {
 
         it('still answers 401 when cleaning up after a refusal fails', async () => {
             const oldId = model.seed(new Types.ObjectId());
-            model.failNext = 'deleteOne';
+            model.failNext = 'deleteMany';
 
             const err = await rejection(service.rotate(oldId));
 
@@ -172,22 +185,22 @@ describe('RefreshTokenService', () => {
             const oldId = model.seed(cashier);
             model.failNext = 'create';
 
-            await expect(service.rotate(oldId)).rejects.toThrow(
-                'MongoNetworkError',
-            );
+            await expect(service.rotate(oldId)).rejects.toMatchObject({
+                statusCode: 500,
+            });
 
             expect(model.rows.has(oldId)).toBe(true);
             // The cookie the client still holds works on the next try.
             await expect(service.rotate(oldId)).resolves.toBeDefined();
         });
 
-        it('keeps the old token and withdraws the new one when the delete fails', async () => {
+        it('keeps only the old token when the delete fails', async () => {
             const oldId = model.seed(cashier);
             model.failNext = 'deleteOne';
 
-            await expect(service.rotate(oldId)).rejects.toThrow(
-                'MongoNetworkError',
-            );
+            await expect(service.rotate(oldId)).rejects.toMatchObject({
+                statusCode: 500,
+            });
 
             expect(
                 model.tokensOf(cashier).map((t) => t._id.toString()),
@@ -212,6 +225,66 @@ describe('RefreshTokenService', () => {
             });
             // Only the winner's new token is left.
             expect(model.tokensOf(cashier)).toHaveLength(1);
+        });
+    });
+
+    describe('transactions (#374)', () => {
+        it('rotates in one: both writes carry its session', async () => {
+            await service.rotate(model.seed(cashier));
+
+            expect(model.deleteOne).toHaveBeenCalledWith(
+                expect.anything(),
+                inSession,
+            );
+            expect(model.create).toHaveBeenCalledWith(
+                expect.anything(),
+                inSession,
+            );
+        });
+
+        it('logout writes the user row in the transaction that ends the session', async () => {
+            const row = users.seed({ name: 'cashier', _id: cashier._id });
+            await service.invalidate(
+                model.seed(cashier, { family: new Types.ObjectId() }),
+            );
+
+            expect(users.writes).toEqual([
+                {
+                    op: 'updateOne',
+                    filter: { _id: row._id },
+                    update: { $inc: { overrideApprovalLock: 1 } },
+                    options: { session, timestamps: false },
+                },
+            ]);
+            expect(model.deleteMany).toHaveBeenCalledWith(
+                expect.anything(),
+                inSession,
+            );
+            expect(stepUps.deleteMany).toHaveBeenCalledWith(
+                expect.anything(),
+                inSession,
+            );
+        });
+
+        it('a logout that cannot drop the step-up keeps the session whole', async () => {
+            const token = model.seed(cashier);
+            stepUps.deleteMany.mockRejectedValueOnce(new Error('db down'));
+
+            await expect(service.invalidate(token)).rejects.toMatchObject({
+                statusCode: 500,
+            });
+            expect(model.rows.has(token)).toBe(true);
+        });
+
+        it('revokes tokens and step-ups in the given session', async () => {
+            const id = cashier._id.toString();
+            await service.revokeAllForUser(id, session);
+            await service.revokeAllForUsers([id], session);
+
+            for (const { mock } of [model.deleteMany, stepUps.deleteMany])
+                expect(
+                    (mock.calls as unknown[][]).map(([, options]) => options),
+                ).toEqual([inSession, inSession]);
         });
     });
 
@@ -241,7 +314,7 @@ describe('RefreshTokenService', () => {
             model.seed(cashier);
             model.seed(other);
 
-            await service.revokeAllForUser(cashier._id.toString());
+            await service.revokeAllForUser(cashier._id.toString(), session);
 
             expect(model.tokensOf(cashier)).toEqual([]);
             expect(model.tokensOf(other)).toHaveLength(1);
@@ -253,7 +326,7 @@ describe('RefreshTokenService', () => {
             model.seed(cashier);
             model.seed(cashier, { family: null });
 
-            await service.revokeAllForUser(cashier._id.toString(), {
+            await service.revokeAllForUser(cashier._id.toString(), session, {
                 keepSid: mine.toString(),
             });
 
@@ -267,14 +340,14 @@ describe('RefreshTokenService', () => {
             ids.forEach((id) => model.seed(id));
             model.seed(cashier);
 
-            await service.revokeAllForUsers(ids.map(String));
+            await service.revokeAllForUsers(ids.map(String), session);
 
             expect(ids.flatMap((id) => model.tokensOf(id))).toEqual([]);
             expect(model.tokensOf(cashier)).toHaveLength(1);
         });
 
         it('revokeAllForUsers with no ids touches nothing', async () => {
-            await service.revokeAllForUsers([]);
+            await service.revokeAllForUsers([], session);
 
             expect(model.deleteMany).not.toHaveBeenCalled();
         });
@@ -300,7 +373,7 @@ describe('RefreshTokenService', () => {
             const someone = new Types.ObjectId();
             stepUps.seed(someone, 'x', later);
 
-            await service.revokeAllForUser(cashier._id.toString(), {
+            await service.revokeAllForUser(cashier._id.toString(), session, {
                 keepSid: mine.toString(),
             });
 
@@ -313,7 +386,7 @@ describe('RefreshTokenService', () => {
             const later = new Date(Date.now() + 60_000);
             stepUps.seed(cashier._id, 's', later);
 
-            await service.revokeAllForUsers([cashier._id.toString()]);
+            await service.revokeAllForUsers([cashier._id.toString()], session);
 
             expect(stepUps.rows).toEqual([]);
         });

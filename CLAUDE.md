@@ -630,8 +630,23 @@ requestId}`. A 5xx never carries details or internals.
   `AUTH_LOGIN` entry are stored. A password change or deactivation committed
   first makes the login the generic 401 (a role change gives it the new
   roles); one committed after revokes the new session. A transaction
-  retry never repeats argon2 work: logins and own changes hash outside it, a
-  reset hashes once inside, only after its authorization checks.
+  retry never repeats argon2 work: everything hashes outside it, and a
+  create or reset only after passing its authorization once.
+- Account changes are ordered against the end of their author's access
+  (#374). `POST`/`PATCH /users` lock the actor's row first
+  (`UserService.lockActor`, `overrideApprovalLock`), then check stored
+  state, session and step-up in that transaction; with passwords they
+  authorize, hash with nothing locked, then authorize again. Deactivation,
+  role and password changes, logout and re-auth write the same row. So a
+  completed logout or revocation also cancels account changes still in
+  flight (users, own password, manager PINs): 403 `FORBIDDEN` when the
+  actor may no longer manage users, else 401 `AUTH_INVALID_TOKEN` (403 for
+  a PIN). Other ADMIN writes keep only the per-request check.
+- The sessions and step-ups an account change revokes are deleted in its own
+  transaction (`revokeAllForUser(s)` take its `session`), so it never
+  commits without them. Refresh rotation is one transaction too: deleting
+  the old token conflicts with a revocation or logout, so no new token
+  survives either. Re-auth locks the verified credential like login.
 - An ADMIN's reset of another user's password is temporary (#361, owner
   decision 2026-11-14): it sets `mustChangePassword`, so that user gets
   the same restriction and required change dialog at next login as the

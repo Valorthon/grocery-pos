@@ -17,6 +17,12 @@ import { MS_PER_SECOND } from '../constants';
 
 export const INVALID_CREDENTIALS_MESSAGE = 'Invalid username or password';
 
+const sessionEnded = () =>
+    new ForbiddenError(
+        ErrorCode.FORBIDDEN,
+        'Log in again to confirm it is you',
+    );
+
 @Injectable()
 export class AuthService {
     constructor(
@@ -39,18 +45,16 @@ export class AuthService {
     async reauth(actor: AuthUser, password: string): Promise<void> {
         const sid = actor.sid;
         if (!sid || !(await this.stepUp.sessionExists(actor.userId, sid)))
-            throw new ForbiddenError(
-                ErrorCode.FORBIDDEN,
-                'Log in again to confirm it is you',
-            );
-        const user = await this.userService.verifyOwnPassword(
+            throw sessionEnded();
+        const verified = await this.userService.verifyOwnPassword(
             actor.userId,
             password,
         );
-        const auditActor = { userId: actor.userId, username: actor.username };
-        if (!user) {
+        const granted =
+            verified !== null && (await this.grantStepUp(actor, sid, verified));
+        if (!granted) {
             await this.audit.record({
-                actor: auditActor,
+                actor: { userId: actor.userId, username: actor.username },
                 action: AuditAction.AUTH_REAUTH_FAILED,
                 targetModel: 'User',
                 targetId: actor.userId,
@@ -61,11 +65,31 @@ export class AuthService {
                 'That password isn’t right',
             );
         }
-        await runInTransaction(async (session) => {
+    }
+
+    /**
+     * Grants the step-up of a password that was just verified, or returns
+     * `false` when that password or account no longer stands (#374). As in
+     * `issueSession`, the lock orders it against a concurrent password
+     * change or logout, whose revocation then deletes this step-up.
+     */
+    private grantStepUp(
+        actor: AuthUser,
+        sid: string,
+        verified: VerifiedUser,
+    ): Promise<boolean> {
+        return runInTransaction(async (session) => {
+            const user = await this.userService.lockVerifiedUser(
+                verified,
+                session,
+            );
+            if (!user) return false;
+            if (!(await this.stepUp.sessionExists(actor.userId, sid, session)))
+                throw sessionEnded();
             await this.stepUp.grant(actor.userId, sid, session);
             await this.audit.record(
                 {
-                    actor: auditActor,
+                    actor: { userId: actor.userId, username: actor.username },
                     action: AuditAction.AUTH_REAUTH,
                     targetModel: 'User',
                     targetId: actor.userId,
@@ -73,6 +97,7 @@ export class AuthService {
                 },
                 session,
             );
+            return true;
         }, this.connection);
     }
 
