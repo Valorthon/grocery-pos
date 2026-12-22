@@ -748,7 +748,9 @@ requestId}`. A 5xx never carries details or internals.
   no audit entry, no login attempt spent. Only `POST /v1/csp-report` is
   exempt. The API parses JSON only (no urlencoded parser). main.ts and the
   DB suite share `configureHttpApp` (`common/http-app.ts`). Browser
-  regression, not a gate: `scripts/cross-site-login.mjs`.
+  regression, not a gate: `scripts/cross-site-login.mjs`. CORS
+  (`common/cors.ts`) must list every method a route uses, or the browser
+  never sends it (DELETE, #685); `cors.spec.ts` walks the routes.
 - The axios refresh accepts any 2xx, has a timeout, and marks queued
   requests `_retry`. Only a 401 from refresh logs out; a timeout or 5xx
   doesn't.

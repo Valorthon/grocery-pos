@@ -57,6 +57,9 @@ beforeAll(async () => {
         await db
             .model('User')
             .create({ name, roles: [Role.Seller], passwordHash });
+    await db
+        .model('User')
+        .create({ name: 'owner', roles: [Role.Admin], passwordHash });
 });
 afterAll(async () => {
     await db?.close();
@@ -89,8 +92,8 @@ const cookiesOf = (res: Response): string =>
         .map((line) => line.split(';')[0])
         .join('; ');
 
-async function signIn(): Promise<string> {
-    const res = await post('/auth/login', appHeaders, json('victim'));
+async function signIn(username = 'victim'): Promise<string> {
+    const res = await post('/auth/login', appHeaders, json(username));
     expect(res.status).toBe(201);
     return cookiesOf(res);
 }
@@ -191,6 +194,69 @@ it('the app itself logs in, refreshes and logs out', async () => {
     const out = await post('/auth/logout', { origin: APP, cookie });
     expect(out.status).toBe(201);
     expect(await whoIs(cookie)).toBe(401);
+});
+
+describe('DELETE from a browser (#685)', () => {
+    /** The preflight Chromium sends before the app's credentialed DELETE. */
+    const preflight = (path: string, origin: string) =>
+        fetch(`${base}${path}`, {
+            method: 'OPTIONS',
+            headers: {
+                origin,
+                'access-control-request-method': 'DELETE',
+                'access-control-request-headers': 'content-type,x-terminal-id',
+            },
+        });
+
+    it.each([
+        ['/categories', 'Category'],
+        ['/suppliers', 'Supplier'],
+    ])('an unused %s row is deleted by the app only', async (path, model) => {
+        const rows = db.model(model);
+        const cookie = await signIn('owner');
+        const created = await post(
+            path,
+            { ...appHeaders, cookie },
+            JSON.stringify({ name: 'Unused' }),
+        );
+        expect(created.status).toBe(201);
+        const { _id } = (await created.json()) as { _id: string };
+        const url = `${path}/${_id}`;
+        const remove = (headers: Record<string, string>) =>
+            fetch(`${base}${url}`, {
+                method: 'DELETE',
+                headers: { ...headers, cookie },
+            });
+
+        for (const [, headers] of FOREIGN) {
+            // CORS names the app's origin alone, whoever asks.
+            if (headers.origin) {
+                const answer = await preflight(url, headers.origin);
+                expect(answer.headers.get('access-control-allow-origin')).toBe(
+                    APP,
+                );
+            }
+            await expectRefused(await remove(headers));
+        }
+        expect(await rows.countDocuments({ _id })).toBe(1);
+
+        const allowed = await preflight(url, APP);
+        expect(allowed.status).toBe(204);
+        expect(allowed.headers.get('access-control-allow-origin')).toBe(APP);
+        expect(allowed.headers.get('access-control-allow-credentials')).toBe(
+            'true',
+        );
+        expect(
+            allowed.headers.get('access-control-allow-methods')?.split(','),
+        ).toContain('DELETE');
+        const res = await remove({
+            origin: APP,
+            'sec-fetch-site': 'same-site',
+        });
+        expect(res.status).toBe(200);
+        expect(res.headers.get('access-control-allow-origin')).toBe(APP);
+        expect(await rows.countDocuments({ _id })).toBe(0);
+    });
 });
 
 it('a non-browser client (no Origin, no Fetch Metadata) logs in with JSON, never a form', async () => {

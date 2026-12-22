@@ -4,11 +4,23 @@
  */
 import { request } from 'node:http';
 import { AddressInfo } from 'node:net';
-import { Controller, Get, INestApplication } from '@nestjs/common';
+import {
+    Controller,
+    Get,
+    INestApplication,
+    RequestMethod,
+} from '@nestjs/common';
+import { METHOD_METADATA } from '@nestjs/common/constants';
 import { Test } from '@nestjs/testing';
 import { REQUEST_ID_HEADER } from '@grocery-pos/contracts';
 import { corsFor, corsOptions } from './cors';
 import { RequestIdModule } from './request-id/request-id';
+import { appControllers, handlersOf } from './testing/app-routes';
+
+// Walking AppModule would validate the environment (see route-roles.spec.ts).
+jest.mock('./typed-config/typed-config.module', () => ({
+    TypedConfigModule: class TypedConfigModule {},
+}));
 
 const FRONTEND = 'https://pos.example.com';
 
@@ -82,8 +94,29 @@ describe('corsOptions', () => {
             'GET',
             'POST',
             'PATCH',
+            'DELETE',
             'OPTIONS',
         ]);
+    });
+
+    it('allows the method of every route, or browsers never send it (#685)', () => {
+        const routes = appControllers().flatMap((controller) =>
+            handlersOf(controller).map(([name, handler]) => ({
+                route: `${controller.name}.${name}`,
+                method: RequestMethod[
+                    Reflect.getMetadata(METHOD_METADATA, handler) as number
+                ],
+            })),
+        );
+        expect(routes).toContainEqual({
+            route: 'CategoryController.remove',
+            method: 'DELETE',
+        });
+
+        const allowed = corsOptions(FRONTEND).methods;
+        expect(
+            routes.filter(({ method }) => !allowed?.includes(method)),
+        ).toEqual([]);
     });
 });
 
