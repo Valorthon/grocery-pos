@@ -13,11 +13,28 @@ import constant from '@/constant';
 import { env } from './config/env';
 import { clearSessionMarker } from './utils/session-cookie';
 import { noteClientOutdated } from './utils/client-outdated';
+import {
+    noteSessionRenewed,
+    sessionRenewal,
+    withRefreshLock,
+} from './utils/session-renewal';
 
 interface QueuePromise {
-    resolve: (value?: unknown) => void;
+    resolve: (refreshed: boolean) => void;
     reject: (reason?: unknown) => void;
 }
+
+type SentRequest = InternalAxiosRequestConfig & {
+    /** The session renewal this request was last sent under (#696). */
+    _renewal?: string | null;
+    /** Sent again because another tab had renewed the session. */
+    _resent?: boolean;
+    /** Sent again after a refresh: a second 401 is final. */
+    _retry?: boolean;
+};
+
+/** Lets a holder whose refresh times out free the lock before we give up. */
+const LOCK_MARGIN_MS = 1000;
 
 /**
  * single-pc (#364): every request names this build's wire version; the API
@@ -47,14 +64,16 @@ export function setSessionExpiredHandler(handler: () => Promise<void>): void {
 
 let isSessionDialogShown = false;
 let isRefreshing = false;
+/** Someone waiting on the refresh in flight needs a new token regardless. */
+let refreshRequired = false;
 let failedQueue: QueuePromise[] = [];
 
-const processQueue = (error: AxiosError | null) => {
+const processQueue = (error: AxiosError | null, refreshed = true) => {
     failedQueue.forEach((prom) => {
         if (error) {
             prom.reject(error);
         } else {
-            prom.resolve();
+            prom.resolve(refreshed);
         }
     });
 
@@ -83,6 +102,7 @@ const TERMINAL_ROUTES = /^\/?(shifts|sales|offline)(\/|\?|$)/;
 api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
     if (config.url && TERMINAL_ROUTES.test(config.url))
         config.headers[TERMINAL_ID_HEADER] = terminalId();
+    (config as SentRequest)._renewal = sessionRenewal();
     if (config.data instanceof FormData) {
         delete config.headers['Content-Type'];
     } else {
@@ -101,32 +121,54 @@ api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
  * below and after a self-rename, so the access token carries the new
  * username (#106).
  */
-export function refreshSession(): Promise<void> {
+export async function refreshSession(): Promise<void> {
+    await renewSession();
+}
+
+/**
+ * `refreshSession`, one tab at a time (#696). `refusedUnder` is the renewal
+ * the 401ed request was sent under: when another tab has renewed the
+ * session since, nothing is sent and the answer is `false` (the request
+ * only has to be sent again). Without it a refresh always goes out.
+ */
+function renewSession(refusedUnder?: string | null): Promise<boolean> {
     if (isRefreshing) {
-        return new Promise<void>((resolve, reject) => {
-            failedQueue.push({ resolve: () => resolve(), reject });
+        if (refusedUnder === undefined) refreshRequired = true;
+        return new Promise<boolean>((resolve, reject) => {
+            failedQueue.push({ resolve, reject });
         });
     }
     isRefreshing = true;
+    refreshRequired = refusedUnder === undefined;
     return (async () => {
         try {
-            // Bare axios, so a 401 here cannot recurse into the
-            // interceptor. Bounded like every other call (bare axios
-            // defaults to no timeout, which would park every queued
-            // request forever). Any 2xx is success: axios rejects
-            // anything else.
-            await axios.post(
-                `${env.VITE_API_URL}${constant.refresh}`,
-                {},
-                {
-                    withCredentials: true, // Send cookies with refresh token
-                    timeout: env.VITE_API_TIMEOUT,
-                    headers: wireHeaders,
+            const refreshed = await withRefreshLock(
+                env.VITE_API_TIMEOUT + LOCK_MARGIN_MS,
+                async () => {
+                    if (!refreshRequired && sessionRenewal() !== refusedUnder)
+                        return false;
+                    // Bare axios, so a 401 here cannot recurse into the
+                    // interceptor. Bounded like every other call (bare
+                    // axios defaults to no timeout, which would park every
+                    // queued request forever). Any 2xx is success: axios
+                    // rejects anything else.
+                    await axios.post(
+                        `${env.VITE_API_URL}${constant.refresh}`,
+                        {},
+                        {
+                            withCredentials: true, // Send the refresh cookie
+                            timeout: env.VITE_API_TIMEOUT,
+                            headers: wireHeaders,
+                        },
+                    );
+                    noteSessionRenewed();
+                    return true;
                 },
             );
-            processQueue(null);
+            processQueue(null, refreshed);
             isRefreshing = false;
-            isSessionDialogShown = false;
+            if (refreshed) isSessionDialogShown = false;
+            return refreshed;
         } catch (refreshError) {
             console.error('Token refresh failed:', refreshError);
 
@@ -167,13 +209,18 @@ export function refreshSession(): Promise<void> {
 // guard before the handler runs, so the first attempt was not recorded.)
 // Any new non-idempotent POST must carry a key the same way before it can
 // go through this path. Queued replays are marked `_retry` too, so each
-// request is refreshed for at most once: a second 401 is final.
+// request is refreshed for at most once: a second 401 is final. A replay on
+// another tab's renewal (#696) comes before that and happens at most once.
 api.interceptors.response.use(
-    (response) => response,
+    (response) => {
+        // A new session, whose end is to be announced again even if other
+        // tabs do all its refreshes (#696).
+        if (response.config.url === constant.login)
+            isSessionDialogShown = false;
+        return response;
+    },
     async (error: AxiosError) => {
-        const originalRequest = error.config as InternalAxiosRequestConfig & {
-            _retry?: boolean;
-        };
+        const originalRequest = error.config as SentRequest;
         // A 401 is the session's answer: every AUTH_* ErrorCode is a 401 on
         // the API (and nothing else is), so the status is the check here.
         // Where a specific reason matters, callers read `apiErrorCode`.
@@ -185,8 +232,12 @@ api.interceptors.response.use(
             // One refresh per request: if the replay 401s too, it is
             // rejected instead of refreshing again. A refresh failure
             // rejects with the refresh's own error.
-            originalRequest._retry = true;
-            await refreshSession();
+            const refreshed = await renewSession(
+                originalRequest._resent ? undefined : originalRequest._renewal,
+            );
+            if (refreshed || originalRequest._resent)
+                originalRequest._retry = true;
+            else originalRequest._resent = true;
             return api(originalRequest);
         }
 

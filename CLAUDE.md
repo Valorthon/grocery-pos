@@ -754,6 +754,13 @@ requestId}`. A 5xx never carries details or internals.
 - The axios refresh accepts any 2xx, has a timeout, and marks queued
   requests `_retry`. Only a 401 from refresh logs out; a timeout or 5xx
   doesn't.
+- Tabs of one browser refresh one at a time (#696, `utils/session-renewal.ts`):
+  a Web Lock around the refresh, and a random id in localStorage
+  (`grocery_pos_session_renewal_v1`) that changes with each success. A
+  request refused under an older id than the current one is only sent
+  again, once; a second 401 refreshes. A self-rename always refreshes. A lock
+  held longer than the API timeout plus 1 s, or no Locks API, refreshes
+  without it. The server still rotates a token once, with no grace period.
 - Login errors are chosen by status only (`login-error.ts`): 400/401 the
   generic message, 429 "try again in…", network/5xx "can't reach the
   server". The login page has no Remember me, Privacy or Terms; a forgotten
