@@ -4,9 +4,10 @@
             v-for="action in actions"
             :key="action.id"
             type="button"
-            class="min-h-11 px-3 py-2 rounded-control border text-xs font-bold inline-flex items-center gap-1.5 transition-colors focus-ring disabled:opacity-40"
+            class="min-h-11 min-w-11 px-3 py-2 rounded-control border text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors focus-ring disabled:opacity-40"
             :class="BUTTON_TONES[action.tone]"
             :title="action.title"
+            :aria-label="action.iconOnly ? action.label : undefined"
             :disabled="action.disabled"
             :aria-keyshortcuts="action.shortcut"
             :data-testid="action.id"
@@ -15,11 +16,11 @@
             <component
                 :is="action.icon"
                 v-if="action.icon"
-                class="w-3.5 h-3.5"
+                :class="action.iconOnly ? 'w-4 h-4' : 'w-3.5 h-3.5'"
                 aria-hidden="true"
             />
-            <span>{{ action.label }}</span>
-            <span class="hidden sm:inline-flex"
+            <span v-if="!action.iconOnly">{{ action.label }}</span>
+            <span v-if="action.shortcut" class="hidden sm:inline-flex"
                 ><KeyHint>{{ action.shortcut }}</KeyHint></span
             >
         </button>
@@ -45,7 +46,7 @@
         </template>
         <template #menu>
             <button
-                v-for="action in actions"
+                v-for="action in menuActions"
                 :key="action.id"
                 type="button"
                 role="menuitem"
@@ -76,7 +77,7 @@
  * item puts the focus on the trigger before the action runs, so a dialog
  * it opens has somewhere to give the focus back to.
  */
-import { onBeforeUnmount, ref, useTemplateRef, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue';
 import { ChevronDown } from '@lucide/vue';
 import BaseDropdown from '@/components/ui/BaseDropdown.vue';
 import KeyHint from '@/components/ui/KeyHint.vue';
@@ -85,7 +86,8 @@ import { anyModalOpen } from '@/components/ui/modal-stack';
 import { useMediaQuery } from '@/composables/useMediaQuery';
 import type { RegisterAction } from './register-actions';
 
-defineProps<{ actions: readonly RegisterAction[] }>();
+const props = defineProps<{ actions: readonly RegisterAction[] }>();
+const menuActions = computed(() => props.actions.filter((a) => !a.iconOnly));
 
 const BUTTON_TONES: Record<RegisterAction['tone'], string> = {
     plain: 'bg-surface hover:bg-paper border-line-strong text-ink',

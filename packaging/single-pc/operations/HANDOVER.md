@@ -39,6 +39,29 @@ see [the LAN terminals guide](LAN-TERMINALS.md).
 - Do not clear Chrome's browsing data: it holds parked tickets and offline
   cash sales that have not been sent yet.
 
+## A second screen for the customer
+
+You can add a second screen that shows the customer the items, the total, your
+GCash QR and the change.
+
+1. Plug in the screen. In Windows, right-click the desktop > **Display
+   settings** > **Multiple displays** and choose **Extend these displays**,
+   not Duplicate.
+2. Open the shift and go to the register. Press the screen button after **End
+   Shift** ("Open customer display").
+3. The first time, Chrome asks to manage windows on all your displays. Choose
+   **Allow** and the display opens on the other screen. If it was blocked,
+   drag the window there. If Chrome blocks the pop-up, allow pop-ups for this
+   site and press the button again.
+4. Press the screen button again: the display goes full screen.
+5. **Click once on the register**, then scan. The click matters: the scanner
+   types into whichever window was used last.
+
+Do steps 2, 4 and 5 again each day. The display has no buttons and shows
+"Welcome!" between sales. The GCash QR is the one saved in **Admin > Store
+settings**. If the register page crashes, reload it, close the dead display
+window and press the button again.
+
 ## Taxes and official receipts
 
 Totals are non-VAT; this app computes no tax. VAT, SC/PWD discounts and BIR

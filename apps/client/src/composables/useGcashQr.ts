@@ -1,6 +1,7 @@
 import { computed, shallowRef } from 'vue';
-import type { GcashQrImage, StoreGcashQr } from '@grocery-pos/contracts';
+import type { StoreGcashQr } from '@grocery-pos/contracts';
 import api from '@/axios';
+import { gcashQrSrc } from '@/utils/gcash-qr-src';
 import { useListFetch } from './useListFetch';
 
 /**
@@ -9,10 +10,7 @@ import { useListFetch } from './useListFetch';
  */
 export const GCASH_QR_TIMEOUT_MS = 60_000;
 
-/** `image` as a data URL for an `<img>`. */
-export function gcashQrSrc(image: GcashQrImage): string {
-    return `data:${image.mimeType};base64,${image.data}`;
-}
+export { gcashQrSrc };
 
 /**
  * The store's GCash QR (#705), readable by SELLER and ADMIN. `src` is a

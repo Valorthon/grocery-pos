@@ -28,6 +28,7 @@ export * from './audit.js';
 
 export * from './settings.js';
 export * from './gcash-qr.js';
+export * from './customer-display.js';
 export * from './purchase-order.js';
 export * from './release.js';
 export * from './product-name.js';

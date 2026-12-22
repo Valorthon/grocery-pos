@@ -405,6 +405,33 @@ shortfall for an admin to reconcile. Normal online checkout still refuses
 overselling. Server price proofs and bounded upload validation prevent using
 this path to invent prices or arbitrary product units.
 
+## Customer display (#603)
+
+A second screen facing the customer shows the store name and "Welcome!", then
+the items and running total, the GCash amount with the store's QR, and the
+cash received and change.
+
+1. Plug in the screen. In Windows, right-click the desktop > **Display
+   settings** > **Multiple displays** and choose **Extend these displays**,
+   not Duplicate.
+2. Open the shift and go to the register. Press the screen button after **End
+   Shift** ("Open customer display").
+3. The first time, Chrome asks to manage windows on all your displays. Choose
+   **Allow** and the display opens on the other screen. If it was blocked,
+   drag the window there. If Chrome blocks the pop-up, allow pop-ups for this
+   site and press the button again.
+4. Press the screen button again: the display goes full screen.
+5. **Click once on the register**, then scan. The click matters: the scanner
+   types into whichever window was used last.
+
+The display needs no login and has no buttons. It shows the register of the
+same Chrome profile on the same PC, online or offline, and goes back to
+"Welcome!" when the register closes. With several register tabs it follows the
+one last used. Reloading either window is safe; press the button to make a
+reloaded display full screen again. If the register page crashes, a display
+opened by its button crashes with it: reload the register, close the dead
+display window and press the button again.
+
 ## Categories (#39)
 
 Admins manage categories under **Categories**: names are unique without regard to

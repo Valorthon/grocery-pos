@@ -475,6 +475,12 @@ const props = defineProps<{
 
 const emit = defineEmits<{
     (e: 'update:modelValue', value: boolean): void;
+    /**
+     * Centavos the customer pays by GCash as picked now: all of it, or a
+     * split's GCash part once the cash is typed. Null otherwise, and when
+     * the dialog closes. For the customer display (#603).
+     */
+    (e: 'gcash-due', centavos: number | null): void;
 }>();
 
 const formId = useId();
@@ -705,6 +711,20 @@ watch(
     },
     { immediate: true },
 );
+
+const gcashDue = computed(() => {
+    // Offline it can't be recorded, so the customer must not pay it.
+    if (!props.modelValue || props.cashOnly) return null;
+    if (method.value === PaymentType.GCASH) return total.value;
+    if (
+        method.value === PaymentType.SPLIT &&
+        split.value.cash > 0 &&
+        !split.value.coversTotal
+    )
+        return split.value.gcash;
+    return null;
+});
+watch(gcashDue, (centavos) => emit('gcash-due', centavos));
 
 async function finish() {
     const request = payment.value;
