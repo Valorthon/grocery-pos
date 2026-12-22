@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type App, createApp, nextTick } from 'vue';
+import { AxiosError, type AxiosResponse } from 'axios';
 import { createPinia, type Pinia, setActivePinia } from 'pinia';
 import {
     CUSTOMER_DISPLAY_CHANNEL,
     CUSTOMER_DISPLAY_VERSION as v,
     type CurrentShiftView,
     DiscountType,
+    ErrorCode,
     parseCustomerDisplayMessage,
     PaymentType,
     SaleStatus,
@@ -192,8 +194,19 @@ async function atPayment() {
     await press('F9');
     expect(byId('payment-methods')).not.toBeNull();
 }
+const lost = () => new AxiosError('Network Error');
+function refusal(status: number, error: ErrorCode) {
+    const data = { statusCode: status, error, message: 'Refused' };
+    return new AxiosError('refused', undefined, undefined, undefined, {
+        status,
+        data,
+    } as AxiosResponse);
+}
 async function sell(answer: object) {
     post.mockResolvedValue({ data: answer });
+    await submit();
+}
+async function submit() {
     byId<HTMLButtonElement>('checkout-confirm')!.form!.dispatchEvent(
         new Event('submit', { bubbles: true, cancelable: true }),
     );
@@ -521,6 +534,273 @@ describe('paying by GCash on the customer display (#603)', () => {
         answer(image('QQ=='));
         await flush();
         expect(document.querySelector('#display img')).toBeNull();
+    });
+});
+
+describe('after Confirm, the customer is not asked again (#709)', () => {
+    const REFERENCE = '1234567890123';
+    const gcashReceipt = () =>
+        receipt({
+            paymentType: PaymentType.GCASH,
+            tenders: [{ type: 'GCASH', amount: 19000 }],
+            changeGiven: 0,
+            totalAmount: 19000,
+        });
+    const notAsking = () => {
+        expect(screen()).toBe('basket');
+        expect(shown()).toContain('Total₱190.00');
+        expect(document.querySelector('#display img')).toBeNull();
+    };
+    async function atGcash() {
+        await atPayment();
+        await method(PaymentType.GCASH);
+        await type('GCash reference number', REFERENCE);
+        expect(screen()).toBe('gcash');
+    }
+
+    it('shows the ticket while the server has not answered', async () => {
+        await atGcash();
+        let answer: (value: object) => void = () => {};
+        post.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+        await submit();
+        notAsking();
+        answer({ data: gcashReceipt() });
+        await flush();
+        expect(screen()).toBe('paid');
+        expect(shown()).toMatch(/Paid by GCash\s*₱190.00/);
+    });
+
+    it.each([
+        ['no answer', lost],
+        ['a 500', () => refusal(500, ErrorCode.INTERNAL_ERROR)],
+        [
+            'a sale still in progress',
+            () => refusal(409, ErrorCode.SALE_IN_PROGRESS),
+        ],
+    ])('stays quiet after %s, until the retry is paid', async (_, failure) => {
+        await atGcash();
+        bus.sent.length = 0;
+        post.mockRejectedValue(failure());
+        await submit();
+        notAsking();
+        // Picked again, as a split too, and after closing the dialog.
+        await method(PaymentType.CASH);
+        await method(PaymentType.GCASH);
+        notAsking();
+        await method(PaymentType.SPLIT);
+        await type('Customer cash given', '40');
+        notAsking();
+        await button('Back');
+        await press('F9');
+        await method(PaymentType.GCASH);
+        notAsking();
+        // The register is reloaded: the attempt comes back with the ticket.
+        registers.pop()!.unmount();
+        openRegister(login('u-ana'));
+        await flush();
+        await press('F9');
+        await method(PaymentType.GCASH);
+        notAsking();
+        expect(JSON.stringify(bus.sent)).not.toContain('"screen":"gcash"');
+
+        await type('GCash reference number', REFERENCE);
+        await sell(gcashReceipt());
+        expect(screen()).toBe('paid');
+        // The next customer is asked as usual.
+        await button('Next Sale');
+        useCartStore().add(MILK);
+        await flush();
+        await press('F9');
+        await method(PaymentType.GCASH);
+        expect(shown()).toMatch(/Pay\s*₱95.00/);
+    });
+
+    it.each([
+        ['stock', 400, ErrorCode.VALIDATION_INVALID_INPUT],
+        ['duplicate reference', 409, ErrorCode.SALE_DUPLICATE_REFERENCE],
+        ['approval', 403, ErrorCode.OVERRIDE_INVALID],
+    ])(
+        'asks again after a %s refusal only when the cashier does',
+        async (_, status, code) => {
+            await atGcash();
+            post.mockRejectedValue(refusal(status, code));
+            await submit();
+            notAsking();
+            // The customer has paid; only the reference was mistyped.
+            await type('GCash reference number', '1234567890124');
+            notAsking();
+            await method(PaymentType.GCASH);
+            expect(shown()).toMatch(/Pay\s*₱190.00/);
+            await submit();
+            notAsking();
+            await button('Back');
+            await press('F9');
+            expect(screen()).toBe('basket');
+            await method(PaymentType.GCASH);
+            expect(screen()).toBe('gcash');
+            // Refused every time so far; now an answer is lost. A refusal after
+            // that says nothing about the lost one.
+            await type('GCash reference number', REFERENCE);
+            post.mockRejectedValue(lost());
+            await submit();
+            post.mockRejectedValue(refusal(status, code));
+            await submit();
+            await method(PaymentType.GCASH);
+            notAsking();
+        },
+    );
+
+    it.each([
+        ['stock', 400, ErrorCode.VALIDATION_INVALID_INPUT],
+        ['duplicate reference', 409, ErrorCode.SALE_DUPLICATE_REFERENCE],
+    ])(
+        'stays quiet when an unanswered ticket is edited, then refused (%s)',
+        async (_, status, code) => {
+            await atGcash();
+            post.mockRejectedValue(lost());
+            await submit();
+            await button('Back');
+            useCartStore().add(MILK);
+            await flush();
+            await press('F9');
+            await method(PaymentType.GCASH);
+            await type('GCash reference number', REFERENCE);
+            bus.sent.length = 0;
+            post.mockRejectedValue(refusal(status, code));
+            await submit();
+            await method(PaymentType.CASH);
+            await method(PaymentType.GCASH);
+            expect(screen()).toBe('basket');
+            expect(shown()).toContain('Total₱285.00');
+            expect(JSON.stringify(bus.sent)).not.toContain('"screen":"gcash"');
+            // Not the next cashier's business.
+            await button('Back');
+            useCartStore().setOwner('u-ben');
+            useCartStore().add(MILK);
+            await flush();
+            await press('F9');
+            await method(PaymentType.GCASH);
+            expect(shown()).toMatch(/Pay\s*₱95.00/);
+        },
+    );
+
+    it.each([
+        ['duplicate reference', 409, ErrorCode.SALE_DUPLICATE_REFERENCE],
+        ['expired approval', 403, ErrorCode.OVERRIDE_INVALID],
+    ])(
+        'can ask again after a %s refusal, then a cancelled approval',
+        async (_, status, code) => {
+            await atGcash();
+            post.mockRejectedValue(refusal(status, code));
+            await submit();
+            post.mockRejectedValue(refusal(403, ErrorCode.OVERRIDE_REQUIRED));
+            await submit();
+            notAsking();
+            await button('Cancel');
+            expect(byId('checkout-error')!.textContent).toContain(
+                'Nothing was charged',
+            );
+            notAsking();
+            await method(PaymentType.GCASH);
+            expect(shown()).toMatch(/Pay\s*₱190.00/);
+        },
+    );
+
+    it('stays quiet when another tab sent the key during the refused send', async () => {
+        await atGcash();
+        post.mockImplementation(() => {
+            // This tab ignores the other's write while its own send runs.
+            const key = 'grocery_pos_cart_v1:u-ana';
+            const saved = JSON.parse(localStorage.getItem(key)!) as {
+                attempt: { claim: string };
+            };
+            saved.attempt.claim = 'other-tab';
+            localStorage.setItem(key, JSON.stringify(saved));
+            return Promise.reject(
+                refusal(409, ErrorCode.SALE_DUPLICATE_REFERENCE),
+            );
+        });
+        await submit();
+        await method(PaymentType.GCASH);
+        notAsking();
+    });
+
+    it('stays quiet when another tab sent the refused ticket again', async () => {
+        await atGcash();
+        post.mockRejectedValue(
+            refusal(409, ErrorCode.SALE_DUPLICATE_REFERENCE),
+        );
+        await submit();
+        await method(PaymentType.GCASH);
+        expect(screen()).toBe('gcash');
+        const cart = useCartStore();
+        cart.setAttempt({ ...cart.attempt!, claim: 'other-tab' });
+        await flush();
+        notAsking();
+    });
+
+    it('does not ask for a total the refusal changed', async () => {
+        await atGcash();
+        post.mockRejectedValue(
+            refusal(400, ErrorCode.VALIDATION_INVALID_INPUT),
+        );
+        const answers = get.getMockImplementation()!;
+        get.mockImplementation((url: string) =>
+            url.startsWith('/products/')
+                ? Promise.resolve({ data: { _id: 'p-milk', price: 10000 } })
+                : (answers(url) as Promise<object>),
+        );
+        await submit();
+        expect(screen()).toBe('basket');
+        expect(shown()).toContain('Total₱200.00');
+        await method(PaymentType.GCASH);
+        expect(shown()).toMatch(/Pay\s*₱200.00/);
+    });
+
+    it('does the same for the GCash part of a split', async () => {
+        await atPayment();
+        await method(PaymentType.SPLIT);
+        await type('Customer cash given', '40');
+        await type('GCash reference number', REFERENCE);
+        expect(shown()).toMatch(/Pay\s*₱150.00/);
+        post.mockRejectedValue(
+            refusal(409, ErrorCode.SALE_DUPLICATE_REFERENCE),
+        );
+        await submit();
+        notAsking();
+        await type('Customer cash given', '50');
+        expect(shown()).toMatch(/Pay\s*₱140.00/);
+        post.mockRejectedValue(lost());
+        await submit();
+        notAsking();
+        await type('Customer cash given', '40');
+        notAsking();
+        await sell(
+            receipt({
+                paymentType: PaymentType.SPLIT,
+                tenders: [
+                    { type: 'CASH', amount: 5000 },
+                    { type: 'GCASH', amount: 14000 },
+                ],
+                changeGiven: 0,
+                totalAmount: 19000,
+            }),
+        );
+        expect(shown()).toMatch(/Paid by GCash\s*₱140.00/);
+    });
+
+    it('asks for the next ticket once this one is voided', async () => {
+        await atGcash();
+        post.mockRejectedValue(lost());
+        await submit();
+        await button('Back');
+        await click(byId('void-ticket')!);
+        await button('Void Ticket');
+        useCartStore().add(MILK);
+        await flush();
+        await press('F9');
+        await method(PaymentType.GCASH);
+        expect(shown()).toMatch(/Pay\s*₱95.00/);
     });
 });
 

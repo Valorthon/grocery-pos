@@ -1325,7 +1325,15 @@ requestId}`. A 5xx never carries details or internals.
 - The QR is read again on every GCash pick, shown only once that read
   succeeds, and sent once per pick (`qr`; states name its id): up to 550 KB
   on the thread the display shares with the register. No GCash request while
-  offline. The QR screen is white with 11% of the QR's side around it, the
+  offline. From Confirm on the display shows the ticket, not the request
+  (#709): never while the sale may be recorded (`mayBeRecorded`: the
+  checkout attempt is in flight or unanswered, also reopened or reloaded),
+  and after a known refusal only once the cashier picks a method or types
+  the split's cash again, since the customer may have paid (a mistyped
+  reference). An unanswered sale keeps its ticket quiet after an edit and a refusal too (in memory: a reload after a 400 forgets
+  it). A reload forgets a known refusal (quiet). A ticket emptied
+  line by line after an unanswered sale keeps the next one quiet until a
+  sale completes or a void. The QR screen is white with 11% of the QR's side around it, the
   4-module quiet zone of a picture cropped to its edge.
 - Several register tabs: the display follows the one last in use (highest
   `activeAt`, set on focus). A closed one says `gone` (idle at once); one that
