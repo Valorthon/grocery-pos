@@ -423,16 +423,17 @@ async function addRow(page, { noun, screen, rows, field }, name) {
 async function deleteRow(page, name) {
     await page.getByRole('button', { name: `Actions for ${name}` }).click();
     await page.getByRole('menuitem', { name: 'Delete' }).click();
-    const answer = Promise.race(
-        ['requestfinished', 'requestfailed'].map((event) =>
-            page.waitForEvent(event, (req) => req.method() === 'DELETE'),
+    const [req] = await Promise.all([
+        Promise.race(
+            ['requestfinished', 'requestfailed'].map((event) =>
+                page.waitForEvent(event, (req) => req.method() === 'DELETE'),
+            ),
         ),
-    );
-    await page
-        .getByRole('dialog')
-        .getByRole('button', { name: 'Delete' })
-        .click();
-    const req = await answer;
+        page
+            .getByRole('dialog')
+            .getByRole('button', { name: 'Delete' })
+            .click(),
+    ]);
     const failure = req.failure();
     return failure ? failure.errorText : (await req.response()).status();
 }
