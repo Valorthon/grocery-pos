@@ -164,13 +164,20 @@ function place() {
     const menu = menuRef.value;
     if (!trigger || !menu) return;
     const box = trigger.getBoundingClientRect();
-    const height = menu.offsetHeight;
+    // Its whole height, also while capped below.
+    const height = menu.offsetHeight - menu.clientHeight + menu.scrollHeight;
     const below = window.innerHeight - box.bottom;
     const up = below < height + GAP && box.top > below;
     placement.value = up ? 'above' : 'below';
     const style: Record<string, string> = up
         ? { bottom: `${window.innerHeight - box.top + GAP}px` }
         : { top: `${box.bottom + GAP}px` };
+    // Taller than the room there is (a short screen, #702): it scrolls.
+    const room = (up ? box.top : below) - GAP - MARGIN;
+    if (height > room) {
+        style.maxHeight = `${room}px`;
+        style.overflowY = 'auto';
+    }
     // Aligned to the trigger's edge, then kept MARGIN inside the viewport.
     const width = menu.offsetWidth;
     const viewport = document.documentElement.clientWidth;

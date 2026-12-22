@@ -9,11 +9,13 @@
             ref="ticketColumn"
             class="flex-1 flex flex-col min-h-0 min-w-0 overflow-hidden bg-surface"
         >
-            <div class="p-4 sm:p-5 bg-surface shrink-0 border-b border-line">
+            <div
+                class="px-4 py-2 sm:p-5 bg-surface shrink-0 border-b border-line"
+            >
                 <div
-                    class="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-line"
+                    class="flex sm:flex-wrap items-center justify-between gap-3 pb-2 sm:pb-3.5 border-b border-line"
                 >
-                    <div>
+                    <div class="min-w-0">
                         <div class="flex flex-wrap items-center gap-2">
                             <span
                                 v-if="shiftStore.activeShift"
@@ -31,117 +33,22 @@
                                 />
                                 <span>No Active Shift</span>
                             </span>
+                            <!-- Seen without opening the menu (#702). -->
+                            <span
+                                class="sm:hidden num px-2.5 py-0.5 rounded-full bg-paper text-ink border border-line text-xs font-bold"
+                                data-testid="parked-count"
+                            >
+                                {{ parkedLabel }}
+                            </span>
                         </div>
                         <h1
-                            class="font-display text-xl sm:text-2xl font-[800] text-ink tracking-tight mt-1"
+                            class="font-display text-xl sm:text-2xl font-[800] text-ink tracking-tight sm:mt-1"
                         >
                             Checkout Register
                         </h1>
                     </div>
 
-                    <div class="flex flex-wrap items-center gap-2">
-                        <button
-                            type="button"
-                            class="min-h-11 px-3 py-2 rounded-control bg-surface hover:bg-paper border border-line-strong text-ink text-xs font-bold inline-flex items-center gap-1.5 focus-ring disabled:opacity-40"
-                            :disabled="
-                                isTicketLocked ||
-                                !cartStore.items.length ||
-                                !shiftStore.activeShift
-                            "
-                            :aria-keyshortcuts="REGISTER_KEYS.PARK"
-                            data-testid="park-ticket"
-                            @click="openPark"
-                        >
-                            Park Ticket
-                            <span class="hidden sm:inline-flex"
-                                ><KeyHint>{{
-                                    REGISTER_KEYS.PARK
-                                }}</KeyHint></span
-                            >
-                        </button>
-                        <button
-                            type="button"
-                            class="min-h-11 px-3 py-2 rounded-control bg-surface hover:bg-paper border border-line-strong text-ink text-xs font-bold inline-flex items-center gap-1.5 focus-ring disabled:opacity-40"
-                            :disabled="isTicketLocked"
-                            :aria-keyshortcuts="REGISTER_KEYS.PARKED"
-                            data-testid="parked-tickets"
-                            @click="parkedOpen = true"
-                        >
-                            Parked ({{ cartStore.parked.length }})
-                            <span class="hidden sm:inline-flex"
-                                ><KeyHint>{{
-                                    REGISTER_KEYS.PARKED
-                                }}</KeyHint></span
-                            >
-                        </button>
-                        <template v-if="shiftStore.activeShift">
-                            <button
-                                type="button"
-                                class="min-h-11 px-3 py-2 rounded-control bg-success-bg hover:bg-leaf-100 border border-success-border text-success-fg text-xs font-bold flex items-center gap-1.5 transition-colors focus-ring"
-                                title="Add change when drawer coins or small bills run low"
-                                :aria-keyshortcuts="REGISTER_KEYS.CASH_IN"
-                                data-testid="cash-in"
-                                @click="
-                                    shiftStore.drawerAction =
-                                        DrawerMovementType.CASH_IN
-                                "
-                            >
-                                <ArrowDownLeft
-                                    class="w-3.5 h-3.5"
-                                    aria-hidden="true"
-                                />
-                                <span>+ Cash In</span>
-                                <span class="hidden sm:inline-flex"
-                                    ><KeyHint>{{
-                                        REGISTER_KEYS.CASH_IN
-                                    }}</KeyHint></span
-                                >
-                            </button>
-
-                            <button
-                                type="button"
-                                class="min-h-11 px-3 py-2 rounded-control bg-warning-bg hover:bg-citrus-100 border border-warning-border text-warning-fg text-xs font-bold flex items-center gap-1.5 transition-colors focus-ring"
-                                title="Drop excess cash safely to the back office safe"
-                                :aria-keyshortcuts="REGISTER_KEYS.CASH_DROP"
-                                data-testid="cash-drop"
-                                @click="
-                                    shiftStore.drawerAction =
-                                        DrawerMovementType.CASH_DROP
-                                "
-                            >
-                                <ArrowUpRight
-                                    class="w-3.5 h-3.5"
-                                    aria-hidden="true"
-                                />
-                                <span>- Cash Drop</span>
-                                <span class="hidden sm:inline-flex"
-                                    ><KeyHint>{{
-                                        REGISTER_KEYS.CASH_DROP
-                                    }}</KeyHint></span
-                                >
-                            </button>
-
-                            <button
-                                type="button"
-                                class="min-h-11 px-3 py-2 rounded-control bg-danger-bg hover:bg-surface border border-danger-border text-danger-fg text-xs font-bold flex items-center gap-1.5 transition-colors focus-ring"
-                                title="Count physical cash in drawer, generate Z-Read report"
-                                :aria-keyshortcuts="REGISTER_KEYS.END_SHIFT"
-                                data-testid="end-shift"
-                                @click="shiftStore.shiftOutOpen = true"
-                            >
-                                <Calculator
-                                    class="w-3.5 h-3.5"
-                                    aria-hidden="true"
-                                />
-                                <span>End Shift</span>
-                                <span class="hidden sm:inline-flex"
-                                    ><KeyHint>{{
-                                        REGISTER_KEYS.END_SHIFT
-                                    }}</KeyHint></span
-                                >
-                            </button>
-                        </template>
-                    </div>
+                    <RegisterActions :actions="actions" />
                 </div>
 
                 <RegisterScanBox
@@ -218,7 +125,7 @@
             <div
                 v-if="!isLarge"
                 data-testid="tender-footer"
-                class="shrink-0 border-t border-line bg-surface px-4 py-3 flex items-center justify-between gap-3 shadow-overlay"
+                class="shrink-0 border-t border-line bg-surface px-3 py-2 sm:px-4 sm:py-3 flex items-center justify-between gap-2 sm:gap-3 shadow-overlay"
             >
                 <div class="min-w-0">
                     <p
@@ -239,7 +146,7 @@
                     aria-haspopup="dialog"
                     :aria-expanded="tender.isSheet.value"
                     aria-controls="tender-panel"
-                    class="min-h-11 min-w-11 px-5 py-3 bg-citrus-500 hover:bg-citrus-400 active:bg-citrus-600 active:scale-[0.98] text-ink rounded-card font-bold text-base flex items-center justify-center gap-2 shadow-card transition-all focus-ring shrink-0"
+                    class="min-h-11 min-w-11 px-3 sm:px-5 py-3 bg-citrus-500 hover:bg-citrus-400 active:bg-citrus-600 active:scale-[0.98] text-ink rounded-card font-bold text-base flex items-center justify-center gap-2 shadow-card transition-all focus-ring shrink-0"
                     @click="tender.show()"
                 >
                     <CreditCard class="w-5 h-5" aria-hidden="true" />
@@ -392,11 +299,12 @@ import ParkedTicketsDialog from '@/components/User/Sales/ParkedTicketsDialog.vue
 import ManagerOverrideDialog from '@/components/User/Sales/ManagerOverrideDialog.vue';
 import { lineKey, PARKED_LABEL_MAX, useCartStore } from '@/stores/cart';
 import { useShiftStore } from '@/stores/shift';
-import KeyHint from '@/components/ui/KeyHint.vue';
 import { Color, REGISTER_TOAST_IDLE, useUIStore } from '@/stores/ui';
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue';
 import CheckoutModal from '@/components/User/Sales/CheckoutModal.vue';
 import ReceiptModal from '@/components/User/Sales/ReceiptModal.vue';
+import RegisterActions from '@/components/User/Sales/RegisterActions.vue';
+import type { RegisterAction } from '@/components/User/Sales/register-actions';
 import RegisterScanBox from '@/components/User/Sales/RegisterScanBox.vue';
 import RegisterMatches from '@/components/User/Sales/RegisterMatches.vue';
 import RegisterTicket from '@/components/User/Sales/RegisterTicket.vue';
@@ -412,6 +320,7 @@ import { formatCurrency } from '@/utils/currency';
 import {
     isTextEntry,
     REGISTER_KEYS,
+    type Shortcut,
     useRegisterShortcuts,
 } from '@/composables/useRegisterShortcuts';
 import { useStickyFocus } from '@/composables/useStickyFocus';
@@ -457,7 +366,13 @@ const discountOptionsEl = computed(
 // A ticket line the cashier clicked keeps the focus, so Delete can remove
 // it; a printable key typed there still goes to the scan box.
 const sticky = useStickyFocus(() => scanInput.value, {
-    keepOnClick: (el) => el.matches('[data-ticket-line]'),
+    // The open Actions menu's button too, or opening it would close it (#702).
+    keepOnClick: (el) =>
+        el.matches(
+            '[data-ticket-line], [data-testid="register-actions"][aria-expanded="true"]',
+        ),
+    // A scan with the menu open must not press its items (#702).
+    leaveOnTyping: (el) => el.matches('[data-register-action]'),
     holdsFocus: (el) => tender.holdsFocus(el),
 });
 const offline = useOfflineStore();
@@ -634,6 +549,78 @@ function parkTicket() {
         parkError.value =
             err instanceof Error ? err.message : 'Could not park this ticket.';
     }
+}
+
+// ---- The occasional actions: buttons, or the phone's menu (#702), and keys
+
+const parkedLabel = computed(() => `Parked (${cartStore.parked.length})`);
+
+const actions = computed<RegisterAction[]>(() => [
+    {
+        id: 'park-ticket',
+        label: 'Park Ticket',
+        shortcut: REGISTER_KEYS.PARK,
+        tone: 'plain',
+        disabled:
+            isTicketLocked.value ||
+            !cartStore.items.length ||
+            !shiftStore.activeShift,
+        run: openPark,
+    },
+    {
+        id: 'parked-tickets',
+        label: parkedLabel.value,
+        shortcut: REGISTER_KEYS.PARKED,
+        tone: 'plain',
+        disabled: isTicketLocked.value,
+        run: () => (parkedOpen.value = true),
+    },
+    ...(shiftStore.activeShift ? shiftActions : []),
+]);
+
+const shiftActions: RegisterAction[] = [
+    {
+        id: 'cash-in',
+        label: '+ Cash In',
+        shortcut: REGISTER_KEYS.CASH_IN,
+        title: 'Add change when drawer coins or small bills run low',
+        icon: ArrowDownLeft,
+        tone: 'success',
+        run: () => (shiftStore.drawerAction = DrawerMovementType.CASH_IN),
+    },
+    {
+        id: 'cash-drop',
+        label: '- Cash Drop',
+        shortcut: REGISTER_KEYS.CASH_DROP,
+        title: 'Drop excess cash safely to the back office safe',
+        icon: ArrowUpRight,
+        tone: 'warning',
+        run: () => (shiftStore.drawerAction = DrawerMovementType.CASH_DROP),
+    },
+    {
+        id: 'end-shift',
+        label: 'End Shift',
+        shortcut: REGISTER_KEYS.END_SHIFT,
+        title: 'Count physical cash in drawer, generate Z-Read report',
+        icon: Calculator,
+        tone: 'danger',
+        run: () => (shiftStore.shiftOutOpen = true),
+    },
+];
+
+/** An action's Alt key: only while its button or menu item would work. */
+function actionShortcut(id: RegisterAction['id']): Shortcut {
+    const find = () => actions.value.find((a) => a.id === id);
+    return {
+        run: async () => {
+            await backToTicket();
+            find()?.run();
+        },
+        when: () => {
+            const action = find();
+            return !!action && !action.disabled;
+        },
+    };
 }
 
 // ---- Void Ticket (decision 2026-09-25, #23: it asks first)
@@ -852,23 +839,8 @@ useRegisterShortcuts(
         },
         // Alt + letter (#556): each only where its button would work; over
         // the tender sheet (below lg) it closes the sheet first, as F2/F4.
-        [REGISTER_KEYS.PARK]: {
-            run: async () => {
-                await backToTicket();
-                openPark();
-            },
-            when: () =>
-                !isTicketLocked.value &&
-                cartStore.items.length > 0 &&
-                !!shiftStore.activeShift,
-        },
-        [REGISTER_KEYS.PARKED]: {
-            run: async () => {
-                await backToTicket();
-                parkedOpen.value = true;
-            },
-            when: () => !isTicketLocked.value,
-        },
+        [REGISTER_KEYS.PARK]: actionShortcut('park-ticket'),
+        [REGISTER_KEYS.PARKED]: actionShortcut('parked-tickets'),
         [REGISTER_KEYS.VOID]: {
             run: async () => {
                 await backToTicket();
@@ -883,27 +855,9 @@ useRegisterShortcuts(
             },
             when: () => !isTicketLocked.value && lines.undo.value !== null,
         },
-        [REGISTER_KEYS.CASH_IN]: {
-            run: async () => {
-                await backToTicket();
-                shiftStore.drawerAction = DrawerMovementType.CASH_IN;
-            },
-            when: () => !!shiftStore.activeShift,
-        },
-        [REGISTER_KEYS.CASH_DROP]: {
-            run: async () => {
-                await backToTicket();
-                shiftStore.drawerAction = DrawerMovementType.CASH_DROP;
-            },
-            when: () => !!shiftStore.activeShift,
-        },
-        [REGISTER_KEYS.END_SHIFT]: {
-            run: async () => {
-                await backToTicket();
-                shiftStore.shiftOutOpen = true;
-            },
-            when: () => !!shiftStore.activeShift,
-        },
+        [REGISTER_KEYS.CASH_IN]: actionShortcut('cash-in'),
+        [REGISTER_KEYS.CASH_DROP]: actionShortcut('cash-drop'),
+        [REGISTER_KEYS.END_SHIFT]: actionShortcut('end-shift'),
         [REGISTER_KEYS.REMOVE_LINE]: {
             run: removeSelected,
             // The scan box is a text field; deleteTarget decides. Not

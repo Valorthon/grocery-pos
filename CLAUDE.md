@@ -1250,6 +1250,17 @@ requestId}`. A 5xx never carries details or internals.
   the modal stack (`useTenderSheet`); the basket scrolls on its own. From
   `lg` the panel sits beside the ticket. With the sheet on top, F2/F4 close
   it and go to the ticket; F8/F9 open it first (F9 then opens the checkout).
+- Below `sm` (#702, owner decision 2026-12-22) Park Ticket, Parked, Cash
+  In, Cash Drop and End Shift are one 44px "Actions" menu
+  (`RegisterActions`, a floating `BaseDropdown`) in the title row, with
+  "Parked (N)" beside the shift badge; from `sm` they are the buttons. The
+  `actions` list in `Sell.vue` is the one source of label, disabled rule
+  and handler for buttons, items and Alt keys. A key typed with the menu
+  open (a scan) goes to the scan box, never to an item. The strip, header,
+  scan box, ticket, Undo bar and footer have tighter spacing there, so a
+  whole line normally shows at 360x640 and 375x667, Undo bar included (not
+  with e.g. a two-line name plus the stock warning), and the footer's
+  Amount Due fits ₱9,999,999.99 at 320px.
 - Crossing `lg` with the focus in the tender panel keeps it on the same
   control: shrinking opens the sheet, growing closes it without returning
   the focus to its opener.
