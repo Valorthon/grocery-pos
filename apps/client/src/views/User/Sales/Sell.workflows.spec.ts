@@ -5,6 +5,7 @@ import { AxiosError, AxiosHeaders } from 'axios';
 import {
     DiscountType,
     ErrorCode,
+    type OfflinePendingSale,
     PaymentType,
     type ProductView,
     type Receipt,
@@ -628,6 +629,18 @@ describe('Sell lost connection while scanning (#596)', () => {
     });
 });
 
+/** `offline.queue` lists the sale as pending, then answers its receipt. */
+function queueOffline(beforeAnswer: () => void = () => undefined) {
+    const offline = useOfflineStore();
+    return vi.spyOn(offline, 'queue').mockImplementation(() => {
+        offline.pending = [
+            { owner: 'u-ana', receipt: RECEIPT },
+        ] as unknown as OfflinePendingSale[];
+        beforeAnswer();
+        return Promise.resolve(RECEIPT as unknown as Receipt);
+    });
+}
+
 describe('Sell checkout outcomes (#596)', () => {
     it('settles on the original payment when the ticket was already recorded', async () => {
         withTicket();
@@ -765,9 +778,7 @@ describe('Sell checkout outcomes (#596)', () => {
         mount();
         const offline = useOfflineStore();
         offline.setConnection(false);
-        const queue = vi
-            .spyOn(offline, 'queue')
-            .mockResolvedValue(RECEIPT as unknown as Receipt);
+        const queue = queueOffline();
         await press('F9');
         await payCash();
         expect(post).not.toHaveBeenCalled();
@@ -825,4 +836,87 @@ describe('Sell checkout outcomes (#596)', () => {
         expect(useCartStore().attempt).toBeNull();
         expect(names()).toEqual(['2x milk', '1x mints']);
     });
+});
+
+describe('Sell summary notice follows the send, not the connection (#688)', () => {
+    const notice = () => byId('receipt-notice')?.textContent?.trim() ?? null;
+
+    /** Pays online; the connection is marked down before the answer. */
+    async function answeredWhileDown(answer: () => Promise<{ data: unknown }>) {
+        withTicket();
+        post.mockImplementation(() => {
+            useOfflineStore().setConnection(false);
+            return answer();
+        });
+        mount();
+        await press('F9');
+        await payCash();
+        expect(useOfflineStore().offline).toBe(true);
+        expect(dialog('Transaction Complete')).not.toBeNull();
+    }
+
+    async function payOffline() {
+        withTicket();
+        mount();
+        useOfflineStore().setConnection(false);
+        await press('F9');
+        await payCash();
+        expect(post).not.toHaveBeenCalled();
+        expect(dialog('Transaction Complete')).not.toBeNull();
+    }
+
+    it('a sale recorded online shows none', async () => {
+        await answeredWhileDown(() => Promise.resolve({ data: RECEIPT }));
+        expect(notice()).toBeNull();
+    });
+
+    it('a sale already recorded says to settle change from the summary', async () => {
+        await answeredWhileDown(() =>
+            Promise.reject(
+                refusal(409, ErrorCode.SALE_IDEMPOTENCY_MISMATCH, {
+                    receipt: { ...RECEIPT, paymentType: PaymentType.GCASH },
+                }),
+            ),
+        );
+        expect(notice()).toBe(
+            'This sale was already recorded with its original payment (GCash (QR)). Settle change from this sale summary, not the amount just entered.',
+        );
+    });
+
+    it('a sale charged at changed prices says so', async () => {
+        await answeredWhileDown(() =>
+            Promise.resolve({
+                data: { ...RECEIPT, subtotal: 22300, totalAmount: 22300 },
+            }),
+        );
+        expect(notice()).toBe(
+            'Prices changed since scanning; the sale summary shows the charged amounts.',
+        );
+    });
+
+    it('a queued sale says it is pending when the connection came back meanwhile, until it syncs', async () => {
+        const offline = useOfflineStore();
+        queueOffline(() => offline.setConnection(true));
+        await payOffline();
+        expect(offline.offline).toBe(false);
+        expect(notice()).toContain('pending server sync');
+
+        offline.pending = [];
+        await flush();
+        expect(notice()).toBeNull();
+        expect(dialog('Transaction Complete')).not.toBeNull();
+    });
+
+    it.each([true, false])(
+        'a queued sale that synced before the summary opened shows none (connected: %s)',
+        async (connected) => {
+            const offline = useOfflineStore();
+            queueOffline(() => {
+                offline.pending = [];
+                offline.setConnection(connected);
+            });
+            await payOffline();
+            expect(notice()).toBeNull();
+        },
+    );
 });
