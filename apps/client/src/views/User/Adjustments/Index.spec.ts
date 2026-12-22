@@ -100,6 +100,33 @@ describe('adjustment history rows (#27)', () => {
     });
 });
 
+describe('a stock count approval in the list (#710)', () => {
+    it('reads as Counts and Adjustment Details name it', async () => {
+        api.get.mockImplementation((url) =>
+            Promise.resolve({
+                data:
+                    url === '/adjustments/users'
+                        ? []
+                        : {
+                              data: [
+                                  {
+                                      ...ADJUSTMENT,
+                                      description:
+                                          'stock count 6b2a7059781e0123bd183f1e',
+                                  },
+                              ],
+                              totalItems: 1,
+                          },
+            }),
+        );
+        await mount();
+
+        const row = document.querySelector('tbody tr')!.textContent;
+        expect(row).toContain('Stock count BD183F1E');
+        expect(row).not.toContain('6b2a');
+    });
+});
+
 describe('adjustment history filters (issue #20)', () => {
     it('lists by the picked user, and by everyone again from "All users"', async () => {
         await mount();

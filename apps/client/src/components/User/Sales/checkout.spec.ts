@@ -6,6 +6,7 @@ import {
     TenderType,
 } from '@grocery-pos/contracts';
 import {
+    appliedAmounts,
     buildPayment,
     cashTender,
     fixedDiscountError,
@@ -67,6 +68,24 @@ describe('checkout preview', () => {
             expect(previewSale(subtotal, { type, value }).isChargeable).toBe(
                 false,
             );
+        },
+    );
+
+    it('shows a taken discount as the preview has it (#710)', () => {
+        const discount = { type: DiscountType.FIXED, value: 1250 };
+        expect(appliedAmounts(previewSale(5000, discount))).toEqual({
+            subtotal: 5000,
+            discountAmount: 1250,
+            total: 3750,
+        });
+    });
+
+    it.each(SHARED_REJECTED_CASES)(
+        'shows the undiscounted $subtotal while $type $value is refused (#710)',
+        ({ subtotal, type, value }) => {
+            expect(
+                appliedAmounts(previewSale(subtotal, { type, value })),
+            ).toEqual({ subtotal, discountAmount: 0, total: subtotal });
         },
     );
 });

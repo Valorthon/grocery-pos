@@ -686,6 +686,143 @@ describe('Sell checkout outcomes (#596)', () => {
         expect(useCartStore().locked).toBe(false);
     });
 
+    describe('a ticket that stops being chargeable under the dialog (#710)', () => {
+        const confirm = () => byId<HTMLButtonElement>('checkout-confirm')!;
+        const error = () => byId('checkout-error')?.textContent ?? '';
+        const fixed = (value: number, reason = 'dented') =>
+            useCartStore().setDiscount({
+                type: DiscountType.FIXED,
+                value,
+                reason,
+            });
+        /** Milk and mints now cost ₱1.00 each: ₱3.00 in all. */
+        const cheaper = () =>
+            serve((EAN) =>
+                Promise.resolve({
+                    ...(EAN === MILK.EAN ? MILK : MINTS),
+                    price: 100,
+                }),
+            );
+
+        it('blocks the retry of a discount above the re-read subtotal, until it is corrected', async () => {
+            withTicket();
+            fixed(5000);
+            cheaper();
+            post.mockRejectedValue(
+                refusal(400, ErrorCode.VALIDATION_INVALID_INPUT),
+            );
+            mount();
+            await press('F9');
+            await payCash();
+            expect(error()).toBe(
+                "Discount amount: Can't be more than the subtotal (₱3.00). Close this and change the discount.",
+            );
+            expect(confirm().disabled).toBe(true);
+            expect(confirm().textContent).not.toContain('₱');
+            // Enter sends nothing either.
+            await payCash();
+            expect(post).toHaveBeenCalledTimes(1);
+
+            await click(button('Back'));
+            await settle();
+            expect(dialog('Complete Payment')).toBeNull();
+            fixed(100);
+            await flush();
+            await press('F9');
+            expect(byId('checkout-error')).toBeNull();
+            post.mockResolvedValue({ data: RECEIPT });
+            await payCash();
+            expect(post).toHaveBeenCalledTimes(2);
+            expect(dialog('Transaction Complete')).not.toBeNull();
+        });
+
+        it('keeps the retry of an unanswered sale, with its key', async () => {
+            withTicket();
+            fixed(5000);
+            cheaper();
+            mount();
+            await press('F9');
+            post.mockRejectedValue(networkError());
+            await payCash();
+            post.mockRejectedValue(
+                refusal(400, ErrorCode.VALIDATION_INVALID_INPUT),
+            );
+            await payCash();
+            expect(error()).toContain('Refused');
+            expect(error()).toContain("Can't be more than the subtotal");
+            expect(confirm().textContent).not.toContain('₱');
+            expect(confirm().disabled).toBe(false);
+
+            post.mockResolvedValue({ data: RECEIPT });
+            await payCash();
+            const keys = post.mock.calls.map(([, body]) => body.idempotencyKey);
+            expect(keys).toHaveLength(3);
+            expect(new Set(keys).size).toBe(1);
+            expect(dialog('Transaction Complete')).not.toBeNull();
+        });
+
+        it.each<[string, () => void, string]>([
+            [
+                'sold in another tab',
+                () => useCartStore().clear(),
+                'This ticket is empty now.',
+            ],
+            [
+                'given an item without a weight',
+                () =>
+                    useCartStore().addWeighed({
+                        product: RICE._id,
+                        EAN: RICE.EAN,
+                        name: RICE.name,
+                        unitPrice: RICE.price,
+                        unit: RICE.unit,
+                    }),
+                'Enter the weight for rice first. Close this to weigh it.',
+            ],
+            [
+                'given a discount without a reason',
+                () => fixed(5000, ''),
+                'The discount needs a reason.',
+            ],
+            [
+                'given a discount that rounds to nothing',
+                () => {
+                    useCartStore().setUnitPrices(
+                        new Map([
+                            [MILK._id, 1],
+                            [MINTS._id, 1],
+                        ]),
+                    );
+                    useCartStore().setDiscount({
+                        type: DiscountType.PERCENT,
+                        value: 5,
+                        reason: 'dented',
+                    });
+                },
+                'The discount no longer fits this ticket.',
+            ],
+            [
+                'priced over the sale cap',
+                () =>
+                    useCartStore().setUnitPrices(
+                        new Map([[MILK._id, 1_000_000_000]]),
+                    ),
+                "A sale can't exceed ₱10,000,000.00.",
+            ],
+        ])('blocks a ticket %s', async (_, change, reason) => {
+            withTicket();
+            mount();
+            await press('F9');
+            expect(confirm().textContent).toContain('₱215.00');
+            change();
+            await flush();
+            expect(error()).toContain(reason);
+            expect(confirm().disabled).toBe(true);
+            await payCash();
+            expect(post).not.toHaveBeenCalled();
+        });
+    });
+
     it('a refused sale whose prices cannot be read keeps them and says only why', async () => {
         withTicket();
         serve(() => Promise.reject(networkError()));

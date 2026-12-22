@@ -256,7 +256,10 @@ function bulkDuplicate() {
 
 /** No driver payload, attempted document or value in a response body. */
 function expectNoInternals(body: Record<string, unknown>) {
-    const json = JSON.stringify(body);
+    // Random and ours: a request id may well contain "4200".
+    const { requestId, ...rest } = body;
+    expect(requestId).toEqual(expect.stringMatching(/^[0-9a-f-]{36}$/));
+    const json = JSON.stringify(rest);
     for (const leak of [
         'Secret Milk',
         'E11000',

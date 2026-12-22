@@ -757,6 +757,43 @@ describe('after Confirm, the customer is not asked again (#709)', () => {
         expect(shown()).toMatch(/Pay\s*₱200.00/);
     });
 
+    it('never asks for a total whose discount no longer fits (#710)', async () => {
+        await atPayment();
+        useCartStore().setDiscount({
+            type: DiscountType.FIXED,
+            value: 5000,
+            reason: 'dented',
+        });
+        await method(PaymentType.GCASH);
+        await type('GCash reference number', REFERENCE);
+        expect(shown()).toMatch(/Pay\s*₱140.00/);
+        post.mockRejectedValue(
+            refusal(400, ErrorCode.VALIDATION_INVALID_INPUT),
+        );
+        const answers = get.getMockImplementation()!;
+        get.mockImplementation((url: string) =>
+            url.startsWith('/products/')
+                ? Promise.resolve({ data: { _id: 'p-milk', price: 150 } })
+                : (answers(url) as Promise<object>),
+        );
+        await submit();
+        bus.sent.length = 0;
+        await method(PaymentType.CASH);
+        await method(PaymentType.GCASH);
+        await method(PaymentType.SPLIT);
+        await type('Customer cash given', '1');
+        expect(screen()).toBe('basket');
+        expect(shown()).toContain('Total₱3.00');
+        expect(JSON.stringify(bus.sent)).not.toContain('"screen":"gcash"');
+        // Corrected: asked as usual.
+        await button('Back');
+        useCartStore().setDiscount(null);
+        await flush();
+        await press('F9');
+        await method(PaymentType.GCASH);
+        expect(shown()).toMatch(/Pay\s*₱3.00/);
+    });
+
     it('does the same for the GCash part of a split', async () => {
         await atPayment();
         await method(PaymentType.SPLIT);
@@ -955,6 +992,30 @@ describe('the Open customer display button (#603)', () => {
         w.closed = true;
     });
 
+    it('takes no room from the action buttons or the title (#710)', async () => {
+        openRegister();
+        await flush();
+        const button = openButton()!;
+        // Beside the shift badge, not among the wrapping buttons; its 44px
+        // height is taken back by the margins.
+        expect(button.parentElement!.textContent).toContain('Shift Active');
+        expect(button.parentElement!.contains(byId('park-ticket'))).toBe(false);
+        expect([...button.classList]).toEqual(
+            expect.arrayContaining(['h-11', 'w-11', '-my-3']),
+        );
+        expect(
+            [...byId('park-ticket')!.parentElement!.children].map(
+                (el) => (el as HTMLElement).dataset.testid,
+            ),
+        ).toEqual([
+            'park-ticket',
+            'parked-tickets',
+            'cash-in',
+            'cash-drop',
+            'end-shift',
+        ]);
+    });
+
     it('says so when Chrome blocks it or refuses the window', async () => {
         const open = vi.spyOn(window, 'open').mockReturnValue(null);
         openRegister();
@@ -977,10 +1038,14 @@ describe('the Open customer display button (#603)', () => {
         openRegister();
         await click(byId('register-actions')!);
         expect(byId('park-ticket')).not.toBeNull();
-        expect(openButton()).toBeNull();
-        media.set(true);
-        await flush();
-        expect(openButton()).not.toBeNull();
+        // Not in the menu, and `hidden` below sm.
+        expect(document.querySelector('[role="menu"]')).not.toBeNull();
+        expect(
+            document.querySelector('[role="menu"]')!.contains(openButton()),
+        ).toBe(false);
+        expect([...openButton()!.classList]).toEqual(
+            expect.arrayContaining(['hidden', 'sm:inline-flex']),
+        );
         media.restore();
         registers.pop()!.unmount();
         vi.stubGlobal('BroadcastChannel', undefined);

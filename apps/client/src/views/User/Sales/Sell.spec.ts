@@ -13,6 +13,7 @@ import {
     type ProductView,
     type OfflinePendingSale,
     type Receipt,
+    DiscountType,
 } from '@grocery-pos/contracts';
 import { useOfflineStore } from '@/stores/offline';
 import { useShiftStore } from '@/stores/shift';
@@ -2482,6 +2483,16 @@ describe('Sell discount (#23)', () => {
         ).toContain("Can't be more than the subtotal (₱215.00)");
         expect(amount.getAttribute('aria-invalid')).toBe('true');
         expect(buttonNamed('Tender & Charge').disabled).toBe(true);
+        // Never a negative total: the discount isn't applied (#710).
+        expect(text('amount-due')?.trim()).toBe('₱215.00');
+        expect(buttonNamed('Tender & Charge').textContent).toContain(
+            '(₱215.00)',
+        );
+        expect(document.body.textContent).not.toContain('-₱');
+
+        await typeText(amount, '15');
+        expect(text('amount-due')?.trim()).toBe('₱200.00');
+        expect(buttonNamed('Tender & Charge').disabled).toBe(false);
     });
 
     it('keeps the discount across leaving the register and coming back', async () => {
@@ -3089,6 +3100,18 @@ describe('Sell below lg: sticky footer and tender sheet (#26)', () => {
                 new KeyboardEvent('keydown', { key: 'Escape' }),
             );
         }
+    });
+
+    it('shows no negative total in the footer or the sheet (#710)', () => {
+        withMilkOnTicket();
+        useCartStore().setDiscount({
+            type: DiscountType.FIXED,
+            value: 30000,
+            reason: 'x',
+        });
+        mount();
+        expect(text('footer-total')?.trim()).toBe('₱95.00');
+        expect(text('amount-due')?.trim()).toBe('₱95.00');
     });
 
     it('shows the total in a footer, with the tender panel out of the page', async () => {

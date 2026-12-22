@@ -41,6 +41,19 @@ export function previewSale(
 }
 
 /**
+ * The amounts to show for a preview: a refused discount (over the subtotal,
+ * say) isn't applied, so the total is the undiscounted subtotal until it is
+ * valid, on the register (#710) as on the customer display (#603). Charging
+ * stays blocked by `isChargeable`.
+ */
+export function appliedAmounts(preview: ReturnType<typeof previewSale>) {
+    const { subtotal, discountAmount, total, isChargeable } = preview;
+    return isChargeable
+        ? { subtotal, discountAmount, total }
+        : { subtotal, discountAmount: 0, total: subtotal };
+}
+
+/**
  * Why a typed fixed discount (pesos) would be refused, or '' when it is
  * fine, against the ticket's subtotal (centavos). Mirrors the API: a
  * whole-centavo amount from ₱0.01 up to AMOUNT_MAX (the DTO), no more than

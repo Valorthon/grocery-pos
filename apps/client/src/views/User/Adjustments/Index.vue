@@ -52,6 +52,9 @@
                 @click:row="showDetails"
                 @retry="fetchAdjust"
             >
+                <template #cell-description="{ item }">{{
+                    stockCountLabel(item.description)
+                }}</template>
                 <template #cell-adjustedBy="{ item }">{{
                     item.adjustedBy ?? 'N/A'
                 }}</template>
@@ -95,6 +98,7 @@ import { apiErrorMessages } from '@/utils/api-error';
 import { formatStoreDateTime } from '@/utils/datetime';
 import type { Paginated, AdjustmentRow, UserRef } from '@grocery-pos/contracts';
 import type { AdjustmentListRow } from '@/components/User/Adjustments/rows';
+import { stockCountLabel } from '@/components/User/Adjustments/stock-count-ref';
 import AdjustDetails from '@/components/User/Adjustments/DetailsDialog.vue';
 
 const router = useRouter();

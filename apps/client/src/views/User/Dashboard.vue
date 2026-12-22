@@ -274,6 +274,7 @@ import {
 } from '@lucide/vue';
 import api from '@/axios';
 import Badge from '@/components/ui/Badge.vue';
+import { stockCountLabel } from '@/components/User/Adjustments/stock-count-ref';
 import StatusBadge from '@/components/ui/StatusBadge.vue';
 import { SALE_HELP, SALE_STATUS } from '@/components/User/Sales/sale-status';
 import StatTile from '@/components/ui/StatTile.vue';
@@ -616,7 +617,7 @@ const activities = computed(() => {
     data.value.recentAdjustments.forEach((a) => {
         items.push({
             id: `adjust-${a._id}`,
-            title: `Adjusted: ${a.description ?? 'Adjustment'}`,
+            title: `Adjusted: ${stockCountLabel(a.description ?? 'Adjustment')}`,
             createdAt: a.createdAt,
             at: timestamp(a.createdAt),
             color: 'warning',

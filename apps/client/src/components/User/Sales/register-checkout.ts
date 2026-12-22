@@ -225,6 +225,8 @@ export function useRegisterCheckout(deps: {
         discardKey: checkout.discardKey,
         /** This ticket's sale may exist on the server without its answer here. */
         mayBeRecorded: checkout.mayBeRecorded,
+        /** Retry would replay a sale that may be recorded already. */
+        mayReplay: checkout.mayReplay,
         receipt,
         receiptNotice,
         isReceiptOpen,

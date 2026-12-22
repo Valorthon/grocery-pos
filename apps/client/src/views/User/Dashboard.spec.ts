@@ -215,6 +215,12 @@ describe('Dashboard recent activity (issue #20)', () => {
                     createdAt: ago(5),
                     adjustedBy: { name: 'ada' },
                 },
+                {
+                    _id: 'a2',
+                    description: 'stock count 6b2a7059781e0123bd183f1e',
+                    createdAt: ago(10),
+                    adjustedBy: { name: 'ada' },
+                },
             ],
         });
 
@@ -223,8 +229,10 @@ describe('Dashboard recent activity (issue #20)', () => {
         ].map((el) => el.querySelector('.text-sm')?.textContent?.trim());
 
         expect(titles).toHaveLength(7);
-        expect(titles.slice(0, 3)).toEqual([
+        expect(titles.slice(0, 4)).toEqual([
             'Adjusted: recount',
+            // Named as Counts names it, not by its full id (#710).
+            'Adjusted: Stock count BD183F1E',
             'Restocked: weekly delivery',
             'Sale: ₱1.00',
         ]);

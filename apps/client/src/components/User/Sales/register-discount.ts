@@ -6,7 +6,7 @@ import {
     formatCurrency,
     parsePesos,
 } from '@/utils/currency';
-import { fixedDiscountError, previewSale } from './checkout';
+import { appliedAmounts, fixedDiscountError, previewSale } from './checkout';
 
 /** A typed peso amount in centavos; 0 means not typed (or not valid) yet. */
 function typedCentavos(text: string): number {
@@ -98,6 +98,23 @@ export function useRegisterDiscount() {
     );
     /** For display and tendering only; the server computes the charge. */
     const preview = computed(() => previewSale(cart.subtotal, request.value));
+    /** What every total on screen shows, the customer's included. */
+    const amounts = computed(() => appliedAmounts(preview.value));
+
+    /**
+     * Why the discount can't be charged, for the open checkout dialog, where
+     * the panel's own errors are behind it (#710). Null when it can.
+     */
+    const refusal = computed(() => {
+        if (!cart.discount) return null;
+        if (fixedErrorShown.value)
+            return `Discount amount: ${fixedErrorShown.value}. Close this and change the discount.`;
+        if (needsReason.value)
+            return 'The discount needs a reason. Close this and type one.';
+        if (!preview.value.isChargeable)
+            return 'The discount no longer fits this ticket. Close this and change the discount.';
+        return null;
+    });
 
     /** Resets the discount's on-page state; the cart holds the discount. */
     function reset() {
@@ -147,6 +164,8 @@ export function useRegisterDiscount() {
         request,
         label,
         preview,
+        amounts,
+        refusal,
         apply,
         reset,
     };
