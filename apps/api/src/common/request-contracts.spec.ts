@@ -18,7 +18,15 @@ import type {
     UpdatePurchaseOrderDto,
 } from '../purchase-order/purchase-order.dto';
 import { UpdateSettingsDto } from '../settings/settings.dto';
-import type { UpdateStoreSettingsRequest } from '@grocery-pos/contracts';
+import type {
+    RemoveGcashQrRequest,
+    SaveGcashQrRequest,
+    UpdateStoreSettingsRequest,
+} from '@grocery-pos/contracts';
+import type {
+    RemoveGcashQrDto,
+    SaveGcashQrDto,
+} from '../settings/gcash-qr.dto';
 import type {
     CreateStockCountRequest,
     SaveStockCountRequest,
@@ -224,6 +232,8 @@ const checks = {
     UpdateSettingsDto: keysMatch<UpdateSettingsDto, UpdateStoreSettingsRequest>(
         true,
     ),
+    SaveGcashQrDto: keysMatch<SaveGcashQrDto, SaveGcashQrRequest>(true),
+    RemoveGcashQrDto: keysMatch<RemoveGcashQrDto, RemoveGcashQrRequest>(true),
     CloseShiftDto: keysMatch<CloseShiftDto, CloseShiftRequest>(true),
     DrawerMovementDto: keysMatch<DrawerMovementDto, DrawerMovementRequest>(
         true,

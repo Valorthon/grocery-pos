@@ -31,6 +31,7 @@ import { waitPortsFree } from '../runtime/ports-helper.test.mjs';
 import { boundedWait } from '../proof/policy.mjs';
 import { DB_USERS, ORIGIN, PORTS, layout } from '../runtime/layout.mjs';
 import { DATA_VERSION } from '../upgrade/migrations.mjs';
+import { generateRoot, loadX509 } from '../installer/root-ca.mjs';
 
 const MONGOD = process.env.GPOS_TEST_MONGOD;
 const TOOLS = process.env.GPOS_TEST_MONGO_TOOLS;
@@ -336,6 +337,7 @@ describe(
         let dir;
         let paths;
         let service;
+        let sourceRoot;
         let exportDir;
         let exported;
         let ownerPassword;
@@ -361,8 +363,14 @@ describe(
             // Caddy's state (#396): only the root pair is ever backed up.
             const ca = paths.caddyRoot;
             await mkdir(ca, { recursive: true });
-            for (const file of ['root.crt', 'root.key', 'intermediate.crt'])
-                await writeFile(join(ca, file), `${file} of the source PC`);
+            // The source PC's name-constrained root (#605), kept by restores.
+            sourceRoot = await generateRoot(loadX509(apiDir));
+            await writeFile(join(ca, 'root.crt'), sourceRoot.cert);
+            await writeFile(join(ca, 'root.key'), sourceRoot.key);
+            await writeFile(
+                join(ca, 'intermediate.crt'),
+                'intermediate.crt of the source PC',
+            );
             await mkdir(join(paths.caddyData, 'caddy', 'certificates'), {
                 recursive: true,
             });
@@ -1043,11 +1051,18 @@ describe(
             assert.match(result.stdout, /"replacementInstallation": true/);
             // #396: the CA root pair and the LAN IP come back; Caddy
             // rebuilds the intermediate and site certificates.
-            for (const file of ['root.crt', 'root.key'])
+            for (const file of ['cert', 'key'])
                 assert.equal(
-                    await readFile(join(target.caddyRoot, file), 'utf8'),
-                    `${file} of the source PC`,
+                    await readFile(
+                        join(
+                            target.caddyRoot,
+                            `root.${file === 'cert' ? 'crt' : 'key'}`,
+                        ),
+                        'utf8',
+                    ),
+                    sourceRoot[file],
                 );
+            assert.doesNotMatch(result.stdout, /was replaced/);
             assert.ok(!existsSync(join(target.caddyRoot, 'intermediate.crt')));
             assert.ok(
                 !existsSync(join(target.caddyData, 'caddy', 'certificates')),

@@ -7,7 +7,7 @@
 // upgrade, installer, provisioning, backup and restore code.
 //   GPOS_TEST_MONGOD=… GPOS_TEST_MONGO_TOOLS=… node --test --test-concurrency=1 packaging/single-pc/upgrade/upgrade.db.test.mjs
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -21,6 +21,7 @@ import { createBackup, readRootPassword, rootUri } from '../backup/backup.mjs';
 import { restore } from '../backup/restore.mjs';
 import { runInstaller } from '../installer/install.mjs';
 import { DATA_VERSION } from './migrations.mjs';
+import { inspectRoot, readRecord } from '../installer/root-ca.mjs';
 import {
     readJournal,
     runRollback,
@@ -195,6 +196,7 @@ describe('single-PC upgrade on real MongoDB', { skip }, () => {
             'stop',
             'backup',
             'place',
+            'ca',
             'migrate',
             'switch',
             'ready',
@@ -365,6 +367,7 @@ describe('single-PC upgrade on real MongoDB', { skip }, () => {
             'stop',
             'backup',
             'place',
+            'ca',
             'migrate',
             'switch',
             'ready',
@@ -406,6 +409,70 @@ describe('single-PC upgrade on real MongoDB', { skip }, () => {
             marker: { dataVersion: 2, state: 'ready' },
             migrations: ['test-flag-sales:done'],
         });
+        assert.equal(await health(), 200);
+    });
+
+    test('a pre-#605 root is replaced in the ca stage, recorded first, untrusted by thumbprint after a cut mid-switch (#605)', async () => {
+        let armed = ['switch', 'before'];
+        const { b, ctx, paths } = await installation({
+            fault: (stage, when) => {
+                if (armed && armed[0] === stage && armed[1] === when) {
+                    armed = undefined;
+                    throw new PowerCut(`${when} ${stage}`);
+                }
+            },
+        });
+        // An installation from before #605: Caddy's own unconstrained root.
+        const old = execFileSync(
+            'openssl',
+            [
+                'req',
+                '-x509',
+                '-newkey',
+                'ec',
+                '-pkeyopt',
+                'ec_paramgen_curve:P-256',
+                '-nodes',
+                '-keyout',
+                '/dev/null',
+                '-subj',
+                '/CN=Caddy Local Authority',
+                '-days',
+                '3650',
+                '-addext',
+                'basicConstraints=critical,CA:TRUE',
+            ],
+            { stdio: ['ignore', 'pipe', 'ignore'] },
+        ).toString();
+        const rootCrt = join(paths.caddyRoot, 'root.crt');
+        await writeFile(rootCrt, old);
+        const oldThumb = inspectRoot(old).thumbprint;
+        await assert.rejects(runUpgrade(b, ctx), (e) => e.name === 'PowerCut');
+        const mid = await readJournal(paths);
+        assert.deepEqual(mid.rootCaReplaced.oldThumbprint, oldThumb);
+        assert.deepEqual(
+            (await readRecord(paths)).replaced.map((r) => r.thumbprint),
+            [oldThumb],
+        );
+        const made = inspectRoot(await readFile(rootCrt, 'utf8'));
+        assert.equal(made.status, 'ok');
+        ctx.log.length = 0;
+        const result = await runUpgrade(b, ctx);
+        assert.equal(result.state, 'complete');
+        assert.match(result.notice, /Rejoin every terminal/);
+        // The resumed run keeps the new root and removes the old trust.
+        assert.equal(
+            inspectRoot(await readFile(rootCrt, 'utf8')).thumbprint,
+            made.thumbprint,
+        );
+        const flat = ctx.log.map((e) => e.join(' '));
+        const added = flat.findIndex((l) =>
+            /^certutil\.exe -addstore -f Root /.test(l),
+        );
+        assert.ok(added >= 0);
+        assert.ok(
+            flat.indexOf(`certutil.exe -delstore Root ${oldThumb}`) > added,
+        );
         assert.equal(await health(), 200);
     });
 

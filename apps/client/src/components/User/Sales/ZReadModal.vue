@@ -1,14 +1,11 @@
 <template>
-    <BaseModal v-model="open" max-width="28rem" scrollable>
-        <template #header>
-            <div class="flex items-center gap-2 text-success-fg">
-                <CheckCircle2 class="w-4 h-4 text-success-fg" />
-                <span class="text-xs font-bold"
-                    >Shift Close Report (Z-Read)</span
-                >
-            </div>
-        </template>
-
+    <!-- The standard dialog title, like every other dialog (#631). -->
+    <BaseModal
+        v-model="open"
+        max-width="28rem"
+        scrollable
+        title="Shift Close Report (Z-Read)"
+    >
         <div class="p-4 sm:p-5 overflow-y-auto bg-leaf-50">
             <ZReadReportView v-if="report" :report="report" />
         </div>
@@ -23,7 +20,6 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { CheckCircle2 } from '@lucide/vue';
 import BaseModal from '@/components/ui/BaseModal.vue';
 import BaseButton from '@/components/ui/BaseButton.vue';
 import ZReadReportView from './ZReadReportView.vue';

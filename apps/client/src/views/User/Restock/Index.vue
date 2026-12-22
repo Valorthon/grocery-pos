@@ -57,6 +57,12 @@
                 <template #cell-restockedBy="{ item }">{{
                     item.restockedBy ?? 'N/A'
                 }}</template>
+                <!-- #627: a date stays on one line. -->
+                <template #cell-date="{ value }"
+                    ><span class="whitespace-nowrap">{{
+                        value
+                    }}</span></template
+                >
             </BaseTable>
         </PageCard>
     </PageFrame>
@@ -154,7 +160,7 @@ const deepLinkNote = computed(() =>
 );
 // Defensive: the route already needs RESTOCKER/ADMIN (see the helper).
 const uiStore = useUIStore();
-const { page, limit, search } = useListPaging(() => fetchRestock());
+const { page, limit, search } = useListPaging(() => fetchRestock(), 10);
 const totalItems = ref(0);
 const serverItems = ref<RestockListRow[]>([]);
 

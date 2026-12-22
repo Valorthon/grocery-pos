@@ -26,6 +26,8 @@ import {
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readZip } from './zip.mjs';
+import { SHORTCUT_ICONS } from './plan.mjs';
+import { buildHelp, HELP_FILES, readGuides } from './help-build.mjs';
 import { dataCompatibility } from '../upgrade/migrations.mjs';
 
 export const EXIT = { OK: 0, FAILED: 1, USAGE: 2, REFUSED: 3 };
@@ -76,12 +78,23 @@ export const REQUIRED_RELEASE_FILES = Object.freeze([
     'tools/installer/CheckHealth.ps1',
     // LAN terminal package and join script (#397).
     'tools/installer/terminal.mjs',
+    // terminal.mjs packs the help (#637) with its file list.
+    'tools/installer/help-build.mjs',
     'tools/installer/MakeTerminalPackage.ps1',
     'tools/installer/JoinTerminal.ps1',
-    // The recovery guide ("Grocery POS help", #365).
-    'help/RECOVERY.md',
-    // The owner's handover guide (#366).
-    'help/HANDOVER.md',
+    // The name-constrained local root CA (#605): the module, and the
+    // generator it loads from the API's hoisted node_modules.
+    'tools/installer/root-ca.mjs',
+    // "Renew local certificate" (#607).
+    'tools/installer/renew-ca.mjs',
+    'tools/installer/RenewCertificate.ps1',
+    'api/node_modules/@peculiar/x509/package.json',
+    'api/node_modules/reflect-metadata/package.json',
+    // The local HTML help ("Grocery POS help", #614) and its opener.
+    ...HELP_FILES.map((f) => `help/${f}`),
+    'tools/installer/OpenHelp.ps1',
+    // Shortcut icons, one per shortcut (#610).
+    ...Object.values(SHORTCUT_ICONS).map((f) => `tools/installer/icons/${f}`),
     'notices/COMPONENTS.md',
     // Apache-2.0 §4(a): Caddy's license text ships with it.
     'notices/proxy/LICENSE',
@@ -303,22 +316,31 @@ export async function copyTools(release) {
             );
         }
     }
+    // Shortcut icons (#610); JoinTerminal.ps1's package copies three of them.
+    for (const file of Object.values(SHORTCUT_ICONS))
+        await cp(
+            join(SINGLE_PC, 'installer', 'icons', file),
+            join(release, 'tools', 'installer', 'icons', file),
+        );
     // provision.mjs and backup.mjs import its bounded wait.
     await cp(
         join(SINGLE_PC, 'proof', 'policy.mjs'),
         join(release, 'tools', 'proof', 'policy.mjs'),
     );
-    await cp(
-        join(SINGLE_PC, 'diagnostics', 'RECOVERY.md'),
-        join(release, 'help', 'RECOVERY.md'),
-    );
-    await cp(
-        join(SINGLE_PC, 'operations', 'HANDOVER.md'),
-        join(release, 'help', 'HANDOVER.md'),
-    );
     // Both proxies' configurations and their shared import (#396).
     for (const file of ['Caddyfile', 'Caddyfile.lan', 'app.caddy'])
         await cp(join(SINGLE_PC, 'caddy', file), join(release, 'caddy', file));
+}
+
+/** The guides as static HTML under release/help (#614). */
+export async function writeHelp(release, version) {
+    const files = await buildHelp({
+        sources: await readGuides(SINGLE_PC),
+        version,
+    });
+    await mkdir(join(release, 'help'), { recursive: true });
+    for (const file of files)
+        await writeFile(join(release, 'help', file.path), file.content);
 }
 
 /** notices/COMPONENTS.md: what ships, under which license, and where the
@@ -531,6 +553,7 @@ export async function buildBundle(options, log = () => {}) {
             await placeComponent(component, bytes, release);
         }
         await copyTools(release);
+        await writeHelp(release, version);
         if (options.buildApp !== false) {
             log('app: building contracts, API and single-pc client');
             const work = `${out}.build`;

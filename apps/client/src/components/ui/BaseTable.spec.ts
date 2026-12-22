@@ -190,6 +190,15 @@ describe('BaseTable row headers and caption (issue #170)', () => {
         expect(host.querySelector('table > caption')?.textContent).toContain(
             'All amounts are pesos.',
         );
+        // Wraps at the scroller's width, not the wide table's (#630).
+        const wrapper = host.querySelector(
+            'caption [data-testid="table-caption"]',
+        );
+        expect(wrapper?.className).toContain('sticky');
+        expect(wrapper?.className).toContain('max-w-[100cqw]');
+        expect(wrapper?.closest('.overflow-x-auto')?.className).toContain(
+            '@container',
+        );
     });
 
     it('renders no caption by default and leaves footer weight to its rows', () => {

@@ -4,8 +4,9 @@
  * (tsconfig.build.json).
  *
  * Covers exactly what RefreshTokenService calls: `create([doc])`,
- * `findById(id).populate().lean()`, `deleteOne(filter)` and
- * `deleteMany(filter)`, with the filters it builds (`_id`, `user`, `user:
+ * `findById(id)` / `findOne(filter)` with `.populate().session().lean()` or a
+ * bare `.lean()`, `deleteOne(filter)` and
+ * `deleteMany(filter)`, `updateMany`, with the filters it builds (`_id`, `user`, `user:
  * {$in}`, `family: {$ne}`). `populate('user')` resolves through `users`,
  * returning `null` for an id it does not know, as Mongoose does for a
  * deleted user. `failNext` makes the next call of that method throw, like a
@@ -19,6 +20,8 @@ export interface StoredToken {
     user: Types.ObjectId;
     expiry: Date;
     family?: Types.ObjectId;
+    previous?: Types.ObjectId;
+    previousUntil?: Date;
 }
 
 export interface TokenOwner {
@@ -31,10 +34,11 @@ export interface TokenOwner {
 type Method =
     | 'create'
     | 'findById'
+    | 'findOne'
     | 'deleteOne'
     | 'deleteMany'
-    | 'exists'
-    | 'findOneAndDelete';
+    | 'updateMany'
+    | 'exists';
 type Filter = Record<string, unknown>;
 
 const HOUR_MS = 3_600_000;
@@ -81,6 +85,15 @@ export class FakeRefreshTokenModel {
         return Promise.resolve().then(run);
     }
 
+    /** For `fakeConnection`: puts the tokens back as they are now. */
+    snapshot(): () => void {
+        const saved = [...this.rows];
+        return () => {
+            this.rows.clear();
+            for (const [id, row] of saved) this.rows.set(id, row);
+        };
+    }
+
     addUser(user: TokenOwner): TokenOwner {
         this.users.set(user._id.toString(), user);
         return user;
@@ -109,7 +122,15 @@ export class FakeRefreshTokenModel {
     }
 
     create = jest.fn(
-        (docs: { user: string; expiry: Date; family: string }[]) => {
+        (
+            docs: {
+                user: string;
+                expiry: Date;
+                family: string;
+                previous?: Types.ObjectId;
+                previousUntil?: Date;
+            }[],
+        ) => {
             return this.settle('create', () =>
                 docs.map((doc) => {
                     const row: StoredToken = {
@@ -117,6 +138,10 @@ export class FakeRefreshTokenModel {
                         user: new Types.ObjectId(doc.user),
                         expiry: doc.expiry,
                         family: new Types.ObjectId(doc.family),
+                        ...(doc.previous && {
+                            previous: doc.previous,
+                            previousUntil: doc.previousUntil,
+                        }),
                     };
                     this.rows.set(row._id.toString(), row);
                     return row;
@@ -125,17 +150,32 @@ export class FakeRefreshTokenModel {
         },
     );
 
-    findById = jest.fn((id: string) => {
-        const run = () => {
-            const row = this.rows.get(String(id));
+    private query(method: Method, find: () => StoredToken | undefined) {
+        const withOwner = () => {
+            const row = find();
             return row
                 ? { ...row, user: this.users.get(row.user.toString()) ?? null }
                 : null;
         };
         return {
-            populate: () => ({ lean: () => this.settle('findById', run) }),
+            lean: () => this.settle(method, () => find() ?? null),
+            populate: () => ({
+                session: () => ({
+                    lean: () => this.settle(method, withOwner),
+                }),
+            }),
         };
-    });
+    }
+
+    findById = jest.fn((id: string) =>
+        this.query('findById', () => this.rows.get(String(id))),
+    );
+
+    findOne = jest.fn((filter: Filter) =>
+        this.query('findOne', () =>
+            [...this.rows.values()].find((row) => matches(row, filter)),
+        ),
+    );
 
     deleteOne = jest.fn((filter: Filter) => {
         return this.settle('deleteOne', () => {
@@ -157,6 +197,18 @@ export class FakeRefreshTokenModel {
         });
     });
 
+    /** Only `{ $unset: { previousUntil } }`, all the service sends. */
+    updateMany = jest.fn((filter: Filter) => {
+        return this.settle('updateMany', () => {
+            for (const [id, row] of this.rows) {
+                if (!matches(row, filter)) continue;
+                const kept = { ...row };
+                delete kept.previousUntil;
+                this.rows.set(id, kept);
+            }
+        });
+    });
+
     exists = jest.fn((filter: Filter) => {
         const run = () => {
             const hit = [...this.rows.values()].find((row) =>
@@ -167,15 +219,4 @@ export class FakeRefreshTokenModel {
         const query = this.settle('exists', run);
         return Object.assign(query, { session: () => query });
     });
-
-    findOneAndDelete = jest.fn((filter: Filter) => ({
-        lean: () =>
-            this.settle('findOneAndDelete', () => {
-                const hit = [...this.rows.values()].find((row) =>
-                    matches(row, filter),
-                );
-                if (hit) this.rows.delete(hit._id.toString());
-                return hit ?? null;
-            }),
-    }));
 }

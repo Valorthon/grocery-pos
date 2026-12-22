@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, type App } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import Index from './Index.vue';
-import { click, flush, type } from '@/testing/form-dom';
-import { useUIStore } from '@/stores/ui';
+import { click, flush, type, headerClasses } from '@/testing/form-dom';
+import { Color, useUIStore } from '@/stores/ui';
 const api = vi.hoisted(() => ({
     get: vi.fn(),
     post: vi.fn(),
@@ -194,7 +194,8 @@ describe('category administration', () => {
         await confirmWith('Delete');
         expect(api.delete).toHaveBeenCalledWith(`/categories/${row._id}`);
         expect(document.body.textContent).toContain('Frozen');
-        expect(useUIStore().toasts.length).toBeGreaterThan(0);
+        // Only the error, no "deleted" (#692).
+        expect(useUIStore().toasts.map((t) => t.color)).toEqual([Color.ERROR]);
     });
     it('deletes an unused row and retries a list error', async () => {
         api.get.mockRejectedValueOnce(new Error('offline'));
@@ -204,6 +205,26 @@ describe('category administration', () => {
         await rowAction('Delete');
         await confirmWith('Delete');
         expect(api.delete).toHaveBeenCalled();
+    });
+    it('says the category was deleted, even when the list then fails to reload (#692)', async () => {
+        await mount();
+        await rowAction('Delete');
+        const dialog = document.querySelector('[role=dialog]')?.textContent;
+        expect(dialog).toContain('Delete category?');
+        expect(dialog).toContain(
+            'Delete Frozen? Categories referenced by any product must be archived instead.',
+        );
+        const reload = deferred();
+        api.get.mockReturnValueOnce(reload.promise);
+        await confirmWith('Delete');
+        const shown = () =>
+            useUIStore().toasts.map(({ color, lines }) => ({ color, lines }));
+        const deleted = [{ color: Color.SUCCESS, lines: ['Category deleted'] }];
+        expect(shown()).toEqual(deleted);
+        reload.reject(new Error('offline'));
+        await flush();
+        expect(document.querySelector('[role=alert]')).not.toBeNull();
+        expect(shown()).toEqual(deleted);
     });
     it('reports an archive request failure', async () => {
         api.patch.mockRejectedValue(new Error('offline'));
@@ -248,5 +269,26 @@ describe('category administration', () => {
                 b.textContent?.trim(),
             ),
         ).toEqual(['Edit', 'Archive', 'Delete']);
+    });
+
+    it('keeps the Actions column on screen on phones (#625)', async () => {
+        await mount();
+        expect(headerClasses('Order')).toEqual(
+            expect.arrayContaining(['hidden', 'sm:table-cell']),
+        );
+        for (const shown of ['Name', 'Actions'])
+            expect(headerClasses(shown)).not.toContain('hidden');
+    });
+
+    it('moves Status under the name on phones (#635)', async () => {
+        await mount();
+        expect(headerClasses('Status')).toEqual(
+            expect.arrayContaining(['hidden', 'sm:table-cell']),
+        );
+        const meta = document.querySelector(
+            '[data-testid="category-status-meta"]',
+        );
+        expect(meta?.className).toContain('sm:hidden');
+        expect(meta?.textContent).toMatch(/Active|Archived/);
     });
 });

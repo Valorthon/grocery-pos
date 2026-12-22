@@ -24,7 +24,8 @@
             >
                 This product is on the order: Update changes its line.
             </p>
-            <div class="grid grid-cols-2 gap-4">
+            <!-- Stacked on phones so a wrapped label never offsets a field (#631). -->
+            <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <BaseInput
                     v-model="quantity"
                     :label="`Ordered (${unitLabel(picked?.unit)})`"

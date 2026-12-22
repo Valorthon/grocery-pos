@@ -9,7 +9,7 @@ import { CspReportLog } from './csp-report.log';
 /**
  * Installs `POST /v1/csp-report`'s per-IP rate limit ahead of every body
  * parser (#108), when CspReportModule is part of the app. `useBodyParsers`
- * calls it first, so the global JSON/urlencoded parsers and the route's
+ * calls it first, so the global JSON parser and the route's
  * own text parser all run after it: a report refused while parsing (413,
  * a bad charset or Content-Encoding, malformed JSON) counts against
  * `RATE_LIMITS.cspReport` like an accepted one, and once an IP is over the

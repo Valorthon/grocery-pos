@@ -38,7 +38,13 @@
         </div>
         <div class="space-y-5">
             <section aria-labelledby="edit-product-details" class="space-y-4">
-                <h3 id="edit-product-details" :class="SECTION">Details</h3>
+                <!-- In the panel the Details tab already names it (#635). -->
+                <h3
+                    id="edit-product-details"
+                    :class="embedded ? 'sr-only' : SECTION"
+                >
+                    Details
+                </h3>
                 <BaseInput
                     v-model="name"
                     label="Product name"

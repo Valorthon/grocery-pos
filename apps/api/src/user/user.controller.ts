@@ -16,16 +16,12 @@ import {
 import { asJson } from '../common/wire';
 import { CurrentUser, Role } from '../auth/types';
 import type { AuthUser } from '../auth/types';
-import { RefreshTokenService } from '../auth/refresh-token/refresh-token.service';
 import { PasswordChangeRateLimit } from '../auth/rate-limit/rate-limit';
 
 @Roles(Role.UserManager)
 @Controller('users')
 export class UserController {
-    constructor(
-        private service: UserService,
-        private refreshTokens: RefreshTokenService,
-    ) {}
+    constructor(private service: UserService) {}
 
     // Any user holding at least one assignable role (issue #13: an explicit
     // list, never an empty @Roles()). A session with no roles, or only
@@ -70,22 +66,16 @@ export class UserController {
         @Body() dto: ChangePasswordDto,
     ) {
         await this.service.changeOwnPassword(user, dto);
-        await this.refreshTokens.revokeAllForUser(user.userId, {
-            keepSid: user.sid,
-        });
     }
 
     /**
-     * Revokes every session of the users deactivated, given different roles
-     * or given a new password, after the change has committed. Their access
-     * tokens stay valid until they expire (`JWT_EXPIRY_S`); user management
-     * itself re-checks the actor in the database, so that window grants no
-     * user-management power.
+     * Also ends every session of the users deactivated, given different
+     * roles or given a new password, together with the change (#374). Their
+     * access tokens stop working at the next request (SessionLivenessService, #480).
      */
     @Patch()
     async update(@CurrentUser() user: AuthUser, @Body() dto: UpdateBulkDto) {
-        const affected = await this.service.update(user, dto);
-        await this.refreshTokens.revokeAllForUsers(affected);
+        await this.service.update(user, dto);
     }
 
     @Post()

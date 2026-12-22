@@ -1,6 +1,10 @@
 import {
+    offlineSaleNumber,
+    PaymentType,
     receiptStoreIdentity,
     type ReceiptStoreIdentity,
+    TenderType,
+    type UnitOfMeasure,
     terminalDisplay,
 } from '@grocery-pos/contracts';
 import { SettingsService } from '../settings/settings.service';
@@ -177,6 +181,39 @@ export function salesListFilter(
     else if (and.length) filter.$and = and;
 
     return filter;
+}
+
+/** A verified offline cash sale, ready to store (#37). */
+export interface OfflineSaleRecord {
+    /** The lease's snapshot, never the store's current identity. */
+    storeIdentity?: ReceiptStoreIdentity;
+    cashier: Types.ObjectId;
+    shift: Types.ObjectId;
+    /** Centavos, from the signed prices. */
+    amount: number;
+    /** Centavos of cash; already checked to cover `amount`. */
+    amountTendered: number;
+    idempotencyKey: string;
+    requestHash: string;
+    /** When the cash was collected; `createdAt` stays the upload time. */
+    soldAt: Date;
+    stockShortfall: boolean;
+    /** Only for an ADMIN reconciliation. */
+    reconciliation?: {
+        reconciledBy: Types.ObjectId;
+        reconciliationReason: string;
+        /** The shift had already closed. */
+        lateOffline: boolean;
+    };
+}
+
+export interface OfflineSaleLine {
+    product: Types.ObjectId;
+    quantity: number;
+    unitPrice: number;
+    unit: UnitOfMeasure;
+    /** The signed catalogue's cost evidence; absent when unknown. */
+    unitCost?: number;
 }
 
 @Injectable()
@@ -505,10 +542,7 @@ export class SalesService {
         requestHash: string,
         session?: ClientSession,
     ): Promise<ReceiptDto | null> {
-        const sale = await this.model
-            .findOne({ idempotencyKey })
-            .session(session ?? null)
-            .lean();
+        const sale = await this.findByKey(idempotencyKey, session);
 
         if (!sale) return null;
 
@@ -531,9 +565,89 @@ export class SalesService {
         return this.receiptOf(sale, user, session);
     }
 
+    /** The sale recorded under an idempotency key, online or offline. */
+    async findByKey(idempotencyKey: string, session?: ClientSession) {
+        return this.model
+            .findOne({ idempotencyKey })
+            .session(session ?? null)
+            .lean();
+    }
+
+    async findRecorded(sale: Types.ObjectId) {
+        return this.model.findById(sale).lean();
+    }
+
+    /**
+     * Stores an offline cash sale in the caller's transaction and returns
+     * its id. Unlike `createSale`, a key clash is not translated here: the
+     * offline sync looks the key up again and answers with the winner.
+     */
+    async createOfflineSale(
+        {
+            storeIdentity,
+            cashier,
+            shift,
+            amount,
+            amountTendered,
+            idempotencyKey,
+            requestHash,
+            soldAt,
+            stockShortfall,
+            reconciliation,
+        }: OfflineSaleRecord,
+        session: ClientSession,
+    ): Promise<Types.ObjectId> {
+        const paymentType = PaymentType.CASH;
+        const [sale] = await this.model.create(
+            [
+                {
+                    ...(storeIdentity ? { storeIdentity } : {}),
+                    cashier,
+                    shift,
+                    amount,
+                    paymentType,
+                    ...settleTenders(
+                        paymentType,
+                        [{ type: TenderType.CASH, amount: amountTendered }],
+                        amount,
+                    ),
+                    status: SaleStatus.COMPLETED,
+                    idempotencyKey,
+                    requestHash,
+                    soldAt,
+                    offline: true,
+                    offlineNumber: offlineSaleNumber(idempotencyKey),
+                    stockShortfall,
+                    ...reconciliation,
+                },
+            ],
+            { session },
+        );
+        return sale._id;
+    }
+
+    /** Stores an offline sale's lines, in the order they were rung. */
+    async addOfflineLines(
+        sale: Types.ObjectId,
+        lines: OfflineSaleLine[],
+        session: ClientSession,
+    ): Promise<void> {
+        await this.modelDetails.insertMany(
+            lines.map(({ unitCost, product, quantity, unitPrice, unit }) => ({
+                ...(unitCost !== undefined && { unitCost }),
+                sales: sale,
+                product,
+                quantity,
+                unitPrice,
+                unit,
+            })),
+            { session },
+        );
+    }
+
     /** Rebuilds a stored sale's receipt, the same shape `POST /sales` returns. */
     async receiptOf(
-        sale: Sales & { _id: unknown },
+        sale: Sales & { _id: Types.ObjectId },
         user: AuthUser,
         session?: ClientSession,
     ): Promise<ReceiptDto> {
@@ -875,7 +989,7 @@ export class SalesService {
                         },
                         {
                             session,
-                            new: true,
+                            returnDocument: 'after',
                             runValidators: true,
                             // The response is the sale, less its internals.
                             projection: INTERNAL_SALE_FIELDS,

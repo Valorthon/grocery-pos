@@ -28,7 +28,7 @@ Rules that apply everywhere:
   `https://localhost:1443`.
 - Restoring a backup replaces the data and is done only with the protected
   restore tool, with its confirmation (see
-  [../backup/README.md](../backup/README.md) "Restore"). Do not restore to fix
+  [the backup README](../backup/README.md) "Restore"). Do not restore to fix
   a problem this guide fixes another way.
 
 ## The database or API does not start
@@ -138,6 +138,53 @@ Signs: Chrome shows "Your connection is not private" on
    PC itself).
    LAN terminals use this PC's fixed LAN address instead (next section).
 
+If this PC and every LAN terminal show the warning at the same time, the
+local certificate authority has probably expired (or is missing). Run
+**Check Grocery POS**: when **Local certificate authority** is FAIL, follow
+"Local certificate authority" below instead of the steps above.
+
+A LAN terminal that opened Grocery POS before may show no warning after
+the certificate was renewed: Chrome keeps the app, which then says it
+"could not reach the server" or "Can't reach the main PC" although this
+PC is on. Rejoin that terminal with a new terminal package (a Guest or
+Incognito window there shows "Your connection is not private").
+
+## Local certificate authority
+
+Signs: the check shows **Local certificate authority** WARN or FAIL.
+This PC's own certificate authority vouches for `https://localhost:1443`
+and the LAN address. It is limited to this shop (localhost and private
+network addresses only) and valid for 3 years.
+
+**Renew local certificate** (Start menu, asks for administrator
+permission) makes a new one whenever it is run. It refuses while a shift
+is open or an offline lease is active: close every shift and let every
+terminal synchronize first. When the current one is still valid it first
+asks, naming its expiry date; **No** changes nothing. If it fails, the
+vendor runs **repair**, which does the same.
+
+1. **FAIL** (missing, expired, or not limited to this shop, for example
+   after restoring an older backup): LAN terminals are exposed or cannot
+   connect. Run **Renew local certificate**. It also removes the old one
+   from this PC.
+2. **WARN, expires on a date** (within 90 days): before that date run
+   **Renew local certificate**. Any repair or upgrade inside those 90 days
+   makes a new one too, so every terminal must then rejoin (step 4).
+3. **WARN, a replaced certificate is still trusted**: run **Renew local
+   certificate** (or the vendor runs **repair**), which removes it.
+4. After any of these, and after every upgrade from a release made before
+   this check: on this PC run **Make terminal package**, copy the new
+   package over the old one on every terminal and double-click **Rejoin
+   Grocery POS** there, right away. Terminals cannot connect in between.
+   With an old package a terminal says "This package is out of date"
+   and changes nothing; it refuses a certificate that is not limited to
+   this shop. Then run **Check Grocery
+   POS**: **Local certificate authority** shows OK.
+5. Restoring a backup taken before this check brings back the old,
+   unlimited certificate authority on a replacement PC; restore replaces it
+   at once and says so. Then make a new package and rejoin every terminal,
+   as in step 4.
+
 ## LAN terminals cannot connect
 
 Signs: the other tills cannot open Grocery POS, while this PC still can;
@@ -167,7 +214,7 @@ services are running", when the LAN service is stopped).
 ## LAN address changed
 
 Signs: **LAN network** WARN "this PC no longer has" its address, usually
-after a router change or a DHCP lease moved (#399).
+after a router change or a DHCP lease moved.
 
 1. Give this PC its fixed address back (router reservation or static IP);
    nothing else changes and terminals reconnect by themselves.
@@ -226,7 +273,7 @@ language (turn on "Set time automatically" if the PC is online), then restart
 the PC. Do not sell while the clock is wrong: sales would land on the wrong
 day.
 
-With LAN terminals the main PC is their clock (#398): the shop network has no
+With LAN terminals the main PC is their clock: the shop network has no
 internet time, so check the main PC's date and time against a phone once a
 week and after a power cut. A terminal follows it by itself (about every
 17 minutes to 9 hours); a terminal more than 15 hours off (Windows'
@@ -268,7 +315,7 @@ from the new release's bundle folder: `Install.ps1 -ManifestSha256 <hash>
 -Mode upgrade-status`. Re-running `-Mode upgrade` resumes it; if the status
 says a restore is required, `-Mode upgrade-rollback -RestoreBackup <id>`
 restores the pre-upgrade backup and the previous release. See the upgrade
-README (#364). Every install, repair, upgrade or handover-done run writes
+README. Every install, repair, upgrade or handover-done run writes
 `state\installer-<UTC time>.log` in the data folder and prints its path
 as `Installer log:`; keep it with any failure report. Before an upgrade, close every Grocery POS tab in Chrome. If a page shows
 "Grocery POS was updated", press Reload; the basket and queued cash sales

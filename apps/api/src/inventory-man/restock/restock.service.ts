@@ -181,7 +181,7 @@ export class RestockService {
         const [data, totalItems] = await Promise.all([
             this.model
                 .find(query)
-                .sort({ createdAt: -1 })
+                .sort({ createdAt: -1, _id: -1 })
                 .skip(skip)
                 .limit(limit)
                 .populate<{ restockedBy: NameRef | null }>({

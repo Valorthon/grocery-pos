@@ -2,8 +2,8 @@
 
 When the store PC is lost, broken or replaced, the vendor restores the
 newest exported backup onto a compatible PC and installs Grocery POS over
-it. There is no promised recovery time (owner decision #357); this is the
-procedure. Tool details: [../backup/README.md](../backup/README.md)
+it. There is no promised recovery time; this is the
+procedure. Tool details: [the backup README](../backup/README.md)
 "Restore" and "Replacement PC".
 
 **Status:** the restore onto an empty data root is tested on Linux
@@ -12,7 +12,7 @@ Windows order below is not yet performed (RUNBOOK B7).
 
 ## What you need
 
-- A PC that meets [INSTALL.md](INSTALL.md) "Before the visit", with **no**
+- A PC that meets [the installation guide](INSTALL.md) "Before the visit", with **no**
   earlier Grocery POS installation (`C:\ProgramData\Valorthon\GroceryPOS`
   absent or empty).
 - The owner's USB drive with a `GroceryPOS-backup-<id>` folder (the newest
@@ -29,7 +29,7 @@ Windows order below is not yet performed (RUNBOOK B7).
 - Chrome data on the old PC: parked tickets and queued offline cash sales.
   LAN terminals keep their own Chrome data, but each must be joined again
   (`JoinTerminal.ps1 -Mode rejoin`) if the restored PC has a new CA root or
-  another LAN IP; sync their offline cash before the old PC goes (#399).
+  another LAN IP; sync their offline cash before the old PC goes.
   Count the drawer for any cash sale that never reached the server and
   record it by hand.
 
@@ -62,21 +62,20 @@ its own (a reinstall) and keeps the restored users.
     `-Confirm` must repeat the backup id exactly. The tool places the
     backup's identity and secrets, provisions the database, restores, and
     takes older data forward to this release. If it stops part-way, re-run
-    the same command (RECOVERY.md "A restore stopped part-way").
-    With LAN terminals (#396) it also brings back the local CA root, so
+    the same command ([the recovery guide, "A restore stopped part-way"](../diagnostics/RECOVERY.md#a-restore-stopped-part-way-vendor)).
+    With LAN terminals it also brings back the local CA root, so
     joined terminals keep trusting the new PC, and prints the LAN address
     they use: give the new PC that fixed IP (or router reservation) before
     step 3. Otherwise install, then run `-Mode repair -LanIp <new IP>` and
-    re-join every terminal (#397), or `-LanIp none`. A backup from before #396 has no
-    root: every terminal re-joins.
+    re-join every terminal, or `-LanIp none`. A backup from a release without LAN terminals has no root: every terminal re-joins.
 
-3. Install over the restored data root as in [INSTALL.md](INSTALL.md)
+3. Install over the restored data root as in [the installation guide](INSTALL.md)
    ("At the store", step 3, with the store's existing administrator
    username). The installer reports the first administrator as already
    present; no handover password is created.
 4. Open **Grocery POS**; everyone logs in again with their existing
    passwords (all sessions ended). An ADMIN reconciles any offline cash
-   sale that a register still holds (#37).
+   sale that a register still holds.
 5. Run **Check Grocery POS**, then make a backup and a new USB export.
 6. Record the restore duration for the owner.
 
@@ -97,4 +96,4 @@ refuses while that folder exists and leaves it untouched. If a check was
 killed, restart the PC to stop its test database, then as an administrator
 delete only `GroceryPOS-Verify` and retry. Never delete `GroceryPOS` itself.
 The folder contains a scratch copy of the store and stays protected until
-removed. See RECOVERY.md, "Checking a USB backup stopped part-way".
+removed. See [the recovery guide, "Checking a USB backup stopped part-way"](../diagnostics/RECOVERY.md#checking-a-usb-backup-stopped-part-way-vendor).

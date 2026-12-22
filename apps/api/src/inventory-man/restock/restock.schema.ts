@@ -46,10 +46,12 @@ export class Restock {
 
 export const RestockSchema = SchemaFactory.createForClass(Restock);
 // History pages and dashboard activity share descending date order (#339).
-RestockSchema.index({ createdAt: -1 });
-RestockSchema.index({ restockedBy: 1, createdAt: -1 });
-RestockSchema.index({ purchaseOrder: 1, createdAt: -1 });
-RestockSchema.index({ supplier: 1, createdAt: -1 });
+// `_id` is the lists' tie-break: without it every page would be an in-memory
+// sort of all matching rows (#695).
+RestockSchema.index({ createdAt: -1, _id: -1 });
+RestockSchema.index({ restockedBy: 1, createdAt: -1, _id: -1 });
+RestockSchema.index({ purchaseOrder: 1, createdAt: -1, _id: -1 });
+RestockSchema.index({ supplier: 1, createdAt: -1, _id: -1 });
 
 /** A restock read with `restockedBy` populated by name (null once deleted). */
 export type RestockRowDoc = Omit<Restock, 'restockedBy' | 'supplier'> & {

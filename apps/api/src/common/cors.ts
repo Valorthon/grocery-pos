@@ -24,7 +24,9 @@ export function corsOptions(frontendUrl: string): CorsOptions {
     return {
         origin: frontendUrl,
         credentials: true,
-        methods: ['GET', 'POST', 'PATCH', 'OPTIONS'],
+        // Every method a route uses: a browser never sends one missing here
+        // (#685). cors.spec.ts checks it against the controllers.
+        methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
         exposedHeaders: [REQUEST_ID_HEADER],
     };
 }

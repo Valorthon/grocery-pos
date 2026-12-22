@@ -9,15 +9,10 @@
         >
         <PageCard>
             <div class="space-y-5 p-5">
-                <p class="text-sm text-slate-600">
-                    Event-date reports: sales use their original time; voids and
-                    refunds affect the day they happened. Costs use
-                    latest-receipt estimates.
-                </p>
                 <p class="text-sm text-slate-600" data-testid="non-vat-notice">
                     {{ NON_VAT_NOTICE }}
                 </p>
-                <p v-if="options" class="text-sm">
+                <p v-if="options" class="text-sm" data-testid="report-limits">
                     Store timezone: {{ options.timeZone }} · Maximum
                     {{ options.maxDays }} days. Weeks start Monday.
                 </p>
@@ -132,20 +127,33 @@
                         {{ GROUP_LABELS[report.groupBy] }} ·
                         {{ report.timeZone }}
                     </p>
-                    <div class="grid gap-3 sm:grid-cols-3">
-                        <div class="rounded-xl border border-slate-200 p-3">
+                    <!--
+                        On a phone two figures share a row only while both
+                        fit; a wider one takes its own row (#697).
+                    -->
+                    <div
+                        data-testid="report-figures"
+                        class="flex flex-wrap gap-3 sm:grid sm:grid-cols-3"
+                    >
+                        <div
+                            class="grow basis-2/5 rounded-xl border border-slate-200 p-3"
+                        >
                             <p class="text-sm">Net sales</p>
                             <p class="text-xl font-bold">
                                 {{ formatCurrency(report.totals.netSales) }}
                             </p>
                         </div>
-                        <div class="rounded-xl border border-slate-200 p-3">
+                        <div
+                            class="grow basis-2/5 rounded-xl border border-slate-200 p-3"
+                        >
                             <p class="text-sm">Known COGS · latest receipt</p>
                             <p class="text-xl font-bold">
                                 {{ formatCurrency(report.totals.knownCogs) }}
                             </p>
                         </div>
-                        <div class="rounded-xl border border-slate-200 p-3">
+                        <div
+                            class="grow basis-2/5 rounded-xl border border-slate-200 p-3"
+                        >
                             <p class="text-sm">Gross margin estimate</p>
                             <p class="text-xl font-bold">
                                 {{
@@ -158,6 +166,21 @@
                             </p>
                         </div>
                     </div>
+                    <details
+                        data-testid="report-notes"
+                        class="rounded-xl border border-line p-3 text-sm"
+                    >
+                        <summary
+                            class="cursor-pointer rounded-control font-bold focus-ring"
+                        >
+                            About these numbers
+                        </summary>
+                        <p class="mt-2 text-sm text-slate-600">
+                            Event-date reports: sales use their original time;
+                            voids and refunds affect the day they happened.
+                            Costs use latest-receipt estimates.
+                        </p>
+                    </details>
                     <p class="text-sm" data-testid="cost-coverage">
                         {{ report.totals.knownCostLines }} known-cost /
                         {{ report.totals.unknownCostLines }} unknown-cost event
@@ -169,30 +192,66 @@
                             }}. Missing costs are not zero.</span
                         >
                     </p>
-                    <svg
-                        v-if="
-                            report.groupBy === SalesReportGroup.DAY &&
-                            chartPoints
-                        "
-                        viewBox="0 0 600 180"
-                        role="img"
-                        aria-label="Daily net sales trend"
-                        class="h-48 w-full rounded-xl border border-slate-200 bg-surface"
+                    <figure
+                        v-if="chart"
+                        data-testid="report-chart"
+                        class="rounded-xl border border-slate-200 bg-surface p-3 text-xs text-slate-600"
                     >
-                        <line
-                            x1="10"
-                            :y1="chartZero"
-                            x2="590"
-                            :y2="chartZero"
-                            class="stroke-line-strong"
-                        />
-                        <polyline
-                            :points="chartPoints"
-                            fill="none"
-                            class="stroke-leaf-600"
-                            stroke-width="3"
-                        />
-                    </svg>
+                        <div class="flex flex-wrap justify-between gap-2">
+                            <span v-if="chart.maxText" data-chart="max"
+                                >Highest: {{ chart.maxText }}</span
+                            >
+                            <span
+                                class="ml-auto font-bold text-slate-900"
+                                data-chart="last"
+                                >{{ chart.last.key }}:
+                                {{ chart.last.text }}</span
+                            >
+                        </div>
+                        <svg
+                            viewBox="0 0 600 180"
+                            role="img"
+                            :aria-label="chart.label"
+                            preserveAspectRatio="none"
+                            class="h-40 w-full"
+                        >
+                            <line
+                                x1="0"
+                                :y1="chart.zero"
+                                x2="600"
+                                :y2="chart.zero"
+                                class="stroke-line-strong"
+                            />
+                            <polyline
+                                :points="chart.polyline"
+                                fill="none"
+                                class="stroke-leaf-600"
+                                stroke-width="3"
+                                vector-effect="non-scaling-stroke"
+                            />
+                            <circle
+                                v-for="point in chart.points"
+                                :key="point.key"
+                                :cx="point.x"
+                                :cy="point.y"
+                                r="5"
+                                class="fill-leaf-600"
+                            >
+                                <title>{{ point.key }}: {{ point.text }}</title>
+                            </circle>
+                        </svg>
+                        <div class="flex justify-between gap-2">
+                            <span data-chart="from">{{ chart.from }}</span>
+                            <span v-if="chart.minText" data-chart="min"
+                                >Lowest: {{ chart.minText }} (line = ₱0)</span
+                            >
+                            <span data-chart="to">{{ chart.to }}</span>
+                        </div>
+                        <figcaption class="mt-1" data-chart="caption">
+                            Net sales per day; days without sales are left out.
+                            Each day's figures are in the table below.
+                        </figcaption>
+                    </figure>
                     <BaseTable
                         :headers="reportHeaders"
                         :items="report.rows"
@@ -302,7 +361,7 @@
                             <RouterLink
                                 :to="{ name: 'Shifts' }"
                                 data-testid="reconciliation-shifts"
-                                :class="[...buttonClass('outline'), 'min-h-11']"
+                                class="inline-flex min-h-11 items-center rounded-control text-sm font-semibold text-leaf-700 underline focus-ring"
                                 >Review original Z-reads and late
                                 addenda</RouterLink
                             >
@@ -344,7 +403,6 @@ import { apiErrorText } from '@/utils/api-error';
 import { formatCurrency } from '@/utils/currency';
 import { useSalesLookups } from '@/composables/useSalesLookups';
 import StatTile from '@/components/ui/StatTile.vue';
-import { buttonClass } from '@/components/ui/button-class';
 import { presetRange, type ReportPreset } from './presets';
 
 const {
@@ -635,25 +693,46 @@ async function exportCsv() {
         if (alive) exporting.value = false;
     }
 }
-const chartBounds = computed(() => {
-    const values = report.value?.rows.map((row) => row.netSales) ?? [];
-    return { min: Math.min(0, ...values), max: Math.max(0, ...values, 1) };
-});
-const chartZero = computed(
-    () =>
-        170 -
-        ((0 - chartBounds.value.min) /
-            (chartBounds.value.max - chartBounds.value.min)) *
-            160,
-);
-const chartPoints = computed(() => {
-    const rows = report.value?.rows ?? [];
-    return rows
-        .map(
-            (row, index) =>
-                `${rows.length === 1 ? 300 : 10 + (index / (rows.length - 1)) * 580},${170 - ((row.netSales - chartBounds.value.min) / (chartBounds.value.max - chartBounds.value.min)) * 160}`,
-        )
-        .join(' ');
+function dayNumber(day: string) {
+    const [year, month, date] = day.split('-').map(Number);
+    return Date.UTC(year, month - 1, date) / 86_400_000;
+}
+/**
+ * Daily trend (#630): only for a day-grouped report over more than one day
+ * with events. Rows exist only for days with events, so points sit at their
+ * date's offset in the report range; labels are HTML (readable at any width).
+ */
+const chart = computed(() => {
+    const current = report.value;
+    if (!current || current.groupBy !== SalesReportGroup.DAY) return null;
+    const rows = current.rows;
+    const start = dayNumber(current.from);
+    const span = dayNumber(current.to) - start;
+    if (rows.length === 0 || span < 1) return null;
+    const values = rows.map((row) => row.netSales);
+    const realMax = Math.max(...values);
+    const realMin = Math.min(...values);
+    const min = Math.min(0, realMin);
+    const max = Math.max(0, realMax, 1);
+    const y = (value: number) => 170 - ((value - min) / (max - min)) * 160;
+    const points = rows.map((row) => ({
+        key: row.key,
+        x: ((dayNumber(row.key) - start) / span) * 600,
+        y: y(row.netSales),
+        text: formatCurrency(row.netSales),
+    }));
+    const last = points[points.length - 1];
+    return {
+        points,
+        last,
+        polyline: points.map((p) => `${p.x},${p.y}`).join(' '),
+        from: current.from,
+        to: current.to,
+        zero: y(0),
+        maxText: realMax > 0 ? formatCurrency(realMax) : '',
+        minText: realMin < 0 ? formatCurrency(realMin) : '',
+        label: `Daily net sales trend, ${current.from} to ${current.to}; last sales day ${last.key} ${last.text}. Figures per day are in the table below.`,
+    };
 });
 onMounted(() => void initialize());
 onBeforeUnmount(() => {

@@ -12,6 +12,11 @@ import type { Config } from 'jest';
  * specs live under `test/db/` and end in `.db-spec.ts`, which neither the
  * default `rootDir: src` nor its `\.spec\.ts$` regex matches, so the four
  * local gates still pass without Docker.
+ *
+ * `test:db` starts Node with `--experimental-vm-modules`: the MongoDB driver
+ * (7+) loads `os` with a dynamic `import()`, which Jest's sandbox refuses
+ * without it. The driver then sends no client metadata and the server
+ * rejects every connection ("Missing required sub-document 'driver'").
  */
 const config: Config = {
     rootDir: '.',

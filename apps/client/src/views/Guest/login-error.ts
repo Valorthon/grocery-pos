@@ -1,4 +1,6 @@
 import { isAxiosError } from 'axios';
+import { SINGLE_PC_NETWORK_ERROR_MESSAGE } from '@/utils/api-error';
+import { isLanTerminal } from '@/settings/presentation';
 
 export const LOGIN_ERRORS = {
     /**
@@ -45,6 +47,10 @@ export function loginErrorMessage(err: unknown): string {
             ? `Too many attempts. Try again ${waitPhrase(Math.ceil(retryAfterS))}.`
             : LOGIN_ERRORS.rateLimited;
     }
+
+    // single-pc LAN terminal (#623): no answer may be a renewed certificate.
+    if (isLanTerminal() && isAxiosError(err) && !err.response)
+        return SINGLE_PC_NETWORK_ERROR_MESSAGE;
 
     return LOGIN_ERRORS.unreachable;
 }

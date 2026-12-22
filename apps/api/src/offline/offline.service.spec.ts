@@ -6,6 +6,10 @@ import {
 import { SettingsService } from '../settings/settings.service';
 import { StockMovementService } from '../stock-movement/stock-movement.service';
 import { InventoryBatchService } from '../inventory-man/batch/batch.service';
+import { InventoryService } from '../inventory-man/inventory/inventory.service';
+import { ProductService } from '../product/product.service';
+import { SalesService } from '../sales/sales.service';
+import { ShiftService } from '../shift/shift.service';
 import { JwtService } from '@nestjs/jwt';
 import { Types } from 'mongoose';
 import {
@@ -211,23 +215,64 @@ function fixture() {
             () => new Query<{ unitCost?: number } | null>({ unitCost: 6000 }),
         ),
     };
+    // The real owning services over the same mocked models, so the specs
+    // still see every write. Only the receipt is stubbed.
+    const unused = {} as never;
+    const ledger = ledgerMock() as unknown as StockMovementService;
+    const settings = settingsMock() as unknown as SettingsService;
+    const shiftService = new ShiftService(
+        connection as never,
+        shifts as never,
+        sales as never,
+        leases as never,
+        unused,
+        settings,
+    );
+    const productService = new ProductService(
+        connection as never,
+        products as never,
+        unused,
+        unused,
+        undefined,
+        unused,
+        settings,
+    );
+    const inventoryService = new InventoryService(
+        inventory as never,
+        productService,
+        batches as unknown as InventoryBatchService,
+        ledger,
+    );
+    const salesService = Object.assign(
+        new SalesService(
+            connection as never,
+            sales as never,
+            details as never,
+            productService,
+            inventoryService,
+            shiftService,
+            unused,
+            unused,
+            settings,
+        ),
+        receipts,
+    );
     const service = new OfflineService(
         connection as never,
         leases as never,
         products as never,
         users as never,
         shifts as never,
-        inventory as never,
         sessions as never,
-        sales as never,
-        details as never,
-        receipts as never,
+        salesService,
+        shiftService,
+        productService,
+        inventoryService,
         jwt,
         config as never,
         costQuotes as never,
-        batches as unknown as InventoryBatchService,
-        ledgerMock() as unknown as StockMovementService,
-        settingsMock() as unknown as SettingsService,
+        ledger,
+        settings,
     );
     return {
         service,

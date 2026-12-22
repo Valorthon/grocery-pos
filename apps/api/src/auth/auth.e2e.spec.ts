@@ -26,6 +26,7 @@ import { getConnectionToken, getModelToken } from '@nestjs/mongoose';
 import { Test } from '@nestjs/testing';
 import cookieParser from 'cookie-parser';
 import { Types, type ClientSession } from 'mongoose';
+import { fakeConnection } from '../user/testing/fake-user-model';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { Roles } from './auth.decorator';
@@ -185,12 +186,14 @@ const HOUR_S = 3600;
 describe('Auth session flow (e2e)', () => {
     let app: INestApplication;
     let base: string;
-    let model: FakeRefreshTokenModel;
+    const model = new FakeRefreshTokenModel();
     let jwt: JwtService;
     let throttles: ThrottlerStorageService;
     const checkCredentials = jest.fn();
+    /** The locked re-read of the verified user (#373): unchanged by default. */
+    const lockVerifiedUser = jest.fn();
     const verifyOwnPassword = jest.fn();
-    let stepUps: FakeStepUpModel;
+    const stepUps = new FakeStepUpModel();
     let audit: { record: jest.Mock };
     const session = {} as ClientSession;
 
@@ -240,15 +243,7 @@ describe('Auth session flow (e2e)', () => {
                 AuthService,
                 {
                     provide: getConnectionToken(),
-                    useValue: {
-                        startSession: () =>
-                            Promise.resolve({
-                                withTransaction: (
-                                    run: (s: ClientSession) => Promise<unknown>,
-                                ) => run(session),
-                                endSession: () => Promise.resolve(),
-                            }),
-                    },
+                    useValue: fakeConnection(model, stepUps),
                 },
                 JWTStrategy,
                 SessionLivenessService,
@@ -259,25 +254,33 @@ describe('Auth session flow (e2e)', () => {
                     useValue: {
                         findById: () => ({
                             select: () => ({
-                                lean: () => Promise.resolve({ isActive: true }),
+                                session: () => ({
+                                    lean: () =>
+                                        Promise.resolve({ isActive: true }),
+                                }),
                             }),
                         }),
+                        updateOne: () => Promise.resolve({ matchedCount: 1 }),
                     },
                 },
                 CookieService,
                 RefreshTokenService,
                 {
                     provide: getModelToken(RefreshToken.name),
-                    useClass: FakeRefreshTokenModel,
+                    useValue: model,
                 },
                 StepUpService,
                 {
                     provide: getModelToken(StepUp.name),
-                    useClass: FakeStepUpModel,
+                    useValue: stepUps,
                 },
                 {
                     provide: UserService,
-                    useValue: { checkCredentials, verifyOwnPassword },
+                    useValue: {
+                        checkCredentials,
+                        lockVerifiedUser,
+                        verifyOwnPassword,
+                    },
                 },
                 {
                     provide: TypedConfigService,
@@ -299,8 +302,6 @@ describe('Auth session flow (e2e)', () => {
 
         const { port } = app.getHttpServer().address() as AddressInfo;
         base = `http://127.0.0.1:${port}/v1`;
-        model = app.get(getModelToken(RefreshToken.name));
-        stepUps = app.get(getModelToken(StepUp.name));
         audit = app.get(AuditService);
         jwt = app.get(JwtService);
         throttles = app.get(getStorageToken());
@@ -317,6 +318,8 @@ describe('Auth session flow (e2e)', () => {
         SELLER.isActive = true;
         model.failNext = null;
         checkCredentials.mockReset();
+        lockVerifiedUser.mockReset();
+        lockVerifiedUser.mockImplementation((user) => Promise.resolve(user));
         verifyOwnPassword.mockReset();
         stepUps.rows = [];
         audit.record.mockClear();
@@ -427,18 +430,38 @@ describe('Auth session flow (e2e)', () => {
                 ErrorCode.AUTH_TOKEN_EXPIRED,
             ));
 
-        it('reused (already rotated) token', async () => {
+        it('reused token, once the one that replaced it was rotated too', async () => {
             const refreshId = model.seed(SELLER);
             const first = await call('POST', '/auth/refresh', [
                 refreshCookie(refreshId),
             ]);
             expect(first.status).toBe(201);
+            const second = await call('POST', '/auth/refresh', [
+                `refresh=${setCookies(first).refresh}`,
+            ]);
+            expect(second.status).toBe(201);
 
             await expectRejected(
                 [refreshCookie(refreshId)],
                 ErrorCode.AUTH_INVALID_TOKEN,
             );
         });
+    });
+
+    it('repeats a refresh whose answer was lost with the same cookies (#708)', async () => {
+        const refreshId = model.seed(SELLER);
+        const lost = await call('POST', '/auth/refresh', [
+            refreshCookie(refreshId),
+        ]);
+        const again = await call('POST', '/auth/refresh', [
+            refreshCookie(refreshId),
+        ]);
+
+        expect(again.status).toBe(201);
+        expect(setCookies(again).refresh).toBe(setCookies(lost).refresh);
+        expect(model.tokensOf(SELLER)).toHaveLength(1);
+        const { jwt } = setCookies(again);
+        expect((await call('GET', '/probe', [`jwt=${jwt}`])).status).toBe(200);
     });
 
     it('keeps the session when refresh fails for a non-auth reason', async () => {
@@ -759,6 +782,25 @@ describe('Auth session flow (e2e)', () => {
             });
             expect(model.rows.size).toBe(0);
         });
+
+        it('answers a credential replaced during the login exactly like a wrong password (#373)', async () => {
+            const wrong = await loginBody(null);
+            audit.record.mockClear();
+            lockVerifiedUser.mockResolvedValue(null);
+            const replaced = await loginBody(SELLER);
+
+            expect(replaced).toEqual(wrong);
+            expect(model.rows.size).toBe(0);
+            // One failed-login entry, and none of a success.
+            expect(audit.record.mock.calls).toEqual([
+                [
+                    expect.objectContaining({
+                        actor: null,
+                        action: AuditAction.AUTH_LOGIN_FAILED,
+                    }),
+                ],
+            ]);
+        });
     });
 
     describe('rate limiting (#12)', () => {
@@ -881,7 +923,7 @@ describe('Auth session flow (e2e)', () => {
         it('records a 5-minute step-up for this session and audits it', async () => {
             const sid = new Types.ObjectId();
             model.seed(SELLER, { family: sid });
-            verifyOwnPassword.mockResolvedValue({ name: SELLER.name });
+            verifyOwnPassword.mockResolvedValue(SELLER);
             const before = Date.now();
 
             const res = await reauth([sessionToken(sid)]);
@@ -937,6 +979,26 @@ describe('Auth session flow (e2e)', () => {
             );
         });
 
+        it('a password changed since it was verified grants nothing: the wrong-password answer (#374)', async () => {
+            const sid = new Types.ObjectId();
+            model.seed(SELLER, { family: sid });
+            verifyOwnPassword.mockResolvedValue(SELLER);
+            lockVerifiedUser.mockResolvedValue(null);
+
+            const res = await reauth([sessionToken(sid)]);
+
+            expect(res.status).toBe(403);
+            expect(await res.json()).toMatchObject({
+                error: ErrorCode.USER_WRONG_PASSWORD,
+            });
+            expect(lockVerifiedUser).toHaveBeenCalledWith(SELLER, session);
+            expect(stepUps.rows).toEqual([]);
+            const recorded = audit.record.mock.calls as [{ action: string }][];
+            expect(recorded.map(([event]) => event.action)).toEqual([
+                AuditAction.AUTH_REAUTH_FAILED,
+            ]);
+        });
+
         it('a legacy token without sid cannot step up', async () => {
             model.seed(SELLER);
             const res = await reauth([sessionToken()]);
@@ -971,7 +1033,7 @@ describe('Auth session flow (e2e)', () => {
         it('logout drops the session’s step-up', async () => {
             const sid = new Types.ObjectId();
             const refreshId = model.seed(SELLER, { family: sid });
-            verifyOwnPassword.mockResolvedValue({ name: SELLER.name });
+            verifyOwnPassword.mockResolvedValue(SELLER);
             expect((await reauth([sessionToken(sid)])).status).toBe(204);
 
             await call('POST', '/auth/logout', [refreshCookie(refreshId)]);

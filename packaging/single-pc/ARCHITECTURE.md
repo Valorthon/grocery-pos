@@ -204,8 +204,9 @@ the terminal package (public root, its SHA-256 and thumbprint, server URL,
 `JoinTerminal.ps1`); on the terminal `JoinTerminal.ps1 -Mode
 join|rejoin|leave` verifies the hash, trusts the root in the machine Root
 store, takes Windows time from the main PC, creates the Chrome shortcut and
-checks TLS with a plain GET of `/`; rejoin and leave delete our root by
-recorded thumbprint only ([installer/README.md](installer/README.md)).
+checks TLS with a plain GET of `/`; join replaces another recorded root
+(rejoin is an alias since #636, which also refuses a stale package) and
+leave deletes our root by recorded thumbprint only ([installer/README.md](installer/README.md)).
 Windows execution is pending (#401).
 
 ## Persistent installation and lifecycle interfaces (#360–#365)

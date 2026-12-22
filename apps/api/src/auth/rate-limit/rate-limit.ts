@@ -55,7 +55,9 @@ export const RATE_LIMITS = {
     },
     refresh: {
         // Every open tab refreshes when its access token expires; this only
-        // stops a client hammering the endpoint.
+        // stops a client hammering the endpoint. Revoking sessions relies on
+        // it too (#374): each rotation makes a concurrent revocation retry,
+        // so don't raise or remove it casually.
         ip: { limit: 60, ttl: MINUTE_MS },
     },
     password: {

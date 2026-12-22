@@ -1,5 +1,5 @@
 <template>
-    <form class="mt-3" @submit.prevent="onSubmit">
+    <form class="mt-2 sm:mt-3" @submit.prevent="onSubmit">
         <div class="relative flex-1">
             <div
                 class="absolute left-3.5 top-1/2 -translate-y-1/2 flex items-center gap-1.5 text-leaf-600 pointer-events-none"
@@ -24,8 +24,9 @@
                     query ? 'pr-43 sm:pr-52' : 'pr-32 sm:pr-48'
                 "
                 class="w-full min-h-14 pl-12 py-3 bg-surface text-ink placeholder:text-muted text-base font-mono font-bold rounded-card border-2 border-line-strong shadow-card focus:border-leaf-600 focus:outline-3 focus:outline-offset-0 focus:outline-leaf-500 disabled:opacity-60 transition-colors"
+                @beforeinput="emit('before-input')"
                 @input="emit('search-change')"
-                @keydown="trackBurst"
+                @keydown="onKeydown"
             />
             <div
                 class="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-1"
@@ -63,7 +64,7 @@
     <div role="status" aria-live="polite" data-testid="scan-status">
         <div
             v-if="noMatch"
-            class="mt-2.5 p-2.5 rounded-card flex items-start gap-2 text-sm bg-info-bg border border-info-border text-info-fg"
+            class="mt-1.5 p-2 sm:mt-2.5 sm:p-2.5 rounded-card flex items-start gap-2 text-sm bg-info-bg border border-info-border text-info-fg"
             data-testid="no-match"
         >
             <SearchX class="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
@@ -76,14 +77,14 @@
         </div>
         <div
             v-if="scanFeedback?.type === 'success'"
-            class="mt-2.5 p-2.5 rounded-card flex items-center gap-2 text-sm font-bold bg-success-bg border border-success-border text-success-fg"
+            class="mt-1.5 p-2 sm:mt-2.5 sm:p-2.5 rounded-card flex items-center gap-2 text-sm font-bold bg-success-bg border border-success-border text-success-fg"
         >
             <CheckCircle2 class="w-4 h-4 shrink-0" aria-hidden="true" />
             <span>{{ scanFeedback.message }}</span>
         </div>
         <div
             v-if="stockWarning"
-            class="mt-2.5 p-2.5 rounded-card flex items-center gap-2 text-sm font-bold bg-warning-bg border border-warning-border text-warning-fg"
+            class="mt-1.5 p-2 sm:mt-2.5 sm:p-2.5 rounded-card flex items-center gap-2 text-sm font-bold bg-warning-bg border border-warning-border text-warning-fg"
             data-testid="stock-warning"
         >
             <TriangleAlert class="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -93,7 +94,7 @@
     <div role="alert" aria-live="assertive" data-testid="scan-alert">
         <div
             v-if="scanFeedback?.type === 'error'"
-            class="mt-2.5 p-2.5 rounded-card flex items-center gap-2 text-sm font-bold bg-danger-bg border border-danger-border text-danger-fg"
+            class="mt-1.5 p-2 sm:mt-2.5 sm:p-2.5 rounded-card flex items-center gap-2 text-sm font-bold bg-danger-bg border border-danger-border text-danger-fg"
         >
             <AlertCircle class="w-4 h-4 shrink-0" aria-hidden="true" />
             <span>{{ scanFeedback.message }}</span>
@@ -104,7 +105,8 @@
 <script setup lang="ts">
 /**
  * The register's scan box (#163): the scan/search input,
- * and the scan result regions. State lives in Sell.vue.
+ * and the scan result regions. State lives in register-scan.ts and
+ * scan-feedback.ts.
  */
 import { useTemplateRef } from 'vue';
 import {
@@ -135,6 +137,8 @@ const emit = defineEmits<{
      * the burst's own digits when they are a valid barcode (#576).
      */
     submit: [scanned: boolean, code: string | null];
+    /** The text is about to change: the box still holds the old one (#694). */
+    'before-input': [];
     'search-change': [];
     clear: [];
 }>();
@@ -152,6 +156,24 @@ let last = 0;
 let scanned = false;
 /** When the burst's Enter came: its submit must follow at once. */
 let enterAt = 0;
+
+/**
+ * Escape clears the box's text (#645), as × does, with or without
+ * matches; an empty box (or mid-IME composition) keeps Escape as is.
+ */
+function onKeydown(event: KeyboardEvent) {
+    if (event.key === 'Escape' && query.value && !event.isComposing) {
+        event.preventDefault();
+        // A cleared box starts no burst: forget the run so far.
+        run = 0;
+        digits = '';
+        burstDigits = '';
+        scanned = false;
+        emit('clear');
+        return;
+    }
+    trackBurst(event);
+}
 
 function trackBurst(event: KeyboardEvent) {
     if (event.repeat) return;

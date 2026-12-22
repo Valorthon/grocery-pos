@@ -73,6 +73,13 @@ describe('ZReadModal (issue #24)', () => {
         expect(buttons).toContain('Back to Dashboard');
     });
 
+    it('uses the standard dialog title (#631)', async () => {
+        await mount();
+        const title = document.querySelector('[role=dialog] h2')!;
+        expect(title.textContent?.trim()).toBe('Shift Close Report (Z-Read)');
+        expect(title.className).toContain('text-ink');
+    });
+
     it("takes the terminal and cashier from the stored report, times in the store's zone", async () => {
         await mount();
         const text = document

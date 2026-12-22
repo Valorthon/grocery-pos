@@ -57,6 +57,12 @@ afterEach(() => {
 });
 
 describe('manager approval dialog (#34)', () => {
+    it('scrolls its body on short screens so Approve stays reachable (#624)', async () => {
+        await mount();
+        const body = document.querySelector<HTMLElement>('[data-modal-body]')!;
+        expect(body.className).toContain('overflow-y-auto');
+    });
+
     it('describes admin-only discount authority without logging out the cashier', async () => {
         await mount();
         expect(document.body.textContent).toContain(

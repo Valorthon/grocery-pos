@@ -3,3 +3,7 @@ ignores:
     - express
     # types-only package, consumed implicitly by the TS compiler
     - '@types/jest'
+    # not imported by the API: the single-PC tools load it from the
+    # release's api/node_modules to make the local root CA (#605,
+    # packaging/single-pc/installer/root-ca.mjs)
+    - '@peculiar/x509'

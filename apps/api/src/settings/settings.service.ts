@@ -97,7 +97,7 @@ export class SettingsService implements OnModuleInit {
             .findOneAndUpdate(
                 { key: 'store' },
                 { $inc: { contextLock: 1 } },
-                { new: true, session },
+                { returnDocument: 'after', session },
             )
             .lean();
         if (!row)
@@ -113,7 +113,7 @@ export class SettingsService implements OnModuleInit {
             .findOneAndUpdate(
                 { key: 'store', version },
                 { $set: changes, $inc: { version: 1 } },
-                { new: true, session, runValidators: true },
+                { returnDocument: 'after', session, runValidators: true },
             )
             .lean();
         if (!row)

@@ -22,6 +22,14 @@ export class FakeStepUpModel {
         this.rows.push({ user: new Types.ObjectId(user), sid, expiresAt });
     }
 
+    /** For `fakeConnection`: puts the step-ups back as they are now. */
+    snapshot(): () => void {
+        const saved = this.rows.map((row) => ({ ...row }));
+        return () => {
+            this.rows = saved;
+        };
+    }
+
     updateOne = jest.fn(
         (filter: { user: Types.ObjectId; sid: string }, update: Filter) => {
             const set = (update.$set ?? {}) as { expiresAt: Date };

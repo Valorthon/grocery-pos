@@ -948,7 +948,7 @@ describe('restock at a ₱0 unit cost (#85)', () => {
         );
         expect(th).toBeDefined();
         const button = th!.querySelector(
-            '[data-info-tooltip][aria-label="About Unit Cost"]',
+            '[data-info-tooltip][aria-label="About unit cost"]',
         );
         expect(button).not.toBeNull();
         expect(

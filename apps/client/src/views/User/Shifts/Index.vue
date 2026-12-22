@@ -72,6 +72,15 @@
             @click:row="select"
             @retry="fetchShifts"
         >
+            <template #cell-cashier="{ item }">
+                {{ item.cashier }}
+                <!-- Phones (#627): when it opened, on a second line. -->
+                <span
+                    class="block text-xs text-muted sm:hidden"
+                    data-testid="row-meta"
+                    >{{ item.opened }}</span
+                >
+            </template>
             <template #cell-status="{ item }"
                 ><StatusBadge
                     :status="item.status"
@@ -323,10 +332,15 @@ function viewSales(shift: ShiftListItem) {
 
 const headers = [
     { key: 'cashier', title: 'Cashier' },
-    { key: 'terminal', title: 'Terminal', help: SHIFT_HELP.terminal },
+    {
+        key: 'terminal',
+        title: 'Terminal',
+        help: SHIFT_HELP.terminal,
+        hideBelow: 'md' as const,
+    },
     { key: 'status', title: 'Status', help: SHIFT_HELP.status },
-    { key: 'opened', title: 'Opened' },
-    { key: 'closed', title: 'Closed' },
+    { key: 'opened', title: 'Opened', hideBelow: 'sm' as const },
+    { key: 'closed', title: 'Closed', hideBelow: 'sm' as const },
     {
         key: 'overShort',
         title: 'Over / Short',

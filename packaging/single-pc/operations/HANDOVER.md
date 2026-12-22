@@ -1,8 +1,8 @@
 # Grocery POS: owner handover guide
 
 For the store owner, at the end of the vendor's installation or maintenance
-period. Keep a printed copy with the PC; it is also in the Start menu as
-**Grocery POS owner guide**.
+period. Keep a printed copy with the PC; it is also in
+**Grocery POS help** (Start menu), with the other guides.
 
 ## Your credentials belong to the owner
 
@@ -17,17 +17,19 @@ period. Keep a printed copy with the PC; it is also in the Start menu as
 
 ## Shortcuts on the desktop and in the Start menu
 
-| Shortcut                    | What it does                                                         |
-| --------------------------- | -------------------------------------------------------------------- |
-| **Grocery POS**             | Waits until the system is ready, then opens it in Chrome.            |
-| **Back up to USB drive**    | Makes a fresh backup and copies it to a USB drive or SD card.        |
-| **Check Grocery POS**       | Checks the system and tells you what to do if something is wrong.    |
-| **Grocery POS help**        | Opens the "what to do when something goes wrong" guide (Start menu). |
-| **Grocery POS owner guide** | Opens this guide (Start menu).                                       |
+| Shortcut                 | What it does                                                                                                  |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| **Grocery POS**          | Waits until the system is ready, then opens it in Chrome.                                                     |
+| **Back up to USB drive** | Makes a fresh backup and copies it to a USB drive or SD card.                                                 |
+| **Check Grocery POS**    | Checks the system and tells you what to do if something is wrong.                                             |
+| **Grocery POS help**     | Opens the help contents in Chrome: this guide and the others, also while Grocery POS is stopped (Start menu). |
 
 Always open the app with the **Grocery POS** shortcut. The address is
 `https://localhost:1443`. Never click through a certificate warning; run
 **Check Grocery POS** instead.
+
+To add, rejoin or remove another till, or open the admin side from a phone,
+see [the LAN terminals guide](LAN-TERMINALS.md).
 
 ## Every day
 
@@ -36,6 +38,29 @@ Always open the app with the **Grocery POS** shortcut. The address is
 - Shut down from the Windows Start menu, never with the power button.
 - Do not clear Chrome's browsing data: it holds parked tickets and offline
   cash sales that have not been sent yet.
+
+## A second screen for the customer
+
+You can add a second screen that shows the customer the items, the total, your
+GCash QR and the change.
+
+1. Plug in the screen. In Windows, right-click the desktop > **Display
+   settings** > **Multiple displays** and choose **Extend these displays**,
+   not Duplicate.
+2. Open the shift and go to the register. Press the small screen button beside
+   **Shift Active** ("Open customer display").
+3. The first time, Chrome asks to manage windows on all your displays. Choose
+   **Allow** and the display opens on the other screen. If it was blocked,
+   drag the window there. If Chrome blocks the pop-up, allow pop-ups for this
+   site and press the button again.
+4. Press the screen button again: the display goes full screen.
+5. **Click once on the register**, then scan. The click matters: the scanner
+   types into whichever window was used last.
+
+Do steps 2, 4 and 5 again each day. The display has no buttons and shows
+"Welcome!" between sales. The GCash QR is the one saved in **Admin > Store
+settings**. If the register page crashes, reload it, close the dead display
+window and press the button again.
 
 ## Taxes and official receipts
 

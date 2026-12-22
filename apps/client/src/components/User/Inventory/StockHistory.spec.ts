@@ -117,6 +117,17 @@ async function setDate(label: string, value: string) {
 const badge = () =>
     document.querySelector('[data-testid="ledger-badge"]')?.textContent?.trim();
 const tile = tileValue;
+it('gives EAN and the Ledger badge a row each on the narrowest phones (#710)', async () => {
+    await mount();
+    const tiles = document.querySelector(
+        '[data-testid="stock-history-tiles"]',
+    )!;
+    expect(
+        [...tiles.children].map((el) =>
+            el.classList.contains('max-[374px]:col-span-2'),
+        ),
+    ).toEqual([false, false, true, true]);
+});
 it('applies a date edit at once on page 1, retries applied filters and holds a reversed range', async () => {
     await mount();
     await click('Next');
@@ -177,6 +188,14 @@ it('shows Current stock from the server, reorder level and EAN tiles', async () 
     expect(tile('Current stock')).toBe('1.550 kg');
     expect(tile('Low stock at')).toBe('10.000 kg');
     expect(tile('EAN')).toBe('4800000000017');
+    // The barcode wraps in a smaller font instead of being cut on phones (#629).
+    const ean = [
+        ...document.querySelectorAll<HTMLElement>(
+            '[data-testid="stock-history-tiles"] [data-small]',
+        ),
+    ];
+    expect(ean.map((el) => el.textContent?.trim())).toEqual(['4800000000017']);
+    expect(ean[0].classList).toContain('break-all');
 });
 it('shows skeletons while the check loads', async () => {
     api.get.mockReturnValue(new Promise(() => {}));

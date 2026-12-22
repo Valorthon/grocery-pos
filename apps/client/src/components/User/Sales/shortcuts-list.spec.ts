@@ -12,6 +12,9 @@ describe('keyboard shortcuts list (#557)', () => {
             'Ticket line / quantity',
             'Matches',
             'Payment',
+            'Transaction complete',
+            'Parked tickets',
+            'Seller dashboard',
             'Other',
         ]);
     });
@@ -31,8 +34,12 @@ describe('keyboard shortcuts list (#557)', () => {
     );
 
     it('lists each register key once, with a label', () => {
+        // The parked tickets dialog reuses keys in its own context (#643).
+        const register = SHORTCUT_GROUPS.filter(
+            (g) => g.title !== 'Parked tickets',
+        ).flatMap((g) => g.rows.map((r) => r.keys));
         for (const key of Object.values(REGISTER_KEYS)) {
-            expect(listed.filter((k) => k === key)).toHaveLength(1);
+            expect(register.filter((k) => k === key)).toHaveLength(1);
         }
         for (const row of SHORTCUT_GROUPS.flatMap((g) => g.rows)) {
             expect(row.label.trim()).not.toBe('');
@@ -47,5 +54,11 @@ describe('keyboard shortcuts list (#557)', () => {
         expect(has('↓ / ↑', /quick amount/)).toBe(true);
         expect(has('Enter', /back to the scan box/)).toBe(true);
         expect(has('Escape', /typed quantity/)).toBe(true);
+        expect(has('Escape', /^Clear the scan box$/)).toBe(true);
+        expect(has('Enter', /^Next sale$/)).toBe(true);
+        expect(has('Enter', /Resume the chosen ticket/)).toBe(true);
+        expect(has('Delete', /Discard the chosen ticket/)).toBe(true);
+        expect(has('↑ ↓', /Choose a ticket/)).toBe(true);
+        expect(has('↑ ↓ PgUp PgDn Home End', /sale summary/)).toBe(true);
     });
 });

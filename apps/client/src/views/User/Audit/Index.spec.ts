@@ -104,6 +104,17 @@ it('shows safe actor/action/detail diff text without treating stored strings as 
     ).not.toContain('Approved by');
     expect(dd('Client address')).toBe('127.0.0.1');
 });
+it('shows only Action on phones, with actor, time and target under it (#627)', async () => {
+    await mount();
+    const shown = [...document.querySelectorAll('thead th')]
+        .filter((th) => !th.className.split(/\s+/).includes('hidden'))
+        .map((th) => th.textContent?.trim());
+    expect(shown).toEqual([expect.stringContaining('Action')]);
+    const meta = document.querySelector('[data-testid="row-meta"]')!;
+    expect(meta.className).toContain('sm:hidden');
+    expect(meta.textContent).toContain('Admin <script>');
+});
+
 it('pages and retries applied filters rather than unsearched edits', async () => {
     await mount();
     await openDates();

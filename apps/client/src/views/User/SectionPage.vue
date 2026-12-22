@@ -27,19 +27,21 @@
         <!--
             Navigation, not a tablist (#580): real links, the current one
             `aria-current="page"`. A section with one visible tab shows its
-            title only.
+            title only. overflow-y-hidden: overflow-x-auto alone makes y
+            auto, and the links' -mb-px made a 1px vertical scroll (#634);
+            the focus outline is inset so the strip never clips it.
         -->
         <nav
             v-if="tabs.length > 1"
             :aria-label="`${section?.title} pages`"
-            class="mb-5 -mx-1 overflow-x-auto border-b border-line"
+            class="mb-5 -mx-1 overflow-x-auto overflow-y-hidden border-b border-line [scrollbar-width:none]"
             data-testid="section-tabs"
         >
             <ul class="flex min-w-max gap-1 px-1">
                 <li v-for="tab in tabs" :key="tab.name">
                     <RouterLink
                         :to="{ name: tab.name }"
-                        class="-mb-px flex min-h-11 items-center whitespace-nowrap border-b-2 px-3 text-sm font-semibold transition-colors focus-ring"
+                        class="-mb-px flex min-h-11 items-center whitespace-nowrap border-b-2 px-3 text-sm font-semibold transition-colors focus-ring focus-visible:-outline-offset-2!"
                         :class="
                             tab.name === currentTab
                                 ? 'border-leaf-600 text-ink'

@@ -1,5 +1,37 @@
 import { describe, expect, it } from 'vitest';
-import { formatStoreDateTime, formatStoreTime } from './datetime';
+import {
+    formatStoreDateTime,
+    formatStoreDateTimeShort,
+    formatStoreTime,
+} from './datetime';
+
+describe('formatStoreDateTimeShort (#631)', () => {
+    const plainText = (text: string) => text.replace(/\s+/g, ' ');
+    const now = new Date('2026-12-08T04:00:00.000Z');
+    it('drops the year in the current store year', () => {
+        expect(
+            plainText(
+                formatStoreDateTimeShort(
+                    '2026-12-07T13:27:00.000Z',
+                    'Asia/Manila',
+                    now,
+                ),
+            ),
+        ).toBe('Dec 7 · 9:27 PM');
+    });
+    it('keeps the year for another year, and is empty for bad input', () => {
+        expect(
+            plainText(
+                formatStoreDateTimeShort(
+                    '2025-12-07T13:27:00.000Z',
+                    'Asia/Manila',
+                    now,
+                ),
+            ),
+        ).toBe('Dec 7, 2025 · 9:27 PM');
+        expect(formatStoreDateTimeShort('nope')).toBe('');
+    });
+});
 
 /** ICU may put U+202F or U+00A0 before AM/PM; compare with plain spaces. */
 const plain = (text: string) => text.replace(/\s+/g, ' ');

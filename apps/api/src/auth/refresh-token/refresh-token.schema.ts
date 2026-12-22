@@ -36,8 +36,29 @@ export class RefreshToken {
         required: false,
     })
     family?: Types.ObjectId;
+
+    /**
+     * The token this one replaced, and until when a refresh that still sends
+     * that one is answered with this one again (#708,
+     * `REFRESH_REPEAT_GRACE_S`). Kept here rather than on the old token, so
+     * whatever deletes this row (rotation, logout, revocation) ends the
+     * grace with it. Missing on a login's own token.
+     */
+    @Prop({
+        type: mongoose.Schema.ObjectId,
+        required: false,
+    })
+    previous?: Types.ObjectId;
+
+    @Prop({
+        type: Date,
+        required: false,
+    })
+    previousUntil?: Date;
 }
 
 export const RefreshTokenSchema = SchemaFactory.createForClass(RefreshToken);
 
 RefreshTokenSchema.index({ expiry: 1 }, { expireAfterSeconds: 0 });
+// Every refresh or logout with an unknown id looks here too.
+RefreshTokenSchema.index({ previous: 1 }, { sparse: true });

@@ -416,7 +416,7 @@ export class ShiftService {
                 .findOneAndUpdate(
                     { ...filter, status: ShiftStatus.OPEN, ...terminal.filter },
                     { $push: { movements: movement }, $set: terminal.set },
-                    { new: true, runValidators: true, session },
+                    { returnDocument: 'after', runValidators: true, session },
                 )
                 .lean<ShiftDoc>();
 
@@ -463,12 +463,46 @@ export class ShiftService {
             .findOneAndUpdate(
                 { ...this.openFilter(cashier), ...terminal.filter },
                 { $inc: { saleCount: 1 }, $set: terminal.set },
-                { session, new: true, projection: { _id: 1 } },
+                { session, returnDocument: 'after', projection: { _id: 1 } },
             )
             .lean<{ _id: Types.ObjectId }>();
 
         if (!shift) throw await this.refusal(cashier, session);
         return shift._id;
+    }
+
+    /**
+     * Counts an uploaded offline cash sale into the shift that collected it
+     * (#37), so a concurrent close conflicts, as `chargeSale` does. The
+     * signed lease already names the shift, so it is matched by id and not
+     * by cashier and terminal. False when it is no longer open: the caller
+     * decides what that means for cash already collected.
+     */
+    async chargeOfflineSale(
+        shift: Types.ObjectId,
+        session: ClientSession,
+    ): Promise<boolean> {
+        const charged = await this.model.updateOne(
+            { _id: shift, status: ShiftStatus.OPEN },
+            { $inc: { saleCount: 1 } },
+            { session },
+        );
+        return charged.matchedCount === 1;
+    }
+
+    /**
+     * Marks a closed shift as having a late offline sale, reported as an
+     * addendum (`withOfflineAddendum`). Its stored Z-read never changes.
+     */
+    async countLateOfflineSale(
+        shift: Types.ObjectId,
+        session: ClientSession,
+    ): Promise<void> {
+        await this.model.updateOne(
+            { _id: shift },
+            { $inc: { lateOfflineCount: 1 } },
+            { session },
+        );
     }
 
     /**
@@ -553,7 +587,7 @@ export class ShiftService {
                         : { $set: terminal.set },
                     {
                         session,
-                        new: true,
+                        returnDocument: 'after',
                         runValidators: true,
                         projection: { _id: 1 },
                     },
@@ -830,7 +864,7 @@ export class ShiftService {
                         zRead,
                     },
                 },
-                { session, new: true },
+                { session, returnDocument: 'after' },
             )
             .lean<ShiftDoc>();
 

@@ -148,13 +148,20 @@ export function headerText(th: Element): string {
     return copy.textContent?.trim() ?? '';
 }
 
+/** The classes of the table header cell titled `text` (#625). */
+export function headerClasses(text: string): string[] {
+    return [...document.querySelectorAll('thead th')]
+        .find((cell) => headerText(cell) === text)!
+        .className.split(/\s+/);
+}
+
 /** A stock history tile's value, found by its label text (#271). */
 export function tileValue(label: string): string | undefined {
     return [
         ...document.querySelectorAll('[data-testid="stock-history-tiles"] > *'),
     ]
         .find((el) => el.querySelector('p')?.textContent?.trim() === label)
-        ?.querySelector('.font-display')
+        ?.querySelector('[data-tile-value]')
         ?.textContent?.trim();
 }
 

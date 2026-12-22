@@ -54,3 +54,10 @@ describe('BaseButton variants on Fresh market tokens (#155)', () => {
         );
     });
 });
+
+describe('BaseButton touch size on phones (#626)', () => {
+    it.each(['sm', 'md'])('%s is at least 44px tall below sm', async (size) => {
+        const el = await mount(BaseButton, { size });
+        expect(el.classList).toContain('max-sm:min-h-11');
+    });
+});

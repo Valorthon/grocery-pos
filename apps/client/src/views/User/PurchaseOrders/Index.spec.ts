@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createApp, ref, type App } from 'vue';
+import { createApp, getCurrentInstance, ref, type App } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import {
     purchaseOrderReference,
@@ -21,6 +21,7 @@ import {
     pickFirstMatch,
     type,
     inFooter,
+    headerClasses,
 } from '@/testing/form-dom';
 import { PURCHASE_ORDER_HELP } from '@/components/User/PurchaseOrder/purchase-order';
 import { SEARCH_DEBOUNCE_MS } from '@/composables/useProductMatches';
@@ -39,12 +40,16 @@ const nav = vi.hoisted(() => ({
 vi.mock('vue-router', async (importOriginal) => ({
     ...(await importOriginal<typeof import('vue-router')>()),
     onBeforeRouteLeave: vi.fn(),
-    useRouter: () => ({
-        resolve: () => ({ meta: { roles: ['ADMIN', 'RESTOCKER'] } }),
-        push: nav.push,
-        replace: nav.replace,
-        currentRoute: nav.route,
-    }),
+    // Like the real one (an inject), undefined outside setup (#620).
+    useRouter: () =>
+        getCurrentInstance()
+            ? {
+                  resolve: () => ({ meta: { roles: ['ADMIN', 'RESTOCKER'] } }),
+                  push: nav.push,
+                  replace: nav.replace,
+                  currentRoute: nav.route,
+              }
+            : undefined,
 }));
 
 function order(status = PurchaseOrderStatus.SENT): PurchaseOrderView {
@@ -175,6 +180,27 @@ describe('Purchase orders page (#123)', () => {
         await mount();
         expect(document.body.textContent).toContain('Farm (archived)');
         expect(document.body.textContent).toContain('Sent');
+    });
+
+    it('keeps the main columns on screen on phones (#625)', async () => {
+        await mount();
+        expect(headerClasses('Created')).toEqual(
+            expect.arrayContaining(['hidden', 'sm:table-cell']),
+        );
+        expect(headerClasses('Lines')).toEqual(
+            expect.arrayContaining(['hidden', 'md:table-cell']),
+        );
+        for (const hidden of ['Supplier', 'Expected total'])
+            expect(headerClasses(hidden)).toEqual(
+                expect.arrayContaining(['hidden', 'sm:table-cell']),
+            );
+        for (const shown of ['Order', 'Status'])
+            expect(headerClasses(shown)).not.toContain('hidden');
+        // #627: supplier, date and total under the reference on phones.
+        const meta = document.querySelector('[data-testid="row-meta"]')!;
+        expect(meta.className).toContain('sm:hidden');
+        expect(meta.textContent).toContain('Farm (archived)');
+        expect(meta.closest('td')!.textContent).toMatch(/PO-/);
     });
 
     it('badges every status and opens from a 44px trailing icon (#243)', async () => {
@@ -1369,6 +1395,38 @@ describe('Purchase order editor layout and order view (#275)', () => {
         expect(foot.tagName).toBe('TFOOT');
         expect(foot.textContent).toContain('Expected total');
         expect(foot.textContent).toContain('₱0.00');
+        // Phones (#628): the empty state spans the visible width, its own
+        // button hides, and the total is one full-width row.
+        expect(byId('po-no-lines')!.className).toContain('max-sm:block');
+        expect(byId('po-empty-add')!.className).toContain('max-sm:hidden');
+        expect(byId('po-add-product')!.className).not.toContain('hidden');
+        expect(foot.className).toContain('max-sm:block');
+        expect(foot.querySelector('tr')!.className).toContain('max-sm:flex');
+        expect(document.querySelector('thead')!.className).toContain(
+            'max-sm:sr-only',
+        );
+    });
+
+    it('stacks order lines as captioned cards on a phone (#628)', async () => {
+        openWith(order());
+        await mount();
+        await press('Open');
+        const table = document.querySelector('table')!;
+        expect(table.className).toContain('max-sm:block');
+        const row = table.querySelector('tbody tr')!;
+        expect(row.className).toContain('max-sm:grid');
+        const cells = [...row.querySelectorAll('td')];
+        expect(cells[0]!.className).toContain('max-sm:col-span-2');
+        expect(cells.slice(1).map((td) => td.dataset.label)).toEqual([
+            'Ordered',
+            'Received',
+            'Outstanding',
+            'Expected cost',
+        ]);
+        for (const td of cells.slice(1))
+            expect(td.className).toContain(
+                'max-sm:before:content-[attr(data-label)]',
+            );
     });
 
     it("puts a saved draft's actions in the header", async () => {
@@ -1459,6 +1517,31 @@ describe('Purchase order editor layout and order view (#275)', () => {
         qty.dispatchEvent(new Event('input'));
         await flush();
         expect(lineCell().textContent).toContain('₱81.00');
+        // Phone cards (#628): captioned cells and explicit table roles.
+        const row = lineCell().closest('tr')!;
+        expect(
+            [...row.querySelectorAll('td[data-label]')].map(
+                (td) => (td as HTMLElement).dataset.label,
+            ),
+        ).toEqual(['Ordered', 'Expected cost', 'Line total']);
+        expect(row.getAttribute('role')).toBe('row');
+        expect(
+            [...row.querySelectorAll('td')].every(
+                (td) => td.getAttribute('role') === 'cell',
+            ),
+        ).toBe(true);
+        expect(row.querySelector('td:last-child')!.className).toContain(
+            'max-sm:self-end',
+        );
+        const table = document.querySelector('table')!;
+        expect(table.getAttribute('role')).toBe('table');
+        for (const group of table.querySelectorAll('thead, tbody, tfoot'))
+            expect(group.getAttribute('role')).toBe('rowgroup');
+        expect(
+            [...table.querySelectorAll('thead th')].every(
+                (th) => th.getAttribute('role') === 'columnheader',
+            ),
+        ).toBe(true);
         const foot = document.querySelector('tfoot tr')!;
         const label = foot.querySelector('th')!;
         expect(label.getAttribute('colspan')).toBe('3');

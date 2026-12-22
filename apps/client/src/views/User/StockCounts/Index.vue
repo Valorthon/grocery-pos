@@ -50,10 +50,14 @@
                         @retry="loadList"
                     >
                         <template #cell-reference="{ item }">
-                            {{ countReference(item._id) }}
+                            <span class="whitespace-nowrap">{{
+                                countReference(item._id)
+                            }}</span>
                         </template>
                         <template #cell-createdAt="{ item }">
-                            {{ formatStoreDateTime(item.createdAt) }}
+                            <span class="whitespace-nowrap">{{
+                                formatStoreDateTime(item.createdAt)
+                            }}</span>
                         </template>
                         <template #cell-status="{ item }">
                             <StatusBadge

@@ -34,6 +34,7 @@ const FIELD_LABELS: Record<string, string> = {
     EAN: 'Barcode',
     cashIn: 'Cash in',
     PIN: 'PIN',
+    imageSha256: 'Image hash',
 };
 
 /** `passwordChanged` → "Password changed". */
@@ -59,6 +60,8 @@ export function valueText(key: string, value: AuditValue | undefined): string {
                 : value;
         return items.length ? items.join(', ') : 'none';
     }
+    // Enough to tell two images apart; the full hash is in the API's answer.
+    if (key === 'imageSha256') return elidedId(String(value));
     return String(value);
 }
 

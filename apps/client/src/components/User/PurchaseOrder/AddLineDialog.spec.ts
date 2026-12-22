@@ -118,6 +118,15 @@ describe('Purchase order Add product dialog help (#288)', () => {
         expect(field('Ordered (L)')).not.toBeNull();
         expect(field('Expected cost (₱/L)')).not.toBeNull();
     });
+
+    it('stacks Ordered and Expected cost on phones (#631)', async () => {
+        mount();
+        await show();
+        await pickMilk();
+        const grid = field('Ordered (L)')!.closest('.grid')!;
+        expect(grid.classList).toContain('grid-cols-1');
+        expect(grid.classList).toContain('sm:grid-cols-2');
+    });
 });
 
 describe('Purchase order Add product dialog (#284)', () => {

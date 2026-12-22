@@ -4,7 +4,7 @@ A point-of-sale and inventory system for a grocery store, as a pnpm workspace.
 
 | Package                  | Path                 | What it is                                                                                         |
 | ------------------------ | -------------------- | -------------------------------------------------------------------------------------------------- |
-| `grocery-pos-api`        | `apps/api`           | NestJS 11 + Mongoose 8 REST API (MongoDB)                                                          |
+| `grocery-pos-api`        | `apps/api`           | NestJS 11 + Mongoose 9 REST API (MongoDB)                                                          |
 | `grocery-pos-client`     | `apps/client`        | Vue 3 + Vite + Tailwind 4 SPA                                                                      |
 | `@grocery-pos/contracts` | `packages/contracts` | Shared by both: roles, limits, enums, error codes, money math and the wire types of every response |
 
@@ -174,6 +174,23 @@ db.adjustments.dropIndex('adjustedBy_1');
 
 Do not drop the old actor indexes before their replacements have finished building.
 This is an operator rollout step; the application does not drop indexes at startup.
+
+### Replace the receipt and adjustment history indexes (#695), once
+
+The receipts and adjustments lists break creation-time ties by `_id`, so their
+indexes now end in `_id: -1`. The API builds the new ones on its first startup
+after the deploy. The old ones are only redundant; once the new ones exist
+(check with `db.restocks.getIndexes()` and `db.adjustments.getIndexes()`), drop
+them in `mongosh`:
+
+```js
+db.restocks.dropIndex('createdAt_-1');
+db.restocks.dropIndex('restockedBy_1_createdAt_-1');
+db.restocks.dropIndex('purchaseOrder_1_createdAt_-1');
+db.restocks.dropIndex('supplier_1_createdAt_-1');
+db.adjustments.dropIndex('createdAt_-1');
+db.adjustments.dropIndex('adjustedBy_1_createdAt_-1');
+```
 
 ### Decode HTML entities in stored text (#15), once
 
@@ -388,6 +405,33 @@ shortfall for an admin to reconcile. Normal online checkout still refuses
 overselling. Server price proofs and bounded upload validation prevent using
 this path to invent prices or arbitrary product units.
 
+## Customer display (#603)
+
+A second screen facing the customer shows the store name and "Welcome!", then
+the items and running total, the GCash amount with the store's QR, and the
+cash received and change.
+
+1. Plug in the screen. In Windows, right-click the desktop > **Display
+   settings** > **Multiple displays** and choose **Extend these displays**,
+   not Duplicate.
+2. Open the shift and go to the register. Press the small screen button beside
+   **Shift Active** ("Open customer display").
+3. The first time, Chrome asks to manage windows on all your displays. Choose
+   **Allow** and the display opens on the other screen. If it was blocked,
+   drag the window there. If Chrome blocks the pop-up, allow pop-ups for this
+   site and press the button again.
+4. Press the screen button again: the display goes full screen.
+5. **Click once on the register**, then scan. The click matters: the scanner
+   types into whichever window was used last.
+
+The display needs no login and has no buttons. It shows the register of the
+same Chrome profile on the same PC, online or offline, and goes back to
+"Welcome!" when the register closes. With several register tabs it follows the
+one last used. Reloading either window is safe; press the button to make a
+reloaded display full screen again. If the register page crashes, a display
+opened by its button crashes with it: reload the register, close the dead
+display window and press the button again.
+
 ## Categories (#39)
 
 Admins manage categories under **Categories**: names are unique without regard to
@@ -595,7 +639,9 @@ MONGO_URI_TEST="mongodb://127.0.0.1:27017/?directConnection=true" \
 Each spec file creates its own `gpos_dbtest_*` database and drops it
 afterwards; nothing else on the server is touched. Without
 `MONGO_URI_TEST`, or when it is not a replica set, the run fails up front
-instead of skipping. CI runs it in the `db` job.
+instead of skipping. CI runs it in the `db` job. Run it through the script:
+it passes Node the `--experimental-vm-modules` flag, without which the
+MongoDB driver can't connect under Jest.
 
 ### CI
 
@@ -741,6 +787,14 @@ before retrying a conflicting edit.
 Currency remains **PHP**. Every nonzero discount still requires ADMIN PIN
 approval. The reorder default is whole displayed units and applies only to new
 products without an explicit level; it does not change existing or legacy levels.
+
+The **GCash QR** card there holds one QR image for the whole store (PNG or JPEG;
+the browser redraws and shrinks it before upload). The new image is shown first and
+nothing changes until it is confirmed. Uploading, replacing or removing it may
+ask for the administrator's own password again (once per five minutes), and the
+audit log keeps a hash of the image before and after, never the image. After an upload,
+scan it with a phone. The image is stored in MongoDB, so backups
+include it.
 
 The settings singleton initializes its timezone from `STORE_TIMEZONE` on first
 startup. Subsequent API calendar boundaries read the committed database value.

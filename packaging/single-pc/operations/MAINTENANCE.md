@@ -1,10 +1,10 @@
 # Maintenance and upgrade procedure (single-PC edition)
 
 For the vendor during the agreed maintenance period, and for the owner's
-daily routine. Upgrades are manual and offline (owner decisions #357: no
+daily routine. Upgrades are manual and offline (no
 automatic updates; all shifts closed and pending receipts synchronized
 first; a 30-minute maintenance window target). Tool details:
-[../upgrade/README.md](../upgrade/README.md).
+[the upgrade README](../upgrade/README.md).
 
 **Status:** not yet performed on Windows 10 or 11 (RUNBOOK B8–B10, C7). The
 30-minute target has not been measured on a realistic database.
@@ -37,8 +37,9 @@ Book the window with the owner (outside opening hours). Then, in order:
 4. **A verified backup** from the last 36 hours: "Check Grocery POS" shows
    Backups OK (the upgrade refuses otherwise and also takes its own
    pre-upgrade backup).
-5. **Close every Grocery POS tab in Chrome** on the PC and on every LAN
-   terminal (#399), after each terminal shows no pending offline cash.
+5. **Close every Grocery POS tab in Chrome**, and the customer display
+   window if there is one, on the PC and on every LAN terminal, after
+   each terminal shows no pending offline cash.
 6. Note the time: the window starts now.
 
 ## Upgrade
@@ -67,7 +68,7 @@ the target can be revisited with the owner.
 
 ## If the upgrade stops
 
-Follow RECOVERY.md "After an interrupted or failed upgrade": re-run
+Follow [the recovery guide, "After an interrupted or failed upgrade"](../diagnostics/RECOVERY.md#after-an-interrupted-or-failed-upgrade-vendor): re-run
 `-Mode upgrade` (it resumes), or, if the status says a restore is required,
 `-Mode upgrade-rollback -RestoreBackup <pre-upgrade backup id>`. Never start
 the services by hand while an upgrade is unfinished.
@@ -78,6 +79,8 @@ the services by hand while an upgrade is unfinished.
   Reload; the basket and queued cash sales are kept.
 - Make a backup and a USB export.
 - `releases\` keeps the current and the previous release (for rollback).
+- If it printed "Rejoin every terminal", rejoin every terminal and admin
+  phone now ([the LAN terminals guide](LAN-TERMINALS.md#4-rejoin-terminals)).
 
 ## Windows 10 end of updates (owner and vendor)
 
@@ -85,7 +88,7 @@ Windows 10 gets security updates only through Extended Security Updates
 (ESU); the consumer programme reportedly runs to October 2027, but check
 Microsoft's current date. As that date nears, move the store PC to Windows 11
 if the PC is eligible (PC Health Check tells you); otherwise plan a
-replacement PC ([REPLACEMENT-PC.md](REPLACEMENT-PC.md)).
+replacement PC ([the replacement-PC guide](REPLACEMENT-PC.md)).
 
 ## Upgrading the store PC to Windows 11
 

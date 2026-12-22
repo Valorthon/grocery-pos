@@ -12,13 +12,13 @@
             </BaseButton>
             <BaseButton size="sm" @click="openCreate">
                 <Plus class="w-4 h-4" />
-                Add User
+                Add user
             </BaseButton>
         </template>
         <PageCard>
             <FilterBar
                 v-model:search="searchName"
-                search-label="Search Name"
+                search-label="Search name"
                 :maxlength="STRING_LIMITS.USERNAME"
                 :clearable="false"
                 class="px-5 py-4 border-b border-line"
@@ -40,6 +40,15 @@
                 @click:row="openEdit"
                 @retry="fetchUsers"
             >
+                <template #cell-name="{ item }">
+                    <span data-testid="user-name">{{ item.name }}</span>
+                    <!-- Phones (#627): the roles on a second line. -->
+                    <span
+                        class="block text-xs text-muted sm:hidden"
+                        data-testid="row-meta"
+                        >{{ item.roles.map(roleLabel).join(', ') }}</span
+                    >
+                </template>
                 <template #cell-roles="{ item }">
                     <div class="flex flex-wrap gap-1">
                         <Badge
@@ -78,7 +87,7 @@
 
     <BaseModal
         v-model="createModel"
-        title="Add User"
+        title="Add user"
         scrollable
         max-width="36rem"
         :closable="!saving"
@@ -105,7 +114,7 @@
             <div>
                 <span
                     id="create-roles-heading"
-                    class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2"
+                    class="block text-xs font-bold uppercase tracking-wider text-muted mb-2"
                     >Roles</span
                 >
                 <RoleCards
@@ -142,7 +151,7 @@
 
     <BaseModal
         v-model="editModel"
-        title="Edit User"
+        title="Edit user"
         scrollable
         max-width="36rem"
         :closable="!saving"
@@ -158,7 +167,7 @@
             <BaseInput
                 v-if="canResetPassword"
                 v-model="editForm.password"
-                label="New Password (optional)"
+                label="New password (optional)"
                 type="password"
                 :placeholder="`${PASSWORD_HINT}, or blank to keep it`"
                 :error="editPasswordError"
@@ -166,7 +175,7 @@
             <div>
                 <span
                     id="edit-roles-heading"
-                    class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2"
+                    class="block text-xs font-bold uppercase tracking-wider text-muted mb-2"
                     >Roles</span
                 >
                 <RoleCards
@@ -284,7 +293,7 @@ import {
 } from '@/composables/useListFetch';
 import { apiErrorMessages, isDuplicateName } from '@/utils/api-error';
 
-const { page, limit, search } = useListPaging(() => fetchUsers());
+const { page, limit, search } = useListPaging(() => fetchUsers(), 10);
 const totalItems = ref(0);
 const searchName = ref('');
 // What the list was last searched for: paging and Retry reuse it.

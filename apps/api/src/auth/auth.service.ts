@@ -5,7 +5,7 @@ import { InjectConnection } from '@nestjs/mongoose';
 import { Connection } from 'mongoose';
 import { runInTransaction } from '../common/utils/db';
 import { LoginDto } from './types';
-import { UserService } from '../user/user.service';
+import { UserService, type VerifiedUser } from '../user/user.service';
 import { JwtService } from '@nestjs/jwt';
 import { JWTPayload } from './types/auth.types';
 import { TypedConfigService } from '../common/typed-config/typed-config.service';
@@ -16,6 +16,12 @@ import type { AuthUser } from './types';
 import { MS_PER_SECOND } from '../constants';
 
 export const INVALID_CREDENTIALS_MESSAGE = 'Invalid username or password';
+
+const sessionEnded = () =>
+    new ForbiddenError(
+        ErrorCode.FORBIDDEN,
+        'Log in again to confirm it is you',
+    );
 
 @Injectable()
 export class AuthService {
@@ -39,18 +45,16 @@ export class AuthService {
     async reauth(actor: AuthUser, password: string): Promise<void> {
         const sid = actor.sid;
         if (!sid || !(await this.stepUp.sessionExists(actor.userId, sid)))
-            throw new ForbiddenError(
-                ErrorCode.FORBIDDEN,
-                'Log in again to confirm it is you',
-            );
-        const user = await this.userService.verifyOwnPassword(
+            throw sessionEnded();
+        const verified = await this.userService.verifyOwnPassword(
             actor.userId,
             password,
         );
-        const auditActor = { userId: actor.userId, username: actor.username };
-        if (!user) {
+        const granted =
+            verified !== null && (await this.grantStepUp(actor, sid, verified));
+        if (!granted) {
             await this.audit.record({
-                actor: auditActor,
+                actor: { userId: actor.userId, username: actor.username },
                 action: AuditAction.AUTH_REAUTH_FAILED,
                 targetModel: 'User',
                 targetId: actor.userId,
@@ -61,11 +65,31 @@ export class AuthService {
                 'That password isn’t right',
             );
         }
-        await runInTransaction(async (session) => {
+    }
+
+    /**
+     * Grants the step-up of a password that was just verified, or returns
+     * `false` when that password or account no longer stands (#374). As in
+     * `issueSession`, the lock orders it against a concurrent password
+     * change or logout, whose revocation then deletes this step-up.
+     */
+    private grantStepUp(
+        actor: AuthUser,
+        sid: string,
+        verified: VerifiedUser,
+    ): Promise<boolean> {
+        return runInTransaction(async (session) => {
+            const user = await this.userService.lockVerifiedUser(
+                verified,
+                session,
+            );
+            if (!user) return false;
+            if (!(await this.stepUp.sessionExists(actor.userId, sid, session)))
+                throw sessionEnded();
             await this.stepUp.grant(actor.userId, sid, session);
             await this.audit.record(
                 {
-                    actor: auditActor,
+                    actor: { userId: actor.userId, username: actor.username },
                     action: AuditAction.AUTH_REAUTH,
                     targetModel: 'User',
                     targetId: actor.userId,
@@ -73,6 +97,7 @@ export class AuthService {
                 },
                 session,
             );
+            return true;
         }, this.connection);
     }
 
@@ -87,17 +112,24 @@ export class AuthService {
     }> {
         const { username, password } = dto;
 
-        const userInfo = await this.userService.checkCredentials(
+        const verified = await this.userService.checkCredentials(
             username,
             password,
         );
+        // The password was checked against a row that may have changed
+        // since, so the session is only issued against that same credential
+        // (#373).
+        const issued = verified?.isActive
+            ? await this.issueSession(verified)
+            : null;
 
         // One answer for an unknown user, a wrong password and a
         // deactivated account, so the response never confirms that a
         // username exists (issue #12). checkCredentials runs an argon2
         // verify in every case, so the timing does not tell them apart
-        // either.
-        if (!userInfo || !userInfo.isActive) {
+        // either. A credential replaced or an account deactivated while
+        // this login was in flight gets that same answer.
+        if (!issued) {
             await this.audit.record({
                 actor: null,
                 action: AuditAction.AUTH_LOGIN_FAILED,
@@ -110,16 +142,7 @@ export class AuthService {
             );
         }
 
-        const { refreshId, sid, expiry } =
-            await this.refreshTokenService.create(userInfo._id.toString());
-
-        await this.audit.record({
-            actor: { userId: userInfo._id.toString(), username: userInfo.name },
-            action: AuditAction.AUTH_LOGIN,
-            targetModel: 'User',
-            targetId: userInfo._id.toString(),
-            after: { name: userInfo.name },
-        });
+        const { user: userInfo, refreshId, sid, expiry } = issued;
 
         const jwtPayload = {
             userId: userInfo._id.toString(),
@@ -137,6 +160,40 @@ export class AuthService {
             sessionExpiry: expiry,
             user: { username },
         };
+    }
+
+    /**
+     * Starts the session of a login whose password was just verified, or
+     * returns `null` when that credential no longer stands (#373). Locking
+     * the user row, storing the refresh token and the audit entry commit
+     * together, so a concurrent password change, deactivation or role change
+     * is strictly ordered against the login: committed first, the login is
+     * refused (or gets the new roles); committed after, its revocation sees
+     * and deletes this session. Retries repeat no argon2 work.
+     */
+    private issueSession(verified: VerifiedUser) {
+        return runInTransaction(async (session) => {
+            const user = await this.userService.lockVerifiedUser(
+                verified,
+                session,
+            );
+            if (!user) return null;
+            const userId = user._id.toString();
+            const created = await this.refreshTokenService.create(userId, {
+                session,
+            });
+            await this.audit.record(
+                {
+                    actor: { userId, username: user.name },
+                    action: AuditAction.AUTH_LOGIN,
+                    targetModel: 'User',
+                    targetId: userId,
+                    after: { name: user.name },
+                },
+                session,
+            );
+            return { user, ...created };
+        }, this.connection);
     }
 
     async refresh(oldRefreshId: string) {

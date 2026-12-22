@@ -128,6 +128,18 @@ describe('section page (#580)', () => {
         expect(links[0].getAttribute('href')).toBe('/admin/purchasing/orders');
     });
 
+    it('never scrolls the tab strip vertically and keeps focus rings inside it (#634)', async () => {
+        await mountAt('/admin/purchasing/receipts', [Role.Admin]);
+        const nav = document.querySelector('[data-testid="section-tabs"]')!;
+        expect(nav.className).toMatch(/\boverflow-x-auto\b/);
+        expect(nav.className).toMatch(/\boverflow-y-hidden\b/);
+        expect(nav.className).toContain('[scrollbar-width:none]');
+        for (const a of nav.querySelectorAll('a')) {
+            expect(a.className).toMatch(/\bmin-h-11\b/);
+            expect(a.className).toContain('focus-visible:-outline-offset-2!');
+        }
+    });
+
     it.each([
         [[Role.Admin], ['Catalogue', 'Expiring', 'Categories']],
         [[Role.Restocker], ['Catalogue', 'Expiring']],

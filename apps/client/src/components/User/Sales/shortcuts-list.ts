@@ -38,6 +38,7 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
         title: 'Register',
         rows: [
             reg('SCAN'),
+            { keys: 'Escape', label: 'Clear the scan box' },
             reg('DISCOUNT'),
             reg('CHARGE'),
             {
@@ -101,6 +102,29 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
             },
             { keys: 'Enter', label: 'Confirm the payment' },
         ],
+    },
+    {
+        title: 'Transaction complete',
+        rows: [
+            { keys: 'Enter', label: 'Next sale' },
+            {
+                keys: '↑ ↓ PgUp PgDn Home End',
+                label: 'Scroll the sale summary',
+            },
+            { keys: 'Scan', label: 'Start the next sale with that item' },
+        ],
+    },
+    {
+        title: 'Parked tickets',
+        rows: [
+            { keys: '↑ ↓', label: 'Choose a ticket' },
+            { keys: 'Enter', label: 'Resume the chosen ticket' },
+            { keys: 'Delete', label: 'Discard the chosen ticket (asks)' },
+        ],
+    },
+    {
+        title: 'Seller dashboard',
+        rows: [reg('GO_TO_REGISTER'), reg('LAST_ZREAD')],
     },
     {
         title: 'Other',

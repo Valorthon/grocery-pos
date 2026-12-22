@@ -2,8 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, type App } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import Index from './Index.vue';
-import { click, flush, type, headerText } from '@/testing/form-dom';
-import { useUIStore } from '@/stores/ui';
+import {
+    click,
+    flush,
+    type,
+    headerText,
+    headerClasses,
+} from '@/testing/form-dom';
+import { Color, useUIStore } from '@/stores/ui';
 const api = vi.hoisted(() => ({
     get: vi.fn(),
     post: vi.fn(),
@@ -167,6 +173,13 @@ describe('supplier administration', () => {
             expect(document.querySelector('[role=dialog]')).toBeNull(),
         );
     });
+    it('scrolls the supplier dialog body on short screens (#624)', async () => {
+        await mount();
+        await click('Add supplier');
+        const body = document.querySelector<HTMLElement>('[data-modal-body]')!;
+        expect(body.className).toContain('overflow-y-auto');
+    });
+
     it('cancels unsaved editing', async () => {
         await mount();
         await click('Add supplier');
@@ -200,7 +213,8 @@ describe('supplier administration', () => {
         await confirmWith('Delete');
         expect(api.delete).toHaveBeenCalledWith(`/suppliers/${row._id}`);
         expect(document.body.textContent).toContain('Farm');
-        expect(useUIStore().toasts.length).toBeGreaterThan(0);
+        // Only the error, no "deleted" (#692).
+        expect(useUIStore().toasts.map((t) => t.color)).toEqual([Color.ERROR]);
     });
     it('retries list errors and deletes unused suppliers', async () => {
         api.get.mockRejectedValueOnce(new Error('offline'));
@@ -210,6 +224,26 @@ describe('supplier administration', () => {
         await rowAction('Delete');
         await confirmWith('Delete');
         expect(api.delete).toHaveBeenCalled();
+    });
+    it('says the supplier was deleted, even when the list then fails to reload (#692)', async () => {
+        await mount();
+        await rowAction('Delete');
+        const dialog = document.querySelector('[role=dialog]')?.textContent;
+        expect(dialog).toContain('Delete supplier?');
+        expect(dialog).toContain(
+            'Delete Farm? Suppliers with receipt or purchase-order history must be archived instead.',
+        );
+        const reload = deferred();
+        api.get.mockReturnValueOnce(reload.promise);
+        await confirmWith('Delete');
+        const shown = () =>
+            useUIStore().toasts.map(({ color, lines }) => ({ color, lines }));
+        const deleted = [{ color: Color.SUCCESS, lines: ['Supplier deleted'] }];
+        expect(shown()).toEqual(deleted);
+        reload.reject(new Error('offline'));
+        await flush();
+        expect(document.querySelector('[role=alert]')).not.toBeNull();
+        expect(shown()).toEqual(deleted);
     });
     it('reports archive errors and lets cancelled confirmation return to list', async () => {
         api.patch.mockRejectedValue(new Error('offline'));
@@ -313,5 +347,20 @@ describe('columns and row menu (#172)', () => {
         expect(document.querySelector('[role=dialog]')?.textContent).toContain(
             'Edit supplier',
         );
+    });
+
+    it('keeps the Actions column on screen on phones (#625)', async () => {
+        await mount();
+        expect(headerClasses('Contact person')).toEqual(
+            expect.arrayContaining(['hidden', 'md:table-cell']),
+        );
+        expect(headerClasses('Phone')).toEqual(
+            expect.arrayContaining(['hidden', 'sm:table-cell']),
+        );
+        expect(headerClasses('Email')).toEqual(
+            expect.arrayContaining(['hidden', 'lg:table-cell']),
+        );
+        for (const shown of ['Supplier', 'Status', 'Actions'])
+            expect(headerClasses(shown)).not.toContain('hidden');
     });
 });

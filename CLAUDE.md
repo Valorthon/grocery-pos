@@ -7,7 +7,7 @@ Guidance for Claude Code sessions (local or cloud) working in this repo. Read
 
 pnpm 10 workspace, Node 22:
 
-- `apps/api`: NestJS 11 + Mongoose 8 (MongoDB, transactions need a replica set)
+- `apps/api`: NestJS 11 + Mongoose 9 (MongoDB, transactions need a replica set)
 - `apps/client`: Vue 3 + Vite + Tailwind 4
 - `packages/contracts`: the single source of truth for roles, limits, enums,
   error codes and shared money math. Change shared things here, not in one app.
@@ -87,7 +87,9 @@ Rules:
   over HTTP (`test/db/db-app.ts`), one throwaway `gpos_dbtest_*` database per
   file. Run it with `pnpm --filter grocery-pos-api test:db`, with
   `MONGO_URI_TEST` pointing at the docker compose MongoDB (README). It is
-  not part of `pnpm -r test`; CI's `db` job runs it on every PR and push. A
+  not part of `pnpm -r test`; CI's `db` job runs it on every PR and push. Its
+  script passes `--experimental-vm-modules`, which MongoDB driver 7 needs
+  under Jest (`jest.db.config.ts`). A
   cloud session may be able to start `dockerd` and run
   `mirror.gcr.io/library/mongo:7` (Docker Hub rate-limits) with the repo's
   `mongo-init.sh`; if it can't, say so in the PR and rely on the `db` job.
@@ -120,9 +122,10 @@ Rules:
 - Register (#547): every KG/G/L scan or pick adds a new line (one per
   piece, cart `line` key via `lineKey`; PIECE still merges by product)
   with quantity 0 and an empty, focused weight field ("Enter weight" on
-  the line). Enter is refused while it is empty; a scan (box or burst)
-  or a match pick, Park and Tender & Charge/F9 are refused with "Enter
-  the weight for <PRODUCT> first", focusing that field. Letters, `*` and
+  the line). Enter while it is empty (#639), a scan (box or burst) or a
+  match pick, Park and Tender & Charge/F9 are refused with "Enter the
+  weight for <PRODUCT> first", focusing that field (a refused scan box
+  scan keeps its text; a scanned code is selected, #694). Letters, `*` and
   Escape leave it waiting. A waiting line survives a reload but is never
   parked. A sale (online and offline, #547 lifted the offline duplicate
   check) may repeat a product; stock is netted. "At most" names display
@@ -216,7 +219,7 @@ Rules:
   the API still requires one).
 - Suppliers rows' ⋯ menu has View orders (`/purchase-orders?supplier=`)
   and View receipts (`/restocks?supplier=`, `RestockListQuery.supplier`,
-  index `{supplier, createdAt}`), each with a deep-link note ("Showing
+  index `{supplier, createdAt, _id}`), each with a deep-link note ("Showing
   orders/receipts from <supplier>", the name from the loaded rows, else
   looked up via `GET /suppliers`); Receipts' Clear Filters clears it, and
   on Purchase orders the "All" chip does (re-picked too), in one load. Both
@@ -235,7 +238,11 @@ Rules:
   in-table "No lines yet" row and Expected
   total as the table footer. An existing order shows a #260-style heading
   (supplier, total), a muted meta line (created in store time, by, Closed
-  short, View receipts) and the note when set.
+  short, View receipts) and the note when set. Below `sm` (#628) the
+  lines are captioned cards (`PurchaseOrder/lines-table.ts`, `data-label`,
+  explicit table roles, headers `sr-only`), the empty state's own Add
+  product hides (the Lines header's stays) and Expected total is one
+  full-width row.
 - Every PO action (create, edit draft, send, cancel, receive) writes an
   allowlisted `PURCHASE_ORDER.*` audit entry in the change's transaction
   (#123 round 3): reference, supplier, status, version, `lineCount`, `lines`
@@ -617,6 +624,31 @@ requestId}`. A 5xx never carries details or internals.
   force-close. The DB suite's `bootDbApp` skips the check for callers without
   a user row or with the default `sid` unless `{ realSessions: true }`. Login is rate-limited, and all login failures
   return one generic 401. Passwords are at least 8 characters.
+- Login issues its session in one transaction (#373): `lockVerifiedUser`
+  writes the user row (`overrideApprovalLock`) only while it is active and
+  still has the verified `passwordHash`, then the refresh token and the
+  `AUTH_LOGIN` entry are stored. A password change or deactivation committed
+  first makes the login the generic 401 (a role change gives it the new
+  roles); one committed after revokes the new session. A transaction
+  retry never repeats argon2 work: everything hashes outside it, and a
+  create or reset only after passing its authorization once.
+- Account changes are ordered against the end of their author's access
+  (#374). `POST`/`PATCH /users` lock the actor's row first
+  (`UserService.lockActor`, `overrideApprovalLock`), then check stored
+  state, session and step-up in that transaction; with passwords they
+  authorize, hash with nothing locked, then authorize again. Deactivation,
+  role and password changes, logout and re-auth write the same row. So a
+  completed logout or revocation also cancels account changes still in
+  flight (users, own password, manager PINs): 403 `FORBIDDEN` when the
+  actor may no longer manage users, else 401 `AUTH_INVALID_TOKEN` (403 for
+  a PIN). Other ADMIN writes keep only the per-request check.
+- The sessions and step-ups an account change revokes are deleted in its own
+  transaction (`revokeAllForUser(s)` take its `session`), so it never
+  commits without them. Refresh rotation is one transaction too: deleting
+  the old token conflicts with a revocation or logout, so no new token
+  survives either. A logout sent with the refresh cookie rotated last ends
+  the session too (#708); one with an older cookie finds no session and
+  ends nothing. Re-auth locks the verified credential like login.
 - An ADMIN's reset of another user's password is temporary (#361, owner
   decision 2026-11-14): it sets `mustChangePassword`, so that user gets
   the same restriction and required change dialog at next login as the
@@ -705,9 +737,40 @@ requestId}`. A 5xx never carries details or internals.
 - A session lasts `REFRESH_EXPIRY_S` (7 days in `.env.example`) from login,
   fixed; refresh-token rotation keeps that expiry. The refresh and marker cookies expire with the session, and
   the access token is capped at the session end.
+- Cross-site requests (#375): `useRequestOrigin`
+  (`common/request-origin.ts`, first in `useBodyParsers`, before parsers,
+  guards and rate limits; every APP_ENV but single-pc, where
+  `useLocalAccess` does it) guards every method but GET/HEAD/OPTIONS, so a
+  GET must never change business or session state (`GET /offline/catalog`
+  only appends cost evidence). An `Origin` must equal FRONTEND_URL's
+  exactly (sibling subdomains and `null` are refused); without one, a
+  `Sec-Fetch-Site` other than `same-origin` is refused; with neither it is
+  a non-browser client and allowed. Refusal: 403 `FORBIDDEN`, no cookies,
+  no audit entry, no login attempt spent. Only `POST /v1/csp-report` is
+  exempt. The API parses JSON only (no urlencoded parser). main.ts and the
+  DB suite share `configureHttpApp` (`common/http-app.ts`). Browser
+  regression, not a gate: `scripts/cross-site-login.mjs`. CORS
+  (`common/cors.ts`) must list every method a route uses, or the browser
+  never sends it (DELETE, #685); `cors.spec.ts` walks the routes.
 - The axios refresh accepts any 2xx, has a timeout, and marks queued
   requests `_retry`. Only a 401 from refresh logs out; a timeout or 5xx
   doesn't.
+- Tabs of one browser refresh one at a time (#696, `utils/session-renewal.ts`):
+  a Web Lock around the refresh, and a random id in localStorage
+  (`grocery_pos_session_renewal_v1`) that changes with each success. A
+  request refused under an older id than the current one is only sent
+  again, once; a second 401 refreshes. A self-rename always refreshes. A lock
+  held longer than the API timeout plus 1 s, or no Locks API, refreshes
+  without it.
+- Lost refresh answers (#708): rotation deletes the old token and stores its
+  id on the successor (`previous`, `previousUntil`). For
+  `REFRESH_REPEAT_GRACE_S` (30 s from the rotation, never past the session
+  end) a refresh with the old cookie is answered with that same successor:
+  read-only, no new token, same `sid` and end. It is 401 once the successor
+  is rotated, revoked or logged out; an own password change (which keeps
+  the session) ends a grace already running. Two parallel refreshes thus
+  share one new token; so could a stolen copy that keeps refreshing within
+  30 s of each rotation, until logout, revocation or the session end.
 - Login errors are chosen by status only (`login-error.ts`): 400/401 the
   generic message, 429 "try again in…", network/5xx "can't reach the
   server". The login page has no Remember me, Privacy or Terms; a forgotten
@@ -732,7 +795,7 @@ requestId}`. A 5xx never carries details or internals.
   `useListFetch` (BaseTable `error`/`@retry`), and only the latest load
   writes.
 - While any modal is open (`anyModalOpen`) the toast stack sits at the top,
-  centred (top-right stays), clear of dialog footers; the toast × is 44px;
+  centred (top-right stays top-right from `sm`), clear of dialog footers; the toast × is 44px;
   the router's "no access" notice is an info toast (#423).
 - Error toasts stay until dismissed (`role=alert`); success/info close by
   themselves. The stack is capped at 5 and cleared when the session changes.
@@ -796,7 +859,9 @@ requestId}`. A 5xx never carries details or internals.
   via `useDraftList`.
 - `ConfirmDialog` + `useConfirm()` confirm Clear and leaving with drafts
   (`useUnsavedDraftsGuard`). `beforeunload` is registered only while drafts
-  exist.
+  exist. Every `ConfirmDialog` (Void Ticket and parked "Discard this
+  ticket?" included) focuses the safe choice first; ←/→ and ↑/↓ move the
+  focus between its buttons, no wrap (#644).
 - Log out (`authStore.requestLogout`) navigates to Login first, so a draft
   page asks "Log out and discard?"; "Stay" keeps the drafts and the
   session. A forced logout (the session already ended) never asks.
@@ -844,7 +909,14 @@ requestId}`. A 5xx never carries details or internals.
 - Paged lists use `useListPaging`: a page change loads once, a page-size
   change goes back to page 1, and `search()` (filter change, Enter, Search
   button, Clear Filters) goes to page 1 with a single load.
+- Every paged API list sorts on a total order: a unique last key, usually
+  `_id` in the direction of the date (#695), else paging repeats and skips
+  rows with equal keys. Receipt and adjustment indexes end in it too.
 - Text searches run on Enter, a Search button or clearing the box (×).
+  No search-as-you-type: the Catalogue dims its rows with "Tap Search or
+  press Enter to update the list." while the typed text differs from the
+  applied search (#635), and its empty state (shared `EmptyState`, as on
+  Expiring) offers Clear filters.
   Select and date filters apply on change. `BaseSelect`'s opt-in
   `allLabel` adds an "All" option that maps to `null`.
 - Filter bars (#215): `FilterBar` is one inline, wrapping row: the search
@@ -859,7 +931,7 @@ requestId}`. A 5xx never carries details or internals.
   "Showing receipts for PO-…" (owner-default assumption, reversible).
   Purchase orders and Users have no Clear button. In the labelled row each
   slotted input or select stops at `max-w-64` (16rem) and the search box is
-  uncapped; a `SegmentedFilter` (`data-segmented`) is exempt and wraps
+  uncapped; a `SegmentedFilter` (`data-segmented`) is exempt and wraps from `sm`; below `sm` its chips stay on one sideways-scrolling row (#631)
   (#261). Purchase orders filter status with `SegmentedFilter` chips (All ·
   Draft · Sent · Partially received · Received · Cancelled, labels from
   `STATUS_LABELS`, "All" is `''` and sends no status) inside the card,
@@ -879,6 +951,11 @@ requestId}`. A 5xx never carries details or internals.
   empty: Sales Cashier/Category for ADMIN, Reports Cashier/Payment/Category),
   the `actions` slot (Reports' Run report), then Clear. Below `sm` the
   search has its own line. Other FilterBar screens keep the labelled row.
+- Phones (#632, below `sm`, `SM_QUERY`): every FilterBar's Search is an
+  icon button (sr-only "Search") beside the box, and Clear Filters shows
+  only while `active`. The labelled row's filters (Catalogue) move into a
+  "Filters · N" dialog (`filtersCount`, applied non-default filters); the
+  compact row keeps its controls inline. From `sm` nothing changes.
 - `DateRangeFilter` is a button naming the preset or range ("Today",
   "Nov 1 – Nov 11") that opens the presets and From/To in a dialog; it
   stays open after a pick (Done/Escape close it). Specs open it with
@@ -915,7 +992,9 @@ requestId}`. A 5xx never carries details or internals.
 - Dashboard recent activity is sorted on raw timestamps, then cut to 7.
   A row links where the viewer may open the target (#583): a sale to
   `SalesHistory?saleNumber=&details=1`, a restock to `Restocks?details=`,
-  an adjustment to `Adjustments?details=`.
+  an adjustment to `Adjustments?details=`. A count approval reads "Stock
+  count 1A2B3C4D" here and in the Adjustments list too (`stockCountLabel`,
+  display only, #710).
 - Row actions (#311, owner decision 2026-11-12): a row with a destination
   opens by BaseTable `row-click` / `@click:row` (PO/Stock counts → the
   order/count, Suppliers/Categories/Users → Edit, Catalogue → the product
@@ -979,7 +1058,7 @@ requestId}`. A 5xx never carries details or internals.
   reason on screen. The
   header buttons are no section (each has its Alt key). A "Keyboard shortcuts" dialog (#557)
   lists every register key in groups (Register, Ticket line / quantity,
-  Matches, Payment, Other), built from `REGISTER_KEYS`/`METHOD_KEYS` in
+  Matches, Payment, Transaction complete, Other), built from `REGISTER_KEYS`/`METHOD_KEYS` in
   `Sales/shortcuts-list.ts` (`shortcuts-list.spec.ts` fails on a missing
   key); the seller profile menu and Alt+K (every seller page) open it.
   F5 is never bound. Keys are off while a modal is open (except the
@@ -996,6 +1075,11 @@ requestId}`. A 5xx never carries details or internals.
   nothing (not prevented) where the button wouldn't work. Each button has
   a `KeyHint` (hidden below `sm`) and `aria-keyshortcuts`. Over the
   tender sheet an applicable Alt key closes it first, as F2/F4 do.
+  The seller dashboard (#642, owner decision 2026-12-08) focuses Go to
+  register / Start shift the first time the shift is known (unless
+  focus moved); Alt+G is that button, Alt+Z Last Z-read (`REGISTER_KEYS`,
+  listed in the shortcuts list's "Seller dashboard" group); Alt+K works
+  there via the layout.
   In Complete Payment (#324) the
   methods are a `radiogroup` (roving tabindex, ←/→ move and select, no
   wrap) and F1 Cash, F3 GCash, F6 Split work anywhere in the dialog
@@ -1033,6 +1117,14 @@ requestId}`. A 5xx never carries details or internals.
   on open; ↑/↓ move (no wrap), Enter resumes / reconciles (with no
   reason typed it focuses the reason field), Delete on a parked ticket
   asks to discard. Keys count on the item only, not its buttons/fields.
+  Parked tickets (#643) have no Resume button: a click/tap on the ticket
+  resumes it, a 44px trash icon (`tabindex="-1"`, "Discard <label>")
+  asks to discard, and the dialog shows "Tap a ticket to resume it." (only while resuming
+  is possible; a blocked ticket is dimmed) then "Enter: resume · Delete: discard
+  · ↑/↓: choose"; the Alt+K list has a "Parked tickets" group.
+- Escape in the scan box with text in it (not mid-IME) clears it as the
+  × does, matches or not, the focus staying there (#645); an empty box
+  leaves Escape alone. Listed in Alt+K ("Clear the scan box").
 - Delete (#85) removes the focused ticket line, or, from the scan box
   while it is empty, the highlighted line (the one just scanned or
   selected; else the last line). With text in the box (or mid-IME
@@ -1053,11 +1145,20 @@ requestId}`. A 5xx never carries details or internals.
   then moves to the scan box. A burst that is a valid barcode (check
   digit, `isScannedCode`) after typed text in the box drops that text and
   scans just the code (#576); an invalid one stays a scanned miss. A
+  scan typed into an earlier scan's text or a whole valid barcode still in
+  the box unedited (refused, missed or being looked up) replaces it even
+  when a click dropped the selection, wherever the caret was (#694,
+  `beforeinput`); once that text is edited by hand, the next scan may miss.
+  A letter typed in a quantity field replaces it too. A
   typed miss keeps its text unselected; a
   scanned fragment with matches says "N items match…" and opens no
   matches dialog (#572).
-- While a receipt shows, a stray Enter does nothing and a scan starts the
-  next sale with that item.
+- While a receipt shows, a scan starts the next sale with that item, and
+  Enter is Next Sale (#640, owner decision 2026-12-08) except within
+  300 ms of opening (a double or scanner-trailing Enter does nothing) or
+  on a focused control (button, link, field) or under another modal;
+  ↑/↓, Page Up/Down, Home/End scroll the summary.
+  The shortcuts list has a "Transaction complete" group.
 - Void Ticket asks first, with lines and units ("Void this ticket (2
   lines, 5 items)?", singular for 1). A removed line has a 5s Undo. Quantities are
   editable. There is no quantity multiplier (#550, owner decision
@@ -1129,8 +1230,9 @@ requestId}`. A 5xx never carries details or internals.
   inline reason. `BillCountInput` counts on input, flags bad entries inline
   and reports them via `v-model:invalid`. Only its count fields are Tab
   stops (#558): − and + are `tabindex="-1"` (still 44px, clickable), and
-  ↑/↓ in a field add/remove one piece (floor 0).
-- Toasts (#85): top-right in the admin layout; bottom-center in the seller
+  ↑/↓ in a field move to the previous/next denomination field (#647, no
+  wrap, value selected); counting is typed or − / +.
+- Toasts (#85): top-right in the admin layout from `sm`, bottom-centre below it (#631); bottom-center in the seller
   layout (`uiStore.toastPlacement`, set by `SellerLayout`). On the
   register (`uiStore.registerToast`, set by `Sell.vue`;
   `components/toast-placement.ts`) they sit at the bottom, centred on the
@@ -1151,11 +1253,26 @@ requestId}`. A 5xx never carries details or internals.
   or the sheet shows or hides, the ticket gains or loses its first line,
   the stack resizes or the window does (any stack size up to the cap of
   5), and a focused row is revealed again when it grows.
+- Below `sm` (#697) a ticket line is a stacked block (item and line total
+  on top, quantity and trash under them; explicit table roles, headers
+  `sr-only`), so nothing scrolls sideways. It can be taller than the
+  scroller, so a revealed line also brings its focused control into view.
 - Touch layout (#26): below `lg` (64rem, `useIsLarge`) the register has a
   sticky footer (total + Tender) that opens the tender panel as a sheet on
   the modal stack (`useTenderSheet`); the basket scrolls on its own. From
   `lg` the panel sits beside the ticket. With the sheet on top, F2/F4 close
   it and go to the ticket; F8/F9 open it first (F9 then opens the checkout).
+- Below `sm` (#702, owner decision 2026-12-22) Park Ticket, Parked, Cash
+  In, Cash Drop and End Shift are one 44px "Actions" menu
+  (`RegisterActions`, a floating `BaseDropdown`) in the title row, with
+  "Parked (N)" beside the shift badge; from `sm` they are the buttons. The
+  `actions` list in `Sell.vue` is the one source of label, disabled rule
+  and handler for buttons, items and Alt keys. A key typed with the menu
+  open (a scan) goes to the scan box, never to an item. The strip, header,
+  scan box, ticket, Undo bar and footer have tighter spacing there, so a
+  whole line normally shows at 360x640 and 375x667, Undo bar included (not
+  with e.g. a two-line name plus the stock warning), and the footer's
+  Amount Due fits ₱9,999,999.99 at 320px.
 - Crossing `lg` with the focus in the tender panel keeps it on the same
   control: shrinking opens the sheet, growing closes it without returning
   the focus to its opener.
@@ -1198,6 +1315,60 @@ requestId}`. A 5xx never carries details or internals.
   `public/images/login-hero.jpg`, fetched by the client Docker build (best
   effort, `LOGIN_HERO_URL`) or the README curl, over a gradient, gitignored,
   never committed.
+
+**Customer display** (#603, owner decisions on the issue)
+
+- `/customer-display` is its own small app (`src/customer-display/`): `main.ts`
+  mounts it by path, without router, pinia, axios calls, session or toasts, so
+  it is no route and never shows Login. It works offline from the shell. It has
+  no buttons; states are idle ("Welcome!"), basket, GCash and paid.
+- Everything arrives over the BroadcastChannel in contracts
+  `customer-display.ts` (versioned, parsed, anything else ignored). Messages
+  are built field by field (`display-state.ts`) and specs pin the exact keys:
+  never costs, stock, ids, references, discount reasons or people. Paid
+  figures come from the receipt only and stay until Next Sale. A newer
+  version makes the display reload, at most once a minute.
+- The register (`useDisplayPublisher`) sends only while a display is open,
+  after the render, and never throws into a sale. Every message is parsed
+  first: one the display would refuse becomes the welcome screen plus one
+  console error, never a frozen ticket. A discount the register refuses
+  (over the subtotal, say) is not applied there, nor in any total on the
+  register (`appliedAmounts`, #710): both show the undiscounted subtotal. The
+  open checkout dialog re-checks the ticket (`checkoutBlocked`: a refusal
+  re-read the prices, another tab changed it): it says why, asks for no GCash
+  and disables Confirm/Retry, except Retry of an unanswered sale of that same
+  ticket (`mayReplay`). Offline is unchanged. Nothing is sent after its `gone`, or the display would
+  take the closed page up again.
+- The QR is read again on every GCash pick, shown only once that read
+  succeeds, and sent once per pick (`qr`; states name its id): up to 550 KB
+  on the thread the display shares with the register. No GCash request while
+  offline. From Confirm on the display shows the ticket, not the request
+  (#709): never while the sale may be recorded (`mayBeRecorded`: the
+  checkout attempt is in flight or unanswered, also reopened or reloaded),
+  and after a known refusal only once the cashier picks a method or types
+  the split's cash again, since the customer may have paid (a mistyped
+  reference). An unanswered sale keeps its ticket quiet after an edit and a refusal too (in memory: a reload after a 400 forgets
+  it). A reload forgets a known refusal (quiet). A ticket emptied
+  line by line after an unanswered sale keeps the next one quiet until a
+  sale completes or a void. The QR screen is white with 11% of the QR's side around it, the
+  4-module quiet zone of a picture cropped to its edge.
+- Several register tabs: the display follows the one last in use (highest
+  `activeAt`, set on focus). A closed one says `gone` (idle at once); one that
+  leaves 3 pings, 5 s apart, unanswered is dropped (about 20 s). Pings are
+  answered from the message handler, so throttled background tabs still
+  count. A display opened by the button shares its register's process and
+  crashes with it (reload, close it, press again); the pings serve one opened
+  by hand or by another tab.
+- The screen button (from `sm`, no Alt key) sits beside the shift badge and
+  takes no width or height of its own (#710), so it never costs the ticket a
+  row; it is not one of the register's `actions`. It opens one named
+  window, on the other screen when Window Management is allowed. That spends
+  the click, so a second press lends its own (`postMessage` with
+  `delegate: 'fullscreen'`) and the display goes full screen; a click on the
+  display does too. Full screen takes the keyboard focus and Chrome gives no
+  script a way back: the cashier clicks the register, which keeps it full
+  screen. A key typed on the display brings the register forward but drops
+  full screen.
 
 **Parked tickets** (#35)
 
@@ -1275,7 +1446,7 @@ requestId}`. A 5xx never carries details or internals.
   `package.json`, `pnpm-workspace.yaml` or
   `pnpm-lock.yaml` changes.
 - Depcheck 1.4.7 is patched to use Minimatch 11's named export in both its
-  parser selection and Gulp plugin detector. Its scoped override selects 11.0.8;
+  parser selection and Gulp plugin detector. Its scoped override selects 11.0.19;
   `node --test scripts/depcheck.test.mjs` checks both paths before CI runs
   dependency hygiene. Keep `patches/` available to frozen Docker installs and
   preserve patch LF endings (`.gitattributes`) so pnpm's patch hash is portable.
@@ -1431,7 +1602,13 @@ IPv4>` (install/repair; repair and upgrade keep it, `none` turns it off)
   main PC (`w32tm` manual peer, resync failure only warns), Chrome shortcut,
   plain `GET /` TLS check (never health). Rejoin/leave delete our root by
   recorded thumbprint only; leave keeps the time setting. Windows execution
-  is #401.
+  is #401. The package also carries the release's `help\` (#637, owner
+  decision 2026-12-08; `HELP_FILES`, each SHA-256 in `helpSha256`, checked
+  like the icons; a missing file refuses the package): join copies it to
+  `GroceryPOS-Terminal\help` and makes "Grocery POS help" (Public Desktop +
+  Start menu, help icon) opening `index.html` from disk in Chrome, never
+  via the main PC; a different help copy makes a joined terminal
+  incomplete, so rejoin with a newer package replaces it; leave removes it.
 
 **Scope**
 
@@ -1450,9 +1627,9 @@ Phases 1–7 of #31 are complete. Phase 7 (#28, #30, #27, #29) laid
 foundations: CI that gates, coverage and a real-DB suite, wire contracts, and
 deploy hardening. The feature roadmap in #31 (#34–#47, plus purchase orders
 #123) is merged. Open: #48 (BIR compliance, deferred), #92 (first-deploy
-Railway checks, owner) and #93 (dependency fixes prepared on
-`fix/dependency-fix-1`; closure awaits merge and GitHub's rescan, with current
-evidence in `docs/DEPENDENCY_AUDIT.md`).
+Railway checks, owner) and #389 (Nest CLI 12, deferred until further
+notice). Dependency alerts are reconciled (#93, `docs/DEPENDENCY_AUDIT.md`); #677 tracks the
+remaining testing.
 
 **Product editing and archival** (#38)
 
@@ -1589,6 +1766,46 @@ evidence in `docs/DEPENDENCY_AUDIT.md`).
   `INVENTORY_HELP.reorderLevel` text via `StatTile`'s `help` prop; tile ⓘ
   triggers carry `-my-3` so every label row is one text line tall (#271).
 
+**Local root CA** (#605, owner decisions 2026-12-06)
+
+- Caddy's own `local_certs` root is unconstrained, so the installer makes
+  ours (`installer/root-ca.mjs`, `@peculiar/x509` loaded from the
+  release's `api\node_modules`; an apps/api dependency ignored by
+  depcheck): ECDSA P-256, CA, valid 3 years, critical nameConstraints
+  permitting only dNSName `localhost` and iPAddress 127.0.0.1/32, ::1/128,
+  10/8, 172.16/12, 192.168/16. Written over exactly
+  `tls\data\caddy\pki\authorities\local\root.{crt,key}` (intermediate and
+  `certificates\local` deleted); `app.caddy` names them as the `pki` root,
+  so Caddy never generates its own and refuses to start without them.
+- Install/repair (`ca` installer stage, before the services), upgrade (a
+  journaled `ca` stage after `place`, before `migrate`/`switch`) and
+  restore (where a root exists) replace a missing, unconstrained,
+  differently constrained, expired or within-90-days root; a valid one is
+  kept (idempotent). The old SHA-1 thumbprint goes into
+  `state\root-ca.json` (and the upgrade journal) before any write; the
+  installer's trust step removes recorded roots by thumbprint only. A
+  replacement prints "Rejoin every terminal": upgrade/repair the main PC,
+  make a new terminal package, rejoin every terminal right away.
+- `terminal.mjs package` and `JoinTerminal.ps1` refuse a root whose raw
+  nameConstraints value/critical flag isn't the canonical blob
+  (`NAME_CONSTRAINTS_HEX`, embedded in the script). Join/rejoin make a
+  "Rejoin Grocery POS" shortcut (run as administrator, `-Mode rejoin
+-Pause` from the package folder); leave removes it.
+- "Renew local certificate" (#607, owner decision 2026-12-07; common
+  Start menu, elevated `RenewCertificate.ps1` running
+  `installer/renew-ca.mjs renew`) makes a new root every run (`ensureConstrainedRoot` `force`,
+  reason `renewed`). A still-valid root (ok, key matching) first asks,
+  naming its expiry (exit 4 without `--confirm`; No changes nothing);
+  others renew at once. Refuses, unchanged, on an open shift or active
+  lease (checked, proxies stopped, checked again), then trusts the new
+  root, untrusts replaced ones by thumbprint, restarts `GroceryPOS-Proxy`
+  (+ `-ProxyLan`) and prints next steps. Uninstall removes it; diagnostics
+  and RECOVERY.md name it (repair stays the fallback).
+- Diagnostics `caCertificate` (root.crt only): ok; warn within 90 days of
+  expiry or when a recorded old root is still in the Root store; fail when
+  missing/expired/not a CA/unconstrained/other constraints; unreadable or
+  access denied is unknown. Rollbacks keep the new root (same paths).
+
 **Single-PC backups** (#363, owner decisions 2026-11-14)
 
 - `packaging/single-pc/backup/`: `backup.mjs` create/verify/export/prune/status
@@ -1634,7 +1851,10 @@ evidence in `docs/DEPENDENCY_AUDIT.md`).
   manifest copy and hash (never the bundle's manifest; release files are
   re-verified at the destination)
   (install|repair|uninstall|handover-done) from the copy, never from the
-  bundle folder. Logic is in `plan.mjs` (pure) and `install.mjs`
+  bundle folder. Its `finally` deletes the run folder (read-only cleared,
+  retried, `rd` fallback) and every stale `installer-run-<32 hex>` (#622),
+  so uninstall leaves no Program Files folder; a `Global\GroceryPOS-Installer`
+  mutex refuses a second concurrent run, and reparse points are never followed. Logic is in `plan.mjs` (pure) and `install.mjs`
   (injectable context); no MSI/Inno tooling. Preflight refuses before any
   write, including a foreign listener on our port during repair.
 - Services in order MongoDB → API → proxy under `NT SERVICE\<name>`
@@ -1655,6 +1875,14 @@ evidence in `docs/DEPENDENCY_AUDIT.md`).
   Uninstall removes services, tasks, the LAN firewall rule, shortcuts and releases only; data root,
   secrets, TLS, backups, handover, CA trust (unless `-RemoveCaTrust`) and
   Chrome profiles stay. Windows execution is unproven until #357/#366.
+- Icons (#610, owner decisions 2026-12-07): original SVG artwork in
+  `packaging/single-pc/installer/icons/` (no icon sets), one family; each
+  shortcut has its own `.ico` (`SHORTCUT_ICONS` in `plan.mjs`, 16–256 px,
+  shipped as `tools/installer/icons/`), the terminal package carries the
+  app and rejoin icons for `JoinTerminal.ps1`'s `IconLocation`. Client
+  favicons, PNG 192/512, maskable and Apple touch icon come from the same
+  sources. Outputs are committed; `node scripts/generate-icons.mjs`
+  (Playwright, deterministic) regenerates them after an SVG edit.
 
 **Single-PC diagnostics** (#365, `packaging/single-pc/diagnostics/`)
 
@@ -1671,9 +1899,7 @@ evidence in `docs/DEPENDENCY_AUDIT.md`).
   `GroceryPOS-support-<time>.json` (check report + last 200 redacted lines per
   log; cookies, secrets, tokens, connection strings, e-mails, user names,
   quoted text and IPs removed; no DB contents, sales or secrets) where the
-  owner chooses, never inside the data root, never uploaded. RECOVERY.md
-  ships as `release\help\RECOVERY.md` with a "Grocery POS help" Start menu
-  entry. The installer's `\GroceryPOS\Nightly log rotation` task (SYSTEM,
+  owner chooses, never inside the data root, never uploaded. The installer's `\GroceryPOS\Nightly log rotation` task (SYSTEM,
   backup time + 30 min) runs `rotate-logs` (keeps 5 rotated mongod logs).
 - LAN terminals (#399): `lanNetwork` checks the LAN IP is still on an
   adapter, its network is Private, the `GroceryPOS-LAN-HTTPS` rule is on and
@@ -1693,6 +1919,22 @@ evidence in `docs/DEPENDENCY_AUDIT.md`).
   when unelevated, with start-it/Repair steps); `diagnose` reads service states once
   per run; `app.caddy` sets `servers { protocols h1 h2 }` for both sites
   (no HTTP/3 on UDP 1443; the firewall rule is TCP only).
+
+**Single-PC local help** (#614, owner decisions 2026-12-07)
+
+- `bundle.mjs` turns HANDOVER, RECOVERY, MAINTENANCE, LAN-TERMINALS,
+  REPLACEMENT-PC and INSTALL (`help-build.mjs` `GUIDES`, that order) into
+  static pages in `release\help\` plus `index.html` and `help.css`, with
+  the pinned root dev dependency `marked` (imported only while building).
+  No JS, fonts or outside links; links to other guides become their pages,
+  other links plain text, raw HTML text; one slug rule; LF input, no
+  dates/paths (byte-identical builds, `help.test.mjs`). The files are in
+  `REQUIRED_RELEASE_FILES` and the manifest.
+- "Grocery POS help" (Start menu) runs `OpenHelp.ps1`: `help\index.html`
+  from disk in Chrome (App Paths, as `Launch.ps1`), else the default
+  browser; Check's "Open help" opens `RECOVERY.html` the same way. The
+  "Grocery POS owner guide" shortcut is gone; install/repair (so upgrade)
+  delete it (`obsoleteShortcuts`). Shipped guides carry no issue numbers.
 
 **Single-PC upgrades** (#364, `packaging/single-pc/upgrade/`)
 
@@ -1774,3 +2016,24 @@ evidence in `docs/DEPENDENCY_AUDIT.md`).
   under `DEFAULT_TERMINAL`, shown as one "(no label)" row). Every Store settings save shows a success toast.
   Offline store identity uses last-known authenticated presentation;
   API responses are never cached by the service worker.
+- GCash QR (#705, owner decision 2026-12-22): one image for the whole store,
+  in its own `GcashQr` row (`gcash-qr.service.ts`), never in `GET /settings`
+  or a store-identity snapshot. `GET /settings/gcash-qr` (SELLER, ADMIN)
+  answers `{image: {mimeType, data} | null, version}` (null and 0: none).
+  `POST` there uploads or replaces and `POST …/remove` removes: ADMIN with a
+  live step-up (#310), naming the `version` they replace (409 when stale). A
+  removal keeps the row, so versions never repeat; the settings version is
+  untouched. Audit `SETTINGS.GCASH_QR_CHANGED` holds `imageSha256` and
+  `version` before/after, never the image.
+- A pick only previews: a dialog shows the exact image to store (beside
+  the current one when replacing), Cancel focused; nothing is sent before
+  Upload/Replace. A lost answer or 5xx reloads the QR and reports what the
+  server now has. `useGcashQr` ignores a lower version than it holds (a
+  restored database shows after a page reload); its requests get 60 s.
+- The server takes canonical base64 of a complete PNG or JPEG only, by
+  content (`gcash-qr.image.ts`), within contracts `GCASH_QR_LIMITS` (400 KB,
+  100–1200 px a side); only that upload gets the larger body limit. The client
+  (`utils/gcash-qr-image.ts`) redraws and shrinks the file first, PNG unless
+  too heavy, decoding with `createImageBitmap`: an `<img>` shows a cut-off
+  file as blank without an error. A picture with practically no contrast
+  (light modules on transparent) is refused. Read it with `useGcashQr()`.

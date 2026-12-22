@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { createApp, type App } from 'vue';
+import { createApp, h, type App } from 'vue';
 import { createPinia, disposePinia, setActivePinia } from 'pinia';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import Index from './Index.vue';
@@ -14,6 +14,10 @@ import {
     savedTerminalLabel,
 } from '@/settings/presentation';
 vi.mock('@/axios', () => ({ default: { get: vi.fn(), patch: vi.fn() } }));
+// It loads by itself; GcashQrCard.spec.ts covers it (#705).
+vi.mock('@/components/User/GcashQrCard.vue', () => ({
+    default: () => h('div', { 'data-testid': 'gcash-qr-card' }),
+}));
 let app: App | undefined;
 let pinia = createPinia();
 beforeEach(() => {
@@ -72,6 +76,20 @@ it('shows persisted identity and the fixed owner policies', async () => {
         'Totals are non-VAT; this app computes no tax. VAT, SC/PWD discounts and BIR receipts are handled outside this app.',
     );
 });
+it('has the GCash QR card (#705)', async () => {
+    await mount();
+    expect(
+        document.querySelector('[data-testid="gcash-qr-card"]'),
+    ).not.toBeNull();
+});
+it('keeps Reload settings secondary to Save store settings (#631)', async () => {
+    await mount();
+    const reload = [...document.querySelectorAll('button')].find(
+        (b) => b.textContent?.trim() === 'Reload settings',
+    )!;
+    expect(reload.className).not.toContain('bg-leaf-600');
+});
+
 it('keeps edits after an API save failure and permits retry', async () => {
     await mount();
     input('Store name', 'New Shop');

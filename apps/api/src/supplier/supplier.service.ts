@@ -59,7 +59,7 @@ export class SupplierService {
                 .findByIdAndUpdate(
                     id,
                     { $set: dto, $inc: { receiptVersion: 1 } },
-                    { new: true, runValidators: true, session },
+                    { returnDocument: 'after', runValidators: true, session },
                 )
                 .lean<SupplierDoc>();
             if (!row)

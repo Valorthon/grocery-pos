@@ -35,9 +35,16 @@
                     :value="reorderLevel || '—'"
                     :help="INVENTORY_HELP.reorderLevel"
                 />
-                <StatTile label="EAN" :value="ean || '—'" />
+                <!-- A row each where half of one is narrower than the
+                     Ledger badge (#710). -->
+                <StatTile
+                    label="EAN"
+                    :value="ean || '—'"
+                    small
+                    class="max-[374px]:col-span-2"
+                />
                 <div
-                    class="flex flex-col gap-1 rounded-card border border-line bg-surface p-4 shadow-card"
+                    class="max-[374px]:col-span-2 flex flex-col gap-1 rounded-card border border-line bg-surface p-4 shadow-card"
                     data-testid="ledger-status"
                     :aria-busy="checking ? 'true' : undefined"
                 >

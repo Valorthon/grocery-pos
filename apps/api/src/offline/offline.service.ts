@@ -2,14 +2,12 @@ import { SettingsService } from '../settings/settings.service';
 import { Inject as InjectSettings } from '@nestjs/common';
 import { StockMovementService } from '../stock-movement/stock-movement.service';
 import {
-    offlineSaleNumber,
     StockMovementType,
     StockMovementSource,
     terminalDisplay,
 } from '@grocery-pos/contracts';
 import { receiptCost } from '../supplier/cost';
 import { OfflineCost } from './offline-cost.schema';
-import { InventoryBatchService } from '../inventory-man/batch/batch.service';
 import { Injectable } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { JwtService } from '@nestjs/jwt';
@@ -18,11 +16,8 @@ import { createHash } from 'node:crypto';
 import {
     ErrorCode,
     NUMERIC_LIMITS,
-    PaymentType,
     Role,
-    SaleStatus,
     ShiftStatus,
-    TenderType,
     UnitOfMeasure,
     receiptStoreIdentity,
     maxQuantityForAmount,
@@ -35,16 +30,16 @@ import {
 } from '@grocery-pos/contracts';
 import { OfflineLease } from './offline-lease.schema';
 import { Product, type ProductDoc } from '../product/product.schema';
+import { ProductService } from '../product/product.service';
 import { User } from '../user/user.schema';
 import { Shift } from '../shift/shift.schema';
-import { Inventory } from '../inventory-man/inventory/inventory.schema';
+import { InventoryService } from '../inventory-man/inventory/inventory.service';
 import { RefreshToken } from '../auth/refresh-token/refresh-token.schema';
-import { Sales } from '../sales/sales.schema';
-import { SalesDetails } from '../sales/sales-details.schema';
 import type { ReceiptDto } from '../sales/types/sales.dto';
 import { SalesService } from '../sales/sales.service';
 import {
     otherTerminal,
+    ShiftService,
     terminalBinding,
     toCurrentView,
 } from '../shift/shift.service';
@@ -78,6 +73,24 @@ interface PriceProof {
     unit: UnitOfMeasure;
     iat: number;
     exp: number;
+}
+interface AttestedLine {
+    product: string;
+    quantity: number;
+    attested: PriceProof;
+}
+/** An upload whose lease, signed prices and tender have been checked. */
+interface VerifiedUpload {
+    actor: AuthUser;
+    dto: OfflineSaleDto | ReconcileOfflineSaleDto;
+    /** An ADMIN reconciliation, not the cashier's own upload. */
+    admin: boolean;
+    lease: LeaseDoc;
+    requestHash: string;
+    soldAt: Date;
+    lines: AttestedLine[];
+    /** Centavos, from the signed prices. */
+    subtotal: number;
 }
 const invalid = () =>
     new ConflictError(
@@ -121,15 +134,14 @@ export class OfflineService {
         @InjectModel(Product.name) private products: Model<Product>,
         @InjectModel(User.name) private users: Model<User>,
         @InjectModel(Shift.name) private shifts: Model<Shift>,
-        @InjectModel(Inventory.name) private inventory: Model<Inventory>,
         @InjectModel(RefreshToken.name) private sessions: Model<RefreshToken>,
-        @InjectModel(Sales.name) private sales: Model<Sales>,
-        @InjectModel(SalesDetails.name) private details: Model<SalesDetails>,
-        private receipts: SalesService,
+        private sales: SalesService,
+        private shiftService: ShiftService,
+        private productService: ProductService,
+        private inventory: InventoryService,
         private jwt: JwtService,
         private config: TypedConfigService,
         @InjectModel(OfflineCost.name) private costQuotes: Model<OfflineCost>,
-        private batches: InventoryBatchService,
         private ledger: StockMovementService,
         @InjectSettings(SettingsService)
         private settings: SettingsService,
@@ -178,7 +190,7 @@ export class OfflineService {
                         $inc: { offlineLeaseLock: 1 },
                         $set: terminal.set,
                     },
-                    { new: true, session },
+                    { returnDocument: 'after', session },
                 )
                 .lean();
             if (!shift) {
@@ -465,6 +477,13 @@ export class OfflineService {
             throw invalid();
         return p;
     }
+    /**
+     * Records cash a terminal already collected offline (#37), exactly once
+     * per `idempotencyKey`. This service decides what is accepted (lease,
+     * signed prices, session, reconciliation); the owning services store it,
+     * all in one transaction. `POST /sales` differs on purpose: server
+     * prices, no oversell, and never a closed shift.
+     */
     async sync(
         actor: AuthUser,
         dto: OfflineSaleDto | ReconcileOfflineSaleDto,
@@ -473,30 +492,69 @@ export class OfflineService {
         const lease = await this.leases.findById(dto.lease).lean<LeaseDoc>();
         if (!lease || (!admin && String(lease.cashier) !== actor.userId))
             throw invalid();
-        const hash = offlineRequestHash(String(lease.cashier), dto);
-        const replay = async () => {
-            const found = await this.sales
-                .findOne({ idempotencyKey: dto.idempotencyKey })
-                .lean();
-            if (!found) return null;
-            if (
-                found.requestHash !== hash ||
-                !(found.cashier instanceof Types.ObjectId) ||
-                !found.cashier.equals(lease.cashier)
-            )
-                throw new ConflictError(
-                    ErrorCode.SALE_IDEMPOTENCY_MISMATCH,
-                    'This offline receipt key already belongs to another sale. Keep the pending entry for admin review.',
-                );
-            const cashier = await this.users.findById(lease.cashier).lean();
-            return this.receipts.receiptOf(found, {
-                ...actor,
-                userId: String(lease.cashier),
-                username: cashier?.name ?? 'Former cashier',
-            });
-        };
+        const requestHash = offlineRequestHash(String(lease.cashier), dto);
+        const replay = () =>
+            this.replay(actor, lease, dto.idempotencyKey, requestHash);
         const recorded = await replay();
         if (recorded) return recorded;
+        const verified = this.verify(dto, lease);
+        try {
+            const saleId = await runInTransaction(
+                (session) =>
+                    this.record(
+                        { actor, dto, admin, lease, requestHash, ...verified },
+                        session,
+                    ),
+                this.connection,
+            );
+            const sale = await this.sales.findRecorded(saleId);
+            if (!sale)
+                throw new InternalError('Recorded offline sale not found');
+            const seller = await this.sellerOf(actor, lease);
+            return this.sales.receiptOf(sale, seller);
+        } catch (error) {
+            const committed = await replay();
+            if (committed) return committed;
+            throw error;
+        }
+    }
+    /** The receipt already recorded under this key, or null. */
+    private async replay(
+        actor: AuthUser,
+        lease: LeaseDoc,
+        idempotencyKey: string,
+        requestHash: string,
+    ): Promise<ReceiptDto | null> {
+        const found = await this.sales.findByKey(idempotencyKey);
+        if (!found) return null;
+        if (
+            found.requestHash !== requestHash ||
+            !(found.cashier instanceof Types.ObjectId) ||
+            !found.cashier.equals(lease.cashier)
+        )
+            throw new ConflictError(
+                ErrorCode.SALE_IDEMPOTENCY_MISMATCH,
+                'This offline receipt key already belongs to another sale. Keep the pending entry for admin review.',
+            );
+        return this.sales.receiptOf(found, await this.sellerOf(actor, lease));
+    }
+    /** Whom the receipt names: the cashier who sold, whoever uploads. */
+    private async sellerOf(
+        actor: AuthUser,
+        lease: LeaseDoc,
+    ): Promise<AuthUser> {
+        const cashier = await this.users.findById(lease.cashier).lean();
+        return {
+            ...actor,
+            userId: String(lease.cashier),
+            username: cashier?.name ?? 'Former cashier',
+        };
+    }
+    /** Checks the upload against its lease and signed prices, without writes. */
+    private verify(
+        dto: OfflineSaleRequest,
+        lease: LeaseDoc,
+    ): Pick<VerifiedUpload, 'soldAt' | 'lines' | 'subtotal'> {
         const soldAt = new Date(dto.soldAt);
         if (
             !Number.isFinite(soldAt.getTime()) ||
@@ -506,8 +564,8 @@ export class OfflineService {
         )
             throw invalid();
         const lines = dto.lines.map((line) => ({
-            ...line,
             product: canonicalId(line.product),
+            quantity: line.quantity,
             attested: this.proof(line.proof, lease, line.product, soldAt),
         }));
         // A product may be on several lines: weighed items ring one line per
@@ -540,236 +598,216 @@ export class OfflineService {
                 ErrorCode.VALIDATION_INVALID_INPUT,
                 'Offline cash tender does not cover the verified total',
             );
-        try {
-            const saleId = await runInTransaction(async (session) => {
-                const cashier = await this.users
-                    .findById(lease.cashier)
-                    .select('+overridePinVersion')
-                    .session(session)
-                    .lean();
-                const shift = await this.shifts
-                    .findById(lease.shift)
-                    .session(session)
-                    .lean();
-                if (
-                    !cashier ||
-                    !shift ||
-                    String(shift.cashier) !== String(lease.cashier)
-                )
-                    throw invalid();
-                if (admin) {
-                    const approver = await this.users
-                        .findOne({
-                            _id: actor.userId,
-                            isActive: true,
-                            roles: Role.Admin,
-                        })
-                        .session(session)
-                        .lean();
-                    if (!approver || !('reason' in dto) || !dto.reason.trim())
-                        throw new ForbiddenError(
-                            ErrorCode.FORBIDDEN,
-                            'An active admin and a reconciliation reason are required',
-                        );
-                    await this.users.updateOne(
-                        { _id: actor.userId },
-                        { $inc: { overrideApprovalLock: 1 } },
-                        { session },
-                    );
-                } else {
-                    if (
-                        !cashier.isActive ||
-                        !cashier.roles.includes(Role.Seller) ||
-                        actor.sid !== lease.sid ||
-                        cashier.overridePinVersion !== lease.securityVersion ||
-                        shift.status !== ShiftStatus.OPEN ||
-                        !lease.active ||
-                        lease.expiresAt.getTime() <= Date.now() ||
-                        !(await this.currentSession(actor, session))
-                    )
-                        throw reconcile();
-                }
-                await this.users.updateOne(
-                    { _id: cashier._id },
-                    { $inc: { overrideApprovalLock: 1 } },
-                    { session },
-                );
-                const currentLease = await this.leases.updateOne(
-                    { _id: lease._id, ...(admin ? {} : { active: true }) },
-                    { $inc: { syncLock: 1 } },
-                    { session },
-                );
-                if (currentLease.matchedCount !== 1) throw reconcile();
-                // Locks an open shift against close. Closed shifts get no modified Z-read.
-                if (shift.status === ShiftStatus.OPEN) {
-                    const charged = await this.shifts.updateOne(
-                        { _id: shift._id, status: ShiftStatus.OPEN },
-                        { $inc: { saleCount: 1 } },
-                        { session },
-                    );
-                    if (charged.matchedCount !== 1) throw reconcile();
-                }
-                if (admin && shift.status !== ShiftStatus.OPEN)
-                    await this.shifts.updateOne(
-                        { _id: shift._id },
-                        { $inc: { lateOfflineCount: 1 } },
-                        { session },
-                    );
-                let shortfall = false;
-                for (const line of lines) {
-                    await this.products.updateOne(
-                        { _id: line.product },
-                        { $inc: { saleVersion: 1 } },
-                        { session },
-                    );
-                    const product = await this.products
-                        .findById(line.product)
-                        .session(session)
-                        .lean();
-                    if (
-                        !product ||
-                        (product.unit ?? UnitOfMeasure.PIECE) !==
-                            line.attested.unit ||
-                        (!admin && product.EAN !== line.attested.EAN)
-                    )
-                        throw invalid();
-                    if (product.tracksExpiry && !admin) throw reconcile();
-                    const current = await this.inventory
-                        .findOne({ product: line.product })
-                        .session(session)
-                        .lean();
-                    const stock = current?.stock ?? 0;
-                    if (
-                        !Number.isSafeInteger(stock) ||
-                        !Number.isSafeInteger(stock - line.quantity)
-                    )
-                        throw new InternalError('Invalid inventory quantity');
-                    shortfall ||= stock < line.quantity;
-                    await this.inventory.updateOne(
-                        { product: line.product },
-                        {
-                            $inc: { stock: -line.quantity },
-                            $set: {
-                                updatedBy: cashier._id,
-                                ...(stock < line.quantity
-                                    ? { offlineShortfall: true }
-                                    : {}),
-                            },
-                        },
-                        { session, upsert: true },
-                    );
-                    if (product.tracksExpiry)
-                        await this.batches.reconcileOffline(
-                            new Types.ObjectId(line.product),
-                            line.quantity,
-                            session,
-                        );
-                }
-                const [sale] = await this.sales.create(
-                    [
-                        {
-                            ...(lease.storeIdentity
-                                ? { storeIdentity: lease.storeIdentity }
-                                : {}),
-                            cashier: cashier._id,
-                            shift: shift._id,
-                            amount: subtotal,
-                            paymentType: PaymentType.CASH,
-                            tenders: [
-                                {
-                                    type: TenderType.CASH,
-                                    amount: dto.amountTendered,
-                                },
-                            ],
-                            amountTendered: dto.amountTendered,
-                            changeGiven: dto.amountTendered - subtotal,
-                            status: SaleStatus.COMPLETED,
-                            idempotencyKey: dto.idempotencyKey,
-                            requestHash: hash,
-                            soldAt,
-                            offline: true,
-                            offlineNumber: offlineSaleNumber(
-                                dto.idempotencyKey,
-                            ),
-                            stockShortfall: shortfall,
-                            ...(admin
-                                ? {
-                                      reconciledBy: new Types.ObjectId(
-                                          actor.userId,
-                                      ),
-                                      reconciliationReason: (
-                                          dto as ReconcileOfflineSaleDto
-                                      ).reason,
-                                      lateOffline:
-                                          shift.status !== ShiftStatus.OPEN,
-                                  }
-                                : {}),
-                        },
-                    ],
-                    { session },
-                );
-                const costs = new Map<string, number>();
-                for (const line of lines) {
-                    const ref = line.attested.costRef;
-                    // Existing queued receipts signed before cost tracking remain unknown.
-                    if (ref === undefined) continue;
-                    if (!Types.ObjectId.isValid(ref)) throw invalid();
-                    const quote = await this.costQuotes
-                        .findOne({
-                            _id: ref,
-                            lease: lease._id,
-                            product: line.product,
-                            unit: line.attested.unit,
-                        })
-                        .session(session)
-                        .lean();
-                    if (!quote) throw invalid();
-                    const basis = receiptCost(quote.unitCost);
-                    if (basis !== undefined) costs.set(ref, basis);
-                }
-                await this.details.insertMany(
-                    lines.map((line) => ({
-                        ...(line.attested.costRef &&
-                            costs.has(line.attested.costRef) && {
-                                unitCost: costs.get(line.attested.costRef),
-                            }),
-                        sales: sale._id,
-                        product: new Types.ObjectId(line.product),
-                        quantity: line.quantity,
-                        unitPrice: line.attested.price,
-                        unit: line.attested.unit,
-                    })),
-                    { session },
-                );
-                await this.ledger.record(
-                    lines.map((line) => ({
-                        product: line.product,
-                        quantity: -line.quantity,
-                    })),
-                    {
-                        type: StockMovementType.SALE,
-                        refModel: StockMovementSource.SALE,
-                        refId: String(sale._id),
-                        user: actor.userId,
-                        occurredAt: soldAt,
+        return { soldAt, lines, subtotal };
+    }
+    /**
+     * Writes one verified upload. The order matters: the user, lease and
+     * shift writes come first, so a concurrent revocation, release or close
+     * conflicts before any stock moves.
+     */
+    private async record(
+        upload: VerifiedUpload,
+        session: ClientSession,
+    ): Promise<Types.ObjectId> {
+        const { actor, dto, admin, lease, lines, soldAt } = upload;
+        const { cashier, shift } = await this.authorize(upload, session);
+        const open = shift.status === ShiftStatus.OPEN;
+        // Locks an open shift against close. Closed shifts get no modified Z-read.
+        if (open) {
+            if (
+                !(await this.shiftService.chargeOfflineSale(shift._id, session))
+            )
+                throw reconcile();
+        } else if (admin)
+            await this.shiftService.countLateOfflineSale(shift._id, session);
+        const stockShortfall = await this.takeStock(
+            lines,
+            cashier._id,
+            admin,
+            session,
+        );
+        const sale = await this.sales.createOfflineSale(
+            {
+                storeIdentity: lease.storeIdentity,
+                cashier: cashier._id,
+                shift: shift._id,
+                amount: upload.subtotal,
+                amountTendered: dto.amountTendered,
+                idempotencyKey: dto.idempotencyKey,
+                requestHash: upload.requestHash,
+                soldAt,
+                stockShortfall,
+                ...(admin && {
+                    reconciliation: {
+                        reconciledBy: new Types.ObjectId(actor.userId),
+                        reconciliationReason: (dto as ReconcileOfflineSaleDto)
+                            .reason,
+                        lateOffline: !open,
                     },
-                    session,
+                }),
+            },
+            session,
+        );
+        const costs = await this.attestedCosts(lines, lease, session);
+        await this.sales.addOfflineLines(
+            sale,
+            lines.map(({ product, quantity, attested }, index) => ({
+                product: new Types.ObjectId(product),
+                quantity,
+                unitPrice: attested.price,
+                unit: attested.unit,
+                unitCost: costs[index],
+            })),
+            session,
+        );
+        await this.ledger.record(
+            lines.map((line) => ({
+                product: line.product,
+                quantity: -line.quantity,
+            })),
+            {
+                type: StockMovementType.SALE,
+                refModel: StockMovementSource.SALE,
+                refId: String(sale),
+                user: actor.userId,
+                occurredAt: soldAt,
+            },
+            session,
+        );
+        return sale;
+    }
+    /**
+     * Checks who may record this upload and locks the user and lease rows.
+     * The cashier uploads only with everything the lease was issued for
+     * still valid; otherwise an active ADMIN reconciles it with a reason.
+     * The cashier's row is locked even when inactive, so checkout's
+     * `assertActiveRequester` (which refuses such a cashier) doesn't fit.
+     */
+    private async authorize(
+        { actor, dto, admin, lease }: VerifiedUpload,
+        session: ClientSession,
+    ) {
+        const cashier = await this.users
+            .findById(lease.cashier)
+            .select('+overridePinVersion')
+            .session(session)
+            .lean();
+        const shift = await this.shifts
+            .findById(lease.shift)
+            .session(session)
+            .lean();
+        if (
+            !cashier ||
+            !shift ||
+            String(shift.cashier) !== String(lease.cashier)
+        )
+            throw invalid();
+        if (admin) {
+            const approver = await this.users
+                .findOne({
+                    _id: actor.userId,
+                    isActive: true,
+                    roles: Role.Admin,
+                })
+                .session(session)
+                .lean();
+            if (!approver || !('reason' in dto) || !dto.reason.trim())
+                throw new ForbiddenError(
+                    ErrorCode.FORBIDDEN,
+                    'An active admin and a reconciliation reason are required',
                 );
-                return sale._id;
-            }, this.connection);
-            const sale = await this.sales.findById(saleId).lean();
-            if (!sale)
-                throw new InternalError('Recorded offline sale not found');
-            const cashier = await this.users.findById(lease.cashier).lean();
-            return this.receipts.receiptOf(sale, {
-                ...actor,
-                userId: String(lease.cashier),
-                username: cashier?.name ?? 'Former cashier',
-            });
-        } catch (error) {
-            const committed = await replay();
-            if (committed) return committed;
-            throw error;
+            await this.users.updateOne(
+                { _id: actor.userId },
+                { $inc: { overrideApprovalLock: 1 } },
+                { session },
+            );
+        } else if (
+            !cashier.isActive ||
+            !cashier.roles.includes(Role.Seller) ||
+            actor.sid !== lease.sid ||
+            cashier.overridePinVersion !== lease.securityVersion ||
+            shift.status !== ShiftStatus.OPEN ||
+            !lease.active ||
+            lease.expiresAt.getTime() <= Date.now() ||
+            !(await this.currentSession(actor, session))
+        )
+            throw reconcile();
+        await this.users.updateOne(
+            { _id: cashier._id },
+            { $inc: { overrideApprovalLock: 1 } },
+            { session },
+        );
+        const currentLease = await this.leases.updateOne(
+            { _id: lease._id, ...(admin ? {} : { active: true }) },
+            { $inc: { syncLock: 1 } },
+            { session },
+        );
+        if (currentLease.matchedCount !== 1) throw reconcile();
+        return { cashier, shift };
+    }
+    /**
+     * Takes each line out of stock in order, once its product still matches
+     * the signed price. Returns whether any line found stock short.
+     */
+    private async takeStock(
+        lines: AttestedLine[],
+        cashier: Types.ObjectId,
+        admin: boolean,
+        session: ClientSession,
+    ): Promise<boolean> {
+        let shortfall = false;
+        for (const { product: id, quantity, attested } of lines) {
+            const product = await this.productService.lockForOfflineLine(
+                id,
+                session,
+            );
+            if (
+                !product ||
+                (product.unit ?? UnitOfMeasure.PIECE) !== attested.unit ||
+                (!admin && product.EAN !== attested.EAN)
+            )
+                throw invalid();
+            const tracksExpiry = Boolean(product.tracksExpiry);
+            if (tracksExpiry && !admin) throw reconcile();
+            const short = await this.inventory.takeOfflineLine(
+                { product: id, quantity, tracksExpiry },
+                cashier,
+                session,
+            );
+            shortfall ||= short;
         }
+        return shortfall;
+    }
+    /**
+     * Each line's cost as it was when its price was signed, by line; never a
+     * later receipt's. Undefined is unknown.
+     */
+    private async attestedCosts(
+        lines: AttestedLine[],
+        lease: LeaseDoc,
+        session: ClientSession,
+    ): Promise<(number | undefined)[]> {
+        const costs: (number | undefined)[] = [];
+        for (const { product, attested } of lines) {
+            const ref = attested.costRef;
+            // Existing queued receipts signed before cost tracking remain unknown.
+            if (ref === undefined) {
+                costs.push(undefined);
+                continue;
+            }
+            if (!Types.ObjectId.isValid(ref)) throw invalid();
+            const quote = await this.costQuotes
+                .findOne({
+                    _id: ref,
+                    lease: lease._id,
+                    product,
+                    unit: attested.unit,
+                })
+                .session(session)
+                .lean();
+            if (!quote) throw invalid();
+            costs.push(receiptCost(quote.unitCost));
+        }
+        return costs;
     }
 }

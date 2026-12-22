@@ -215,6 +215,12 @@ describe('Dashboard recent activity (issue #20)', () => {
                     createdAt: ago(5),
                     adjustedBy: { name: 'ada' },
                 },
+                {
+                    _id: 'a2',
+                    description: 'stock count 6b2a7059781e0123bd183f1e',
+                    createdAt: ago(10),
+                    adjustedBy: { name: 'ada' },
+                },
             ],
         });
 
@@ -223,8 +229,10 @@ describe('Dashboard recent activity (issue #20)', () => {
         ].map((el) => el.querySelector('.text-sm')?.textContent?.trim());
 
         expect(titles).toHaveLength(7);
-        expect(titles.slice(0, 3)).toEqual([
+        expect(titles.slice(0, 4)).toEqual([
             'Adjusted: recount',
+            // Named as Counts names it, not by its full id (#710).
+            'Adjusted: Stock count BD183F1E',
             'Restocked: weekly delivery',
             'Sale: ₱1.00',
         ]);
@@ -463,6 +471,18 @@ describe('Dashboard tiles per role (issue #166)', () => {
         expect(badges[0].className).toContain('bg-success-bg');
         expect(badges[1].className).toContain('bg-danger-bg');
         expect(badges[2].className).toContain('bg-warning-bg');
+        // Phones (#631): badges stack left-aligned, the date sits under the
+        // cashier while the Date column is hidden.
+        const stack = document.querySelector(
+            '[data-testid="recent-sale-badges"]',
+        )!;
+        expect(stack.classList).toContain('items-start');
+        expect(stack.classList).toContain('sm:flex-row');
+        const meta = document.querySelector(
+            '[data-testid="recent-sale-meta"]',
+        )!;
+        expect(meta.classList).toContain('sm:hidden');
+        expect(meta.textContent?.trim()).not.toBe('');
 
         const rows = [
             ...document.querySelectorAll<HTMLElement>(
@@ -652,7 +672,7 @@ it('links the low-stock tile to the filtered inventory list for inventory roles'
     const link = document.querySelector<HTMLAnchorElement>(
         'a[href="/products?lowStock=true"]',
     );
-    expect(link?.textContent).toContain('Low Stock Items');
+    expect(link?.textContent).toContain('Low stock items');
     link!.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }));
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(router.currentRoute.value).toMatchObject({

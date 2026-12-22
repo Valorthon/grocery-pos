@@ -8,7 +8,24 @@ import {
     apiErrorText,
     isDuplicateName,
     NETWORK_ERROR_MESSAGE,
+    SINGLE_PC_NETWORK_ERROR_MESSAGE,
 } from './api-error';
+
+// jsdom's hostname is fixed at localhost; tests set this one (#623).
+const host = vi.hoisted(() => ({
+    env: undefined as string | undefined,
+    name: 'localhost',
+}));
+vi.mock('@/settings/presentation', async (importOriginal) => {
+    const real =
+        await importOriginal<typeof import('@/settings/presentation')>();
+    return {
+        ...real,
+        isLanTerminal: (appEnv = host.env, hostname = host.name) =>
+            real.isLanTerminal(appEnv, hostname),
+    };
+});
+
 import { newProductLines } from './payloads';
 
 /** An axios error carrying `data` as the response body. */
@@ -105,6 +122,39 @@ describe('apiErrorMessages', () => {
         const error = new AxiosError('Network Error', 'ERR_NETWORK');
 
         expect(apiErrorMessages(error)).toEqual([NETWORK_ERROR_MESSAGE]);
+    });
+
+    it.each([
+        ['a single-pc LAN terminal', 'single-pc', '192.168.1.8', true],
+        ['the single-pc main PC (localhost)', 'single-pc', 'localhost', false],
+        ['a cloud build', 'prod', 'pos.example.com', false],
+    ])(
+        'names a renewed certificate on a network error only on %s (#623)',
+        (_label, stage, hostname, lan) => {
+            host.env = stage;
+            host.name = hostname;
+            try {
+                const error = new AxiosError('Network Error', 'ERR_NETWORK');
+                expect(apiErrorMessages(error)).toEqual([
+                    lan
+                        ? SINGLE_PC_NETWORK_ERROR_MESSAGE
+                        : NETWORK_ERROR_MESSAGE,
+                ]);
+                // An answered failure keeps its own message.
+                expect(
+                    apiErrorMessages(httpError(400, body('Bad input'))),
+                ).toEqual(['Bad input']);
+            } finally {
+                host.env = undefined;
+                host.name = 'localhost';
+            }
+        },
+    );
+
+    it('pins the owner wording (#623)', () => {
+        expect(SINGLE_PC_NETWORK_ERROR_MESSAGE).toBe(
+            "Can't reach the main PC. If its certificate was renewed, this device needs to rejoin.",
+        );
     });
 
     it('uses the fallback for a body without a message', () => {

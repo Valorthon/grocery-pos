@@ -18,7 +18,7 @@ Owner decisions 2026-11-15 (#365): a **"Check Grocery POS"** shortcut (Public
 Desktop + common Start menu, [../installer/CheckHealth.ps1](../installer/CheckHealth.ps1))
 runs the check after an administrator prompt (declined: a partial check that
 says so) and shows the plain-language result with "Open help" and "Save
-support file…"; the guide ships in every release as `help\RECOVERY.md` with a
+support file…"; the guide ships in every release as `help\RECOVERY.html` (the local HTML help, #614) with a
 **"Grocery POS help"** Start menu entry, and the text output names its
 installed path; the installer schedules `rotate-logs` nightly right after the
 backup.
@@ -149,7 +149,7 @@ the database check fail and rotate-logs say "the database is not running".
 
 Not proven on Linux: `Get-Service` states, `CheckHealth.ps1` (elevation,
 declined partial check, the window, the folder picker, saving to USB),
-the help shortcut in Notepad, the log-rotation task as SYSTEM, `Get-NetTCPConnection`
+the help shortcut opening Chrome, the log-rotation task as SYSTEM, `Get-NetTCPConnection`
 listener addresses, what a standard (non-admin) account can read under the
 installer's ACLs, Caddy's TLS through the real certificate chain, NTFS
 `statfs` figures, mongod `logRotate` with `rename` on Windows, WinSW log

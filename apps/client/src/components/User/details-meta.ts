@@ -1,7 +1,7 @@
 /**
  * One item of a details dialog's muted meta line (#260): items sit apart
- * by a "·" drawn before every item but the first, and the line wraps only
- * at those separators.
+ * by a "·" drawn after every item but the last, and the line wraps only
+ * at those separators, so a wrapped line never starts with "·" (#635).
  */
 export const META_ITEM =
-    "whitespace-nowrap before:mx-1.5 before:content-['·'] first:before:content-none";
+    "whitespace-nowrap after:mx-1.5 after:content-['·'] last:after:content-none";

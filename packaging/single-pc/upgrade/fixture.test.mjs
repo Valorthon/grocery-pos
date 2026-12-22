@@ -17,6 +17,7 @@ import { locations } from '../installer/plan.mjs';
 import { diagnose } from '../diagnostics/diagnose.mjs';
 import { dataCompatibility } from './migrations.mjs';
 import { writeZip } from '../installer/zip.mjs';
+import { ensureConstrainedRoot } from '../installer/root-ca.mjs';
 
 export const repo = fileURLToPath(new URL('../../..', import.meta.url));
 export const repoApi = join(repo, 'apps', 'api');
@@ -144,6 +145,9 @@ export async function makeBundle(
                     version: appVersion,
                 }),
                 'api/dist/main.js': apiMain ?? fakeApiSource(),
+                // #605: the root CA generator the tools load.
+                'api/node_modules/@peculiar/x509/package.json': '{}',
+                'api/node_modules/reflect-metadata/package.json': '{}',
                 'api/dist/bootstrap/initial-admin.cli.js': '',
                 'client/index.html': `<!doctype html><!-- ${version} -->`,
                 'client/favicon.ico': '',
@@ -300,6 +304,9 @@ export function posixContext(dir, { mongod, tools, migrations, fault } = {}) {
             );
         },
         async waitFile() {},
+        // #605: the root CA from the repository's @peculiar/x509.
+        rootCa: (p, options) =>
+            ensureConstrainedRoot(p, { ...options, apiDir: repoApi }),
         async createShortcuts(targets) {
             for (const path of targets) {
                 await mkdir(join(path, '..'), { recursive: true });

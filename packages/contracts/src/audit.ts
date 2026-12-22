@@ -3,6 +3,8 @@ import type { WireShape } from './wire-shape.js';
 /** Business events only: credentials, session tokens and raw requests are never audit data. */
 export enum AuditAction {
     SETTINGS_UPDATED = 'SETTINGS.UPDATED',
+    /** The store's GCash QR was uploaded, replaced or removed (#705). */
+    SETTINGS_GCASH_QR_CHANGED = 'SETTINGS.GCASH_QR_CHANGED',
     USER_CREATED = 'USER.CREATED',
     USER_UPDATED = 'USER.UPDATED',
     USER_ROLE_CHANGED = 'USER.ROLE_CHANGED',
@@ -44,6 +46,7 @@ export enum AuditAction {
 /** Audit Log screen labels, one per action. */
 export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
     [AuditAction.SETTINGS_UPDATED]: 'Store settings updated',
+    [AuditAction.SETTINGS_GCASH_QR_CHANGED]: 'GCash QR changed',
     [AuditAction.USER_CREATED]: 'User created',
     [AuditAction.USER_UPDATED]: 'User updated',
     [AuditAction.USER_ROLE_CHANGED]: 'User roles changed',

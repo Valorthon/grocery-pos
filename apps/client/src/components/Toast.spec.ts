@@ -97,6 +97,18 @@ describe('Toast over an open modal (issue #423)', () => {
         expect(stack().className).toContain('left-1/2');
     });
 
+    it('keeps admin notices off a phone dialog footer (#631)', async () => {
+        useUIStore().queueMessage(Color.INFO, 'Saved');
+        await nextTick();
+        expect(stack().className).toMatch(/(^|\s)bottom-4\b/);
+        const entry = openModal();
+        await nextTick();
+        expect(stack().className.split(/\s+/)).toContain('top-4');
+        expect(stack().className.split(/\s+/)).not.toContain('bottom-4');
+        expect(stack().className).toContain('sm:right-4');
+        removeModal(entry);
+    });
+
     it('gives the close button a 44px target', async () => {
         useUIStore().queueMessage(Color.INFO, 'No access');
         await nextTick();
@@ -226,12 +238,20 @@ describe('Toast placement (#85)', () => {
         document.querySelector<HTMLElement>('[data-testid="toast-stack"]')!;
     const classes = () => stack().className.split(/\s+/);
 
-    it('sits top-right by default (the admin layout)', () => {
+    it('sits top-right from sm and bottom-centre on phones by default (the admin layout, #631)', () => {
         expect(useUIStore().toastPlacement).toBe('top-right');
         expect(classes()).toEqual(
-            expect.arrayContaining(['fixed', 'top-4', 'right-4']),
+            expect.arrayContaining([
+                'fixed',
+                'bottom-4',
+                'left-1/2',
+                '-translate-x-1/2',
+                'sm:top-4',
+                'sm:right-4',
+                'sm:bottom-auto',
+            ]),
         );
-        expect(classes()).not.toContain('bottom-4');
+        expect(classes()).not.toContain('top-4');
     });
 
     it('sits bottom-center in the seller layout', async () => {
@@ -265,7 +285,9 @@ describe('Toast placement (#85)', () => {
         expect(classes()).not.toContain('-translate-y-1/2');
         ui.dismiss(ui.toasts[0].id);
         await nextTick();
-        expect(classes()).toEqual(expect.arrayContaining(['top-4', 'right-4']));
+        expect(classes()).toEqual(
+            expect.arrayContaining(['sm:top-4', 'sm:right-4']),
+        );
     });
 
     it('clears the Tender footer on the register, centred on the viewport until the column is measured', async () => {

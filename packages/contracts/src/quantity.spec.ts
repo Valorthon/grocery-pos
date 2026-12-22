@@ -44,13 +44,24 @@ describe('fixed-precision measured quantities', () => {
         [' 3 ', undefined, 3],
         ['0', U.PIECE, 0],
         [2, U.KG, 2000],
+        ['.2', U.KG, 200],
+        ['0.2', U.KG, 200],
+        ['0.200', U.KG, 200],
+        ['.75', U.L, 750],
+        ['2.', U.KG, 2000],
+        ['-.5', U.KG, -500],
     ])('parses %s in %s to exact minor units', (text, unit, expected) => {
         expect(parseQuantity(text, unit)).toBe(expected);
     });
     it.each([
         '',
         ' ',
-        '.45',
+        '.',
+        '-.',
+        '-',
+        '.0001',
+        '1..2',
+        '. 2',
         '1e3',
         '1,5',
         'NaN',

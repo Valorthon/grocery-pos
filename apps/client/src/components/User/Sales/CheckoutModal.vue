@@ -1,7 +1,7 @@
 <template>
     <BaseModal
         v-model="model"
-        :error="error"
+        :error="footerError"
         error-testid="checkout-error"
         title="Complete Payment"
         subtitle="Select tender method or split payment across Cash & GCash"
@@ -406,6 +406,10 @@
                 <template v-if="processing">
                     Processing Transaction...
                 </template>
+                <!-- No amount: this one can't be collected (#710). -->
+                <template v-else-if="blocked">
+                    {{ error ? 'Retry' : 'Confirm & Complete' }}
+                </template>
                 <template v-else-if="error">
                     Retry ({{ currency(total) }})
                 </template>
@@ -460,11 +464,21 @@ import {
 
 const props = defineProps<{
     modelValue: boolean;
-    /** Preview total due, in centavos, from `previewSale` in Sell.vue. */
+    /** Preview total due, in centavos, from `useRegisterDiscount`. */
     total: number;
     initialMethod?: PaymentType;
     cashOnly?: boolean;
     initialCash?: number | null;
+    /**
+     * Why the ticket can't be charged as it is now, e.g. a price re-read
+     * after a refusal left the discount above the subtotal (#710).
+     */
+    blocked?: string | null;
+    /**
+     * Retry stays possible while `blocked`: an earlier send of this ticket
+     * may be recorded, and the server then replays it.
+     */
+    mayReplay?: boolean;
     /**
      * Records the sale (`POST /sales`). The modal stays open until it
      * settles: it closes when it resolves and shows the error inline, with
@@ -475,11 +489,25 @@ const props = defineProps<{
 
 const emit = defineEmits<{
     (e: 'update:modelValue', value: boolean): void;
+    /**
+     * Centavos the customer pays by GCash as picked now: all of it, or a
+     * split's GCash part once the cash is typed. Null otherwise, from
+     * Confirm on, and when the dialog closes. For the customer display
+     * (#603, #709).
+     */
+    (e: 'gcash-due', centavos: number | null): void;
 }>();
 
 const formId = useId();
 const fields = useTemplateRef<HTMLFieldSetElement>('fields');
 const processing = ref(false);
+/**
+ * Confirm was pressed for the payment as picked (#709). Whatever the answer,
+ * the customer may have paid already (a refused reference is often a typo),
+ * so only the cashier picking a method or typing another split asks again;
+ * a total the refusal itself changed does not.
+ */
+const submitted = ref(false);
 const error = ref<string | null>(null);
 
 const model = computed({
@@ -539,7 +567,16 @@ const payment = computed(() =>
     }),
 );
 
-const canConfirm = computed(() => payment.value !== null);
+const canConfirm = computed(
+    () => payment.value !== null && (!props.blocked || !!props.mayReplay),
+);
+/** Blocked, the reason replaces an error that says to retry. */
+const footerError = computed(() => {
+    if (processing.value || !props.blocked) return error.value;
+    return props.mayReplay && error.value
+        ? `${error.value} ${props.blocked}`
+        : props.blocked;
+});
 const confirmId = `${formId}-confirm`;
 
 const changeId = `${formId}-change`;
@@ -601,6 +638,7 @@ async function selectMethod(
         return;
     }
     methodNotice.value = null;
+    submitted.value = false;
     method.value = next;
     if (next === PaymentType.CASH && !amountTendered.value) {
         amountTendered.value = centavosToPesoInput(total.value);
@@ -694,6 +732,7 @@ function reset() {
     splitCashGiven.value = '';
     referenceNumber.value = '';
     processing.value = false;
+    submitted.value = false;
     error.value = null;
     methodNotice.value = null;
 }
@@ -706,11 +745,30 @@ watch(
     { immediate: true },
 );
 
+watch(splitCashGiven, () => (submitted.value = false), { flush: 'sync' });
+
+const gcashDue = computed(() => {
+    // Offline it can't be recorded, so the customer must not pay it.
+    if (!props.modelValue || props.cashOnly || submitted.value) return null;
+    // Nor an amount that can't be charged.
+    if (props.blocked) return null;
+    if (method.value === PaymentType.GCASH) return total.value;
+    if (
+        method.value === PaymentType.SPLIT &&
+        split.value.cash > 0 &&
+        !split.value.coversTotal
+    )
+        return split.value.gcash;
+    return null;
+});
+watch(gcashDue, (centavos) => emit('gcash-due', centavos));
+
 async function finish() {
     const request = payment.value;
-    if (!request || processing.value) return;
+    if (!request || !canConfirm.value || processing.value) return;
 
     processing.value = true;
+    submitted.value = true;
     error.value = null;
     try {
         await props.submit(request);

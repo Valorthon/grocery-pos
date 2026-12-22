@@ -26,6 +26,16 @@ describe('business audit field allowlist', () => {
             }),
         ).toEqual({ expiryAlertDays: 14 });
     });
+    it('records a GCash QR change by hash, never the image (#705)', () => {
+        expect(
+            auditFields(AuditAction.SETTINGS_GCASH_QR_CHANGED, {
+                imageSha256: null,
+                version: 2,
+                image: 'iVBORw0KGgo=',
+                data: 'iVBORw0KGgo=',
+            }),
+        ).toEqual({ imageSha256: null, version: 2 });
+    });
     it('records only the fact of a credential change', () => {
         expect(
             auditFields(AuditAction.USER_PASSWORD_RESET, {

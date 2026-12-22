@@ -22,9 +22,13 @@ const variants: Record<ButtonVariant, string> = {
     'danger-solid': 'bg-danger-solid text-white hover:bg-danger-fg shadow-card',
 };
 
+/*
+ * Below `sm` (phones, touch) sm and md buttons are at least 44px tall
+ * (#626), like the register's and dialogs' controls (#89/#107).
+ */
 const sizes: Record<ButtonSize, string> = {
-    sm: 'text-xs px-3 py-1.5',
-    md: 'text-sm px-4 py-2.5',
+    sm: 'text-xs px-3 py-1.5 max-sm:min-h-11',
+    md: 'text-sm px-4 py-2.5 max-sm:min-h-11',
     lg: 'text-base px-5 py-3.5',
 };
 

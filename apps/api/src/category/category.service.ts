@@ -70,7 +70,7 @@ export class CategoryService implements OnModuleInit {
                         },
                         $inc: { assignmentVersion: 1 },
                     },
-                    { new: true, runValidators: true, session },
+                    { returnDocument: 'after', runValidators: true, session },
                 )
                 .lean<CategoryDoc>();
             if (!row)

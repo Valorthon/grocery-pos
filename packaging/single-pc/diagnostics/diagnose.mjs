@@ -41,6 +41,7 @@ import {
     FIREWALL_RULE,
     MIN_FREE,
 } from '../installer/plan.mjs';
+import { inspectRoot, recordPath } from '../installer/root-ca.mjs';
 import {
     DB_USERS,
     HEALTH,
@@ -89,6 +90,7 @@ export const CHECK_IDS = Object.freeze([
     'database',
     'api',
     'proxy',
+    'caCertificate',
     'lanProxy',
     'lanNetwork',
     'timeServer',
@@ -100,7 +102,7 @@ export const CHECK_IDS = Object.freeze([
 ]);
 /** The recovery guide inside a release (bundle.mjs ships it). */
 export function guidePath(release) {
-    return join(release, 'help', 'RECOVERY.md');
+    return join(release, 'help', 'RECOVERY.html');
 }
 const DAY_MS = 24 * 3600 * 1000;
 
@@ -152,7 +154,7 @@ export function redact(text) {
 
 // ------------------------------------------------------------ guidance
 
-/** Plain recovery steps per finding; RECOVERY.md has the long form. */
+/** Plain recovery steps per finding; the help page RECOVERY.html has the long form. */
 export const GUIDANCE = Object.freeze({
     notInstalled: [
         'This PC has no complete Grocery POS installation record. Ask your vendor to run the installer (repair).',
@@ -160,51 +162,51 @@ export const GUIDANCE = Object.freeze({
     serviceStopped: [
         'Restart the PC; the services start on their own.',
         'If it stays stopped, open Services (services.msc), right-click the service and choose Start.',
-        'Still stopped: see RECOVERY.md "The database or API does not start" and contact your vendor.',
+        'Still stopped: see the help: What to do when something goes wrong › "The database or API does not start" and contact your vendor.',
     ],
     serviceMissing: [
         'A Grocery POS service is not installed. Ask your vendor to run the installer in repair mode.',
     ],
     // #489: added to a database that does not answer when AVX is absent or unknown.
     noAvx: [
-        'The processor may not support AVX, which the database needs. If this PC is old, see RECOVERY.md "The database or API does not start" and contact your vendor.',
+        'The processor may not support AVX, which the database needs. If this PC is old, see the help: What to do when something goes wrong › "The database or API does not start" and contact your vendor.',
     ],
     portClosed: [
         'The service is not answering on its port. Wait 5 minutes after a restart (the database may be recovering), then run this check again.',
-        'If it persists, restart the PC. See RECOVERY.md "The database or API does not start".',
+        'If it persists, restart the PC. See the help: What to do when something goes wrong › "The database or API does not start".',
     ],
     exposed: [
         'A Grocery POS port is reachable from the network. Unplug the network cable or turn off Wi-Fi and contact your vendor at once; do not keep selling until it is fixed.',
     ],
     databaseNotPrimary: [
         'The database is starting or recovering (for example after a power cut). Wait 5 minutes and run this check again.',
-        'Do not delete anything in the database folder. If it does not recover, see RECOVERY.md "Interrupted shutdown or power loss".',
+        'Do not delete anything in the database folder. If it does not recover, see the help: What to do when something goes wrong › "Interrupted shutdown or power loss".',
     ],
     apiNotReady: [
         'The application is running but cannot use the database. Check the database result above first.',
-        'Restart the PC. If it persists, see RECOVERY.md "The database or API does not start".',
+        'Restart the PC. If it persists, see the help: What to do when something goes wrong › "The database or API does not start".',
     ],
     apiUnhealthy: [
         'The application reports low memory or low disk space. Check the disk result below, then restart the PC.',
     ],
     proxy: [
         'The browser address https://localhost:1443 is not working. Restart the PC.',
-        'If Chrome shows a certificate warning, see RECOVERY.md "Certificate or address problems"; never click through the warning.',
+        'If Chrome shows a certificate warning, see the help: What to do when something goes wrong › "Certificate or address problems"; never click through the warning.',
     ],
     lanProxy: [
         'LAN terminals cannot connect; this PC keeps working at https://localhost:1443.',
         'Check the network cable or Wi-Fi and that the router is on: this PC must have its fixed LAN address back. The LAN service retries by itself.',
-        'Still down after the network is back: restart the PC. See RECOVERY.md "LAN terminals cannot connect".',
+        'Still down after the network is back: restart the PC. See the help: What to do when something goes wrong › "LAN terminals cannot connect".',
     ],
     // #529: the LAN service itself is stopped (the network may be fine).
     lanServiceStopped: [
         'LAN terminals cannot connect; this PC keeps working at https://localhost:1443.',
         'Start the LAN service: open Services (services.msc), right-click GroceryPOS-ProxyLan and choose Start, or restart the PC.',
-        'If it stays stopped or is not installed, ask your vendor to run the installer in repair mode. See RECOVERY.md "LAN terminals cannot connect".',
+        'If it stays stopped or is not installed, ask your vendor to run the installer in repair mode. See the help: What to do when something goes wrong › "LAN terminals cannot connect".',
     ],
     lanAddressGone: [
         "This PC no longer has its fixed LAN address, so terminals cannot reach it. Check the cable or Wi-Fi, then check the router's address reservation (or the PC's static IP) still gives this PC the same address.",
-        'If the address had to change, every terminal must be joined again. See RECOVERY.md "LAN address changed".',
+        'If the address had to change, every terminal must be joined again. See the help: What to do when something goes wrong › "LAN address changed".',
     ],
     lanPublic: [
         "The network is set to Public, where the terminals' firewall rule does not apply. In Windows Settings > Network & internet, open this network and choose Private.",
@@ -213,48 +215,60 @@ export const GUIDANCE = Object.freeze({
         'The firewall rule for LAN terminals is missing or turned off. Ask your vendor to run the installer in repair mode.',
     ],
     lanCertificate: [
-        'The LAN address\'s certificate does not match. Restart the PC; if it persists, ask your vendor to run the installer in repair mode. See RECOVERY.md "LAN terminals cannot connect".',
+        'The LAN address\'s certificate does not match. Restart the PC; if it persists, ask your vendor to run the installer in repair mode. See the help: What to do when something goes wrong › "LAN terminals cannot connect".',
     ],
     timeServer: [
         "LAN terminals take their time from this PC, but its time service is off, so the terminals' clocks will drift and offline cash sales may be refused.",
-        'Restart the PC. If this stays, ask your vendor to run the installer in repair mode. See RECOVERY.md "Terminal clocks".',
+        'Restart the PC. If this stays, ask your vendor to run the installer in repair mode. See the help: What to do when something goes wrong › "Terminal clocks".',
     ],
     lanProxyMissing: [
         'LAN terminals are configured but their service is not installed. Ask your vendor to run the installer in repair mode.',
+    ],
+    // #605: the local root is not the name-constrained one.
+    caRootBad: [
+        'The local security certificate is missing, expired or not limited to this shop: LAN terminals are exposed or cannot connect. Run "Renew local certificate" from the Start menu (no shift open); if it fails, ask your vendor to run the installer in repair mode.',
+        'Then make a new terminal package and rejoin every terminal right away. See the help: What to do when something goes wrong › "Local certificate authority".',
+    ],
+    caRootExpiring: [
+        'Before that date, run "Renew local certificate" from the Start menu (no shift open): it makes a new local certificate.',
+        'Then make a new terminal package and rejoin every terminal right away. See the help: What to do when something goes wrong › "Local certificate authority".',
+    ],
+    caOldRootTrusted: [
+        'A replaced local certificate is still trusted on this PC. Run "Renew local certificate" from the Start menu (it removes it; terminals then rejoin), or ask your vendor to run the installer in repair mode. See the help: What to do when something goes wrong › "Local certificate authority".',
     ],
     certificate: [
         'The local security certificate is missing or expiring. Ask your vendor to run the installer in repair mode (it renews the local certificate and trusts it again).',
     ],
     diskFull: [
         'The disk is almost full. Delete personal files you no longer need (Downloads, videos) or empty the Recycle Bin.',
-        'Never delete files in the Grocery POS data folder. See RECOVERY.md "Disk full".',
+        'Never delete files in the Grocery POS data folder. See the help: What to do when something goes wrong › "Disk full".',
     ],
     diskLow: [
-        'Free space is getting low. Remove unneeded personal files soon. See RECOVERY.md "Disk full".',
+        'Free space is getting low. Remove unneeded personal files soon. See the help: What to do when something goes wrong › "Disk full".',
     ],
     backupFailed: [
         'The last backup failed. Make sure the PC is on at 22:00 (or it runs at the next start), then run "Back up to USB drive" or wait for tonight\'s backup.',
-        'See RECOVERY.md "Backup failed" for the reason code shown.',
+        'See the help: What to do when something goes wrong › "Backup failed" for the reason code shown.',
     ],
     backupOverdue: [
-        'No verified backup in the last 36 hours. Leave the PC on overnight, or ask your vendor to run a manual backup. See RECOVERY.md "Backup failed".',
+        'No verified backup in the last 36 hours. Leave the PC on overnight, or ask your vendor to run a manual backup. See the help: What to do when something goes wrong › "Backup failed".',
     ],
     exportDue: [
-        'Copy a backup to your USB drive: double-click "Back up to USB drive" on the desktop. See RECOVERY.md "USB drive not available".',
+        'Copy a backup to your USB drive: double-click "Back up to USB drive" on the desktop. See the help: What to do when something goes wrong › "USB drive not available".',
     ],
     backupStatusUnreadable: [
         'The backup status file is unreadable. Run a backup (the tool keeps the damaged file aside) or contact your vendor.',
     ],
     clockSync: [
         "Windows is not keeping this PC's clock in sync (Set time automatically is off or the time service is disabled), so it can drift (on a dual-boot PC by hours), which puts sales on the wrong day and may refuse offline cash sales.",
-        'Turn on Set time automatically in Windows Settings > Time & language > Date & time, then press Sync now. See RECOVERY.md "Clock sync".',
+        'Turn on Set time automatically in Windows Settings > Time & language > Date & time, then press Sync now. See the help: What to do when something goes wrong › "Clock sync".',
     ],
     clock: [
         'The PC clock is behind the last recorded activity. Fix the date and time in Windows Settings > Time & language, then restart the PC.',
         'Wrong clocks put sales on the wrong day; do not sell until it is fixed.',
     ],
     logs: [
-        'The database log is large. Ask your vendor to run `diagnose.mjs rotate-logs`, or see RECOVERY.md "Disk full".',
+        'The database log is large. Ask your vendor to run `diagnose.mjs rotate-logs`, or see the help: What to do when something goes wrong › "Disk full".',
     ],
 });
 
@@ -307,19 +321,25 @@ function isLoopback(address) {
     return a === '::1' || a.startsWith('127.');
 }
 
+/** The installer's record, and whether reading it was refused (not
+ *  elevated) rather than missing or corrupt (#456, #646). */
+async function readInstallerRecord(ctx, paths) {
+    try {
+        return {
+            state: JSON.parse(
+                await ctx.readText(join(paths.dirs.state, 'installer.json')),
+            ),
+            denied: false,
+        };
+    } catch (error) {
+        return { state: undefined, denied: isAccessDenied(error) };
+    }
+}
+
 // ------------------------------------------------------------ checks
 
 export async function checkVersions(ctx, paths, release) {
-    let state;
-    let denied = false;
-    try {
-        state = JSON.parse(
-            await ctx.readText(join(paths.dirs.state, 'installer.json')),
-        );
-    } catch (error) {
-        denied = isAccessDenied(error);
-        state = undefined;
-    }
+    const { state, denied } = await readInstallerRecord(ctx, paths);
     const releaseDir = release ?? state?.release;
     const info = releaseDir
         ? await readJson(ctx, join(releaseDir, 'VERSION.json'))
@@ -804,7 +824,19 @@ export async function checkLanNetwork(ctx, paths) {
     );
 }
 
-export async function checkDatabase(ctx, apiDir) {
+export async function checkDatabase(ctx, apiDir, { recordDenied } = {}) {
+    // #646: without the installation record (not elevated) there is no
+    // release to ask with; that is unverified, never a database failure.
+    if (!apiDir && recordDenied) {
+        return adminUnverified(
+            result(
+                'database',
+                'Database',
+                'unknown',
+                `The installation record could not be read: ${UNVERIFIED_ADMIN}.`,
+            ),
+        );
+    }
     const hello = await ctx.mongoHello(apiDir);
     if (hello.error) {
         // #489: an old CPU without AVX cannot run the database at all.
@@ -963,6 +995,99 @@ export async function checkProxy(ctx, paths, now) {
         'Browser address (https://localhost:1443)',
         'ok',
         'The secure local address works with its trusted local certificate.',
+        { details },
+    );
+}
+
+/**
+ * #605: the proxies' root (root.crt only, never the key or secrets\) is
+ * ours: a CA with exactly the expected critical name constraints, not
+ * expired or near expiry, and no replaced root still trusted here.
+ */
+export async function checkCaCertificate(ctx, paths, now) {
+    const title = 'Local certificate authority';
+    let pem;
+    try {
+        pem = await ctx.readText(caddyRootCertificate(paths));
+    } catch (error) {
+        if (isAccessDenied(error))
+            return adminUnverified(
+                result(
+                    'caCertificate',
+                    title,
+                    'unknown',
+                    `The local root certificate could not be read (${UNVERIFIED_ADMIN}).`,
+                ),
+            );
+        if (error?.code !== 'ENOENT')
+            return result(
+                'caCertificate',
+                title,
+                'unknown',
+                'The local root certificate could not be read.',
+            );
+        pem = null;
+    }
+    const found = inspectRoot(pem, now);
+    const details = {
+        status: found.status,
+        thumbprint: found.thumbprint ?? null,
+        notAfter: found.notAfter ?? null,
+    };
+    if (found.status === 'unreadable')
+        return result(
+            'caCertificate',
+            title,
+            'unknown',
+            'The local root certificate could not be read.',
+            { details },
+        );
+    const failures = {
+        missing: 'The local root certificate is missing.',
+        expired: `The local root certificate expired on ${details.notAfter?.slice(0, 10)}.`,
+        'not-ca': 'The local root file is not a CA certificate.',
+        unconstrained:
+            'The local root certificate is not limited to this shop (no name constraints): terminals are exposed or cannot connect. Run Repair.',
+        'other-constraints':
+            'The local root certificate has other name constraints than expected: terminals are exposed or cannot connect. Run Repair.',
+    };
+    if (failures[found.status])
+        return result('caCertificate', title, 'fail', failures[found.status], {
+            details,
+            steps: GUIDANCE.caRootBad,
+        });
+    if (found.status === 'expiring')
+        return result(
+            'caCertificate',
+            title,
+            'warn',
+            `The local root certificate expires on ${details.notAfter.slice(0, 10)} (in ${found.daysLeft} days).`,
+            { details, steps: GUIDANCE.caRootExpiring },
+        );
+    const record = await readJson(ctx, recordPath(paths));
+    const replaced = (Array.isArray(record?.replaced) ? record.replaced : [])
+        .map((r) => r?.thumbprint)
+        .filter((t) => /^[0-9A-F]{40}$/.test(t ?? ''));
+    const stillTrusted = [];
+    for (const thumbprint of replaced)
+        if ((await ctx.rootStoreHas?.(thumbprint)) === true)
+            stillTrusted.push(thumbprint);
+    if (stillTrusted.length)
+        return result(
+            'caCertificate',
+            title,
+            'warn',
+            `A replaced local root certificate is still trusted on this PC (${stillTrusted.join(', ')}).`,
+            {
+                details: { ...details, oldRootsTrusted: stillTrusted },
+                steps: GUIDANCE.caOldRootTrusted,
+            },
+        );
+    return result(
+        'caCertificate',
+        title,
+        'ok',
+        `The local root certificate is limited to this shop and valid until ${details.notAfter.slice(0, 10)}.`,
         { details },
     );
 }
@@ -1348,7 +1473,10 @@ export async function diagnose(options, ctx = realContext()) {
     }
     const paths = layout(resolve(options.dataRoot));
     const now = ctx.now();
-    const state = await readJson(ctx, join(paths.dirs.state, 'installer.json'));
+    const { state, denied: recordDenied } = await readInstallerRecord(
+        ctx,
+        paths,
+    );
     const release = options.release ?? state?.release;
     const apiDir = options.api ?? (release ? join(release, 'api') : undefined);
     const programDir = release ? dirname(dirname(release)) : undefined;
@@ -1356,9 +1484,10 @@ export async function diagnose(options, ctx = realContext()) {
         await checkVersions(ctx, paths, options.release),
         await checkServices(ctx, paths),
         await checkPorts(ctx, paths),
-        await checkDatabase(ctx, apiDir),
+        await checkDatabase(ctx, apiDir, { recordDenied }),
         await checkApi(ctx),
         await checkProxy(ctx, paths, now),
+        await checkCaCertificate(ctx, paths, now),
         await checkLanProxy(ctx, paths),
         await checkLanNetwork(ctx, paths),
         await checkTimeServer(ctx, paths),
@@ -1782,6 +1911,22 @@ export function realContext() {
             return parseFirewallProbe(code, stdout);
         },
         tlsHandshake,
+        async rootStoreHas(thumbprint) {
+            if (!windows) return null;
+            // Read-only: the machine Root store by thumbprint.
+            const { code, stdout } = await execCapture('powershell.exe', [
+                '-NoProfile',
+                '-NonInteractive',
+                '-Command',
+                `if (Test-Path -LiteralPath 'Cert:\\LocalMachine\\Root\\${thumbprint}') { 'yes' } else { 'no' }`,
+            ]);
+            if (code !== 0) return null;
+            return stdout.trim() === 'yes'
+                ? true
+                : stdout.trim() === 'no'
+                  ? false
+                  : null;
+        },
         async avx() {
             if (!windows) return null;
             return parseAvxProbe(

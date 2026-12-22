@@ -53,6 +53,14 @@
                 </template>
                 <template #cell-action="{ item }">
                     {{ AUDIT_ACTION_LABELS[item.action] ?? item.action }}
+                    <!-- Phones (#627): the hidden columns on a second line. -->
+                    <span
+                        class="block text-xs text-muted sm:hidden"
+                        data-testid="row-meta"
+                        >{{ item.actor?.name ?? 'Unauthenticated' }} ·
+                        {{ formatStoreDateTime(item.createdAt) }} ·
+                        {{ targetText(item.target) }}</span
+                    >
                 </template>
                 <template #cell-target="{ item }">
                     {{ targetText(item.target) }}
@@ -308,10 +316,15 @@ const actionOptions = Object.values(AuditAction).map((value) => ({
     label: AUDIT_ACTION_LABELS[value],
 }));
 const headers: TableHeader[] = [
-    { key: 'when', title: 'When' },
-    { key: 'actor', title: 'Actor' },
+    { key: 'when', title: 'When', hideBelow: 'sm' },
+    { key: 'actor', title: 'Actor', hideBelow: 'sm' },
     { key: 'action', title: 'Action', help: AUDIT_HELP.action },
-    { key: 'target', title: 'Target', help: AUDIT_HELP.target },
+    {
+        key: 'target',
+        title: 'Target',
+        help: AUDIT_HELP.target,
+        hideBelow: 'sm',
+    },
 ];
 const tableRows = computed(() =>
     rows.value.map((row) => ({ ...row, id: row._id })),

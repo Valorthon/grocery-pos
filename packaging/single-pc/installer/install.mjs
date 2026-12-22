@@ -40,7 +40,12 @@ import {
     boundedWait,
     parseAvxProbe,
 } from '../proof/policy.mjs';
-import { acquireLock, provision, releaseLock } from '../runtime/provision.mjs';
+import {
+    acquireLock,
+    provision,
+    releaseLock,
+    removeLockLeftovers,
+} from '../runtime/provision.mjs';
 import {
     APP_DATABASE,
     LAN_SERVICE,
@@ -88,7 +93,6 @@ import {
     helpShortcutSpec,
     installerLogName,
     resumeCommand,
-    ownerGuideShortcutSpec,
     allShortcuts,
     serviceSteps,
     backupShortcutSpec,
@@ -97,8 +101,15 @@ import {
     stopOrder,
     trustSteps,
     uninstallSteps,
+    untrustReplacedSteps,
+    renewCaShortcutSpec,
     untrustSteps,
 } from './plan.mjs';
+import {
+    REJOIN_NOTICE,
+    ensureConstrainedRoot,
+    replacedThumbprints,
+} from './root-ca.mjs';
 
 export const EXIT = { OK: 0, FAILED: 1, USAGE: 2, REFUSED: 3 };
 export const MODES = Object.freeze([
@@ -413,6 +424,15 @@ function handoverNote(username) {
     ].join('\r\n');
 }
 
+/** What install/repair print after the LAN address changed (#621), with
+ *  the certificate authority replaced in the same run too, as one notice. */
+export function lanChangedNotice(origin, { caReplaced = false } = {}) {
+    const what = caReplaced
+        ? `The local certificate authority was replaced and the LAN address changed to ${origin}.`
+        : `The LAN address changed to ${origin}.`;
+    return `${what} Rejoin every terminal: make a new terminal package ("Make terminal package"), copy it over the old package folder on each terminal and double-click "Rejoin Grocery POS" there now ("Join Grocery POS.cmd" in the new package if it has no such shortcut); until then they cannot connect.`;
+}
+
 // ------------------------------------------------------------ modes
 
 async function installOrRepair(options, ctx, log) {
@@ -433,12 +453,20 @@ async function installOrRepair(options, ctx, log) {
             ? await readStoredLanIp(layout(loc.dataRoot))
             : null;
     const lanIp = options.lanIp !== undefined ? options.lanIp : storedLanIp;
+    // #621: a change an earlier run started but did not finish (its new IP
+    // may already be stored) still counts as a change from the old IP.
+    const pending =
+        dataState === 'ours'
+            ? (await readState(layout(loc.dataRoot)))?.lanIpChange
+            : undefined;
+    const changeFrom = pending ? pending.from : storedLanIp;
+    const lanIpChanged = lanIp !== storedLanIp || lanIp !== changeFrom;
     const facts = await ctx.facts({ loc, bundle, dataState, lanIp });
     const { refusals, warnings } = evaluatePreflight(
         {
             ...facts,
             lanIp,
-            lanIpChanged: lanIp !== storedLanIp,
+            lanIpChanged,
             dataRoot: dataState,
             releaseBytes: bundle.releaseBytes,
         },
@@ -486,7 +514,7 @@ async function installOrRepair(options, ctx, log) {
         // once the proxy and API are stopped (mongod still up), so no shift
         // can open in between. Install over an existing data root cannot
         // check (its database is not running): it refuses the change.
-        if (lanIp !== storedLanIp && dataState === 'ours') {
+        if (lanIpChanged && dataState === 'ours') {
             if (options.mode !== 'repair')
                 throw new RefusedError(
                     `This installation is set up for LAN IP ${storedLanIp ?? 'none'}. Install with that setting (omit -LanIp), then change it with -Mode repair -LanIp, which first checks that no shift is open and no offline lease is active.`,
@@ -533,7 +561,15 @@ async function installOrRepair(options, ctx, log) {
         const release = await placeRelease(bundle, loc.releasesDir, log);
         const bin = releaseLayout(release, { windows: ctx.windows });
         const stages = {};
-        let extra = {};
+        // Recorded before anything writes the new IP, cleared on completion.
+        let extra = lanIpChanged ? { lanIpChange: { from: changeFrom } } : {};
+        const lanNotice =
+            changeFrom && lanIp && lanIp !== changeFrom
+                ? (caReplaced) =>
+                      lanChangedNotice(lanOrigin(lanIp), { caReplaced })
+                : null;
+        if (lanIpChanged && dataState === 'ours')
+            await writeState(paths, { ...previous, ...extra });
         const done = async (stage, more) => {
             stages[stage] = new Date().toISOString();
             if (more) extra = { ...extra, ...more };
@@ -573,6 +609,23 @@ async function installOrRepair(options, ctx, log) {
         if (!bundle.installed) await writeReleaseRecord(paths, bundle);
         await done('release');
         await done('provision');
+
+        // The proxies' name-constrained root (#605), before Caddy starts:
+        // Caddy refuses to start without it and never makes its own. A
+        // missing, unconstrained (pre-#605, or seeded by a restore),
+        // differently constrained, expired or expiring root is replaced;
+        // the old one's thumbprint is recorded first.
+        log('ca: name-constrained local certificate authority');
+        const ca = await (ctx.rootCa ?? ensureConstrainedRoot)(paths, {
+            apiDir: bin.api,
+            log: (l) => log(`  ${l}`),
+        });
+        if (ca.oldThumbprint) {
+            const notice = lanNotice ? lanNotice(true) : REJOIN_NOTICE;
+            warnings.push(notice);
+            log(`warning: ${notice}`);
+        }
+        await done('ca');
 
         log('services: registering MongoDB, API and proxy');
         // From here a failed install resumes with repair (#412): the
@@ -638,6 +691,11 @@ async function installOrRepair(options, ctx, log) {
         log('trust: local certificate authority for Chrome');
         await ctx.waitFile(caddyRootCertificate(paths));
         await runSteps(trustSteps(paths), ctx);
+        // Replaced roots leave the Root store (#605), by thumbprint only.
+        await runSteps(
+            untrustReplacedSteps(await replacedThumbprints(paths)),
+            ctx,
+        );
         await ctx.waitReady(SERVICES.proxy, paths, { trusted: true });
         await done('trust');
 
@@ -741,11 +799,14 @@ async function installOrRepair(options, ctx, log) {
             loc.terminalPackageShortcuts,
             terminalPackageShortcutSpec(paths, release),
         );
-        await ctx.createShortcuts(loc.helpShortcuts, helpShortcutSpec(release));
         await ctx.createShortcuts(
-            loc.ownerGuideShortcuts,
-            ownerGuideShortcutSpec(release),
+            loc.renewCaShortcuts,
+            renewCaShortcutSpec(paths, release),
         );
+        await ctx.createShortcuts(loc.helpShortcuts, helpShortcutSpec(release));
+        // The owner guide shortcut of older releases (#614).
+        for (const path of loc.obsoleteShortcuts)
+            await rm(path, { force: true });
         await done('shortcut');
 
         // Disk use stays bounded: keep this release and the newest other.
@@ -765,7 +826,14 @@ async function installOrRepair(options, ctx, log) {
             log(`release: removed old ${name}`);
         }
 
-        const state = await readState(paths);
+        // #621: a changed LAN origin strands the terminals like a new root.
+        if (lanNotice && !ca.oldThumbprint) {
+            const notice = lanNotice(false);
+            warnings.push(notice);
+            log(`warning: ${notice}`);
+        }
+
+        const { lanIpChange: _done, ...state } = await readState(paths);
         await writeState(paths, { ...state, complete: true });
         return {
             mode: options.mode,
@@ -831,6 +899,8 @@ async function uninstall(options, ctx, log) {
             kept,
         };
     } finally {
+        // A crashed run's lock files would keep the folder (#679).
+        await removeLockLeftovers(loc.lock).catch(() => {});
         await releaseLock(loc.lock, token);
         await rmdir(loc.programDir).catch(() => {});
     }
@@ -1143,10 +1213,15 @@ export function windowsContext(env = process.env, out) {
             };
         },
         // Open shifts and active offline leases block a LAN IP change (#396).
-        async lanChangeBlockers(paths, release) {
+        // Also before renewing the local root (#607), with its own wording.
+        async lanChangeBlockers(
+            paths,
+            release,
+            unchanged = 'The LAN IP was not changed.',
+        ) {
             if (!release)
                 throw new RefusedError(
-                    'The installed release is unknown, so open shifts and offline leases cannot be checked; the LAN IP was not changed.',
+                    `The installed release is unknown, so open shifts and offline leases cannot be checked. ${unchanged}`,
                 );
             let root;
             try {
@@ -1166,7 +1241,7 @@ export function windowsContext(env = process.env, out) {
             } catch (error) {
                 if (error?.name === 'RefusedError') throw error;
                 throw new RefusedError(
-                    'The database is not running, so open shifts and offline leases cannot be checked; start Grocery POS and retry. The LAN IP was not changed.',
+                    `The database is not running, so open shifts and offline leases cannot be checked; start Grocery POS and retry. ${unchanged}`,
                 );
             } finally {
                 await root?.close().catch(() => {});

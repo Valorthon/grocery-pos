@@ -40,6 +40,7 @@
             v-model="open"
             :title="editing ? 'Edit supplier' : 'Add supplier'"
             :closable="!saving"
+            scrollable
         >
             <div class="space-y-3">
                 <BaseInput
@@ -121,9 +122,9 @@ const { request, confirm, answer } = useConfirm();
 const router = useRouter();
 const headers: TableHeader[] = [
     { key: 'name', title: 'Supplier', rowHeader: true },
-    { key: 'contactPerson', title: 'Contact person' },
-    { key: 'phone', title: 'Phone' },
-    { key: 'email', title: 'Email' },
+    { key: 'contactPerson', title: 'Contact person', hideBelow: 'md' },
+    { key: 'phone', title: 'Phone', hideBelow: 'sm' },
+    { key: 'email', title: 'Email', hideBelow: 'lg' },
     { key: 'status', title: 'Status', help: SUPPLIER_HELP.status },
     { key: 'actions', title: 'Actions', align: 'right' },
 ];
@@ -201,8 +202,8 @@ async function remove(row: SupplierView) {
     if (
         saving.value ||
         !(await confirm({
-            title: 'Delete unused supplier?',
-            message: 'Suppliers with receipt history must be archived instead.',
+            title: 'Delete supplier?',
+            message: `Delete ${row.name}? Suppliers with receipt or purchase-order history must be archived instead.`,
             confirmLabel: 'Delete',
             danger: true,
         }))
@@ -211,6 +212,7 @@ async function remove(row: SupplierView) {
     saving.value = true;
     try {
         await api.delete(`/suppliers/${row._id}`);
+        useUIStore().queueMessage(Color.SUCCESS, 'Supplier deleted');
         await refresh();
     } catch (cause) {
         useUIStore().queueMessage(Color.ERROR, apiErrorText(cause));

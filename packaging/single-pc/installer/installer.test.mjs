@@ -2,7 +2,8 @@
 // Windows execution (services, ACLs, Task Scheduler, certutil, shortcuts)
 // is not exercised here; the orchestration runs against a recording
 // context. See README.md "Verification".
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import {
     mkdir,
@@ -18,6 +19,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { LAN_SERVICE, SERVICES, layout } from '../runtime/layout.mjs';
+import {
+    ensureConstrainedRoot,
+    inspectRoot,
+    loadX509,
+    readRecord,
+} from './root-ca.mjs';
+
+const X509 = loadX509(new URL('../../../apps/api', import.meta.url).pathname);
 import {
     MANIFEST,
     REQUIRED_RELEASE_FILES,
@@ -55,12 +64,13 @@ import {
     TASKS,
     aclSteps,
     backupShortcutSpec,
+    SHORTCUT_ICONS,
     addMinutes,
     allShortcuts,
     checkShortcutSpec,
     terminalPackageShortcutSpec,
+    renewCaShortcutSpec,
     helpShortcutSpec,
-    ownerGuideShortcutSpec,
     logRotationTaskXml,
     releasesToPrune,
     backupTaskXml,
@@ -290,6 +300,9 @@ async function fakeApp(release) {
     const files = {
         'api/package.json': '{"name":"grocery-pos-api","version":"0.0.1"}',
         'api/dist/main.js': '',
+        // #605: the root CA generator the tools load.
+        'api/node_modules/@peculiar/x509/package.json': '{}',
+        'api/node_modules/reflect-metadata/package.json': '{}',
         'api/dist/bootstrap/initial-admin.cli.js': '',
         'client/index.html': '<!doctype html>',
         'client/favicon.ico': '',
@@ -753,6 +766,8 @@ function recordingContext(dir, { failProvisionOnce = false } = {}) {
             log.push(['ready', name]);
         },
         async waitFile() {},
+        rootCa: (paths, options) =>
+            ensureConstrainedRoot(paths, { ...options, x509: X509 }),
         async createShortcuts(targets) {
             for (const path of targets) {
                 await mkdir(join(path, '..'), { recursive: true });
@@ -835,7 +850,10 @@ test('install, repair, uninstall and reinstall keep data, secrets and the releas
     );
     assert.equal(state.complete, true);
     assert.equal(state.adminUsername, 'owner');
-    for (const path of allShortcuts(where)) assert.ok(await stat(path));
+    for (const path of allShortcuts(where))
+        if (where.obsoleteShortcuts.includes(path))
+            assert.equal(existsSync(path), false, path);
+        else assert.ok(await stat(path));
     assert.equal(await classifyDataRoot(where.dataRoot), 'ours');
 
     // Install again is refused (services exist); repair stops in reverse
@@ -848,7 +866,11 @@ test('install, repair, uninstall and reinstall keep data, secrets and the releas
         /use repair/,
     );
     ctx.log.length = 0;
+    // An older release's owner guide shortcut is deleted by repair (#614);
+    // upgrade's switch runs the same repair.
+    await writeFile(where.obsoleteShortcuts[0], 'lnk');
     await runInstaller({ mode: 'repair', ...pinned }, ctx);
+    assert.equal(existsSync(where.obsoleteShortcuts[0]), false);
     assert.deepEqual(
         ctx.log.filter((e) => e[0] === 'stop').map((e) => e[1]),
         [SERVICES.proxy, SERVICES.api, SERVICES.mongo],
@@ -1154,9 +1176,12 @@ test('the LAN IP is stored, kept by repair and changed only without open shifts 
         ),
     );
 
+    assert.ok(!result.warnings.some((w) => /LAN address changed/.test(w)));
+
     // Repair without --lan-ip keeps it and checks nothing.
     ctx.log.length = 0;
-    await runInstaller({ mode: 'repair', ...pinned }, ctx);
+    const same = await runInstaller({ mode: 'repair', ...pinned }, ctx);
+    assert.ok(!same.warnings.some((w) => /Rejoin every terminal/.test(w)));
     assert.equal(ctx.factsLanIp, '192.168.1.10');
     assert.ok(
         ctx.log.some(
@@ -1212,7 +1237,7 @@ test('the LAN IP is stored, kept by repair and changed only without open shifts 
     ctx.lanFacts = { lanIpPresent: false };
     await assert.rejects(
         runInstaller({ mode: 'repair', ...pinned, lanIp: '192.168.1.20' }, ctx),
-        /not an address of this PC\. /,
+        /not an address of this PC\. .*choose another with -LanIp\./,
     );
     // The kept IP missing (router off) does not block a repair; the LAN
     // service is still registered and started, without waiting for it.
@@ -1242,16 +1267,68 @@ test('the LAN IP is stored, kept by repair and changed only without open shifts 
     ctx.lanFacts = { lanIpPresent: true };
     ctx.blockers = { openShifts: 0, activeLeases: 0 };
     ctx.log.length = 0;
-    await runInstaller(
+    const changed = await runInstaller(
         { mode: 'repair', ...pinned, lanIp: '192.168.1.20' },
         ctx,
     );
     assert.equal((await state()).lanIp, '192.168.1.20');
+    // #621: the operator is told to rejoin every terminal.
+    const rejoin = changed.warnings.filter((w) =>
+        /LAN address changed to https:\/\/192\.168\.1\.20:1443\. Rejoin every terminal: make a new terminal package \("Make terminal package"\), copy it over the old package folder on each terminal and double-click "Rejoin Grocery POS"/.test(
+            w,
+        ),
+    );
+    assert.equal(rejoin.length, 1);
+    assert.match(rejoin[0], /copy it over the old package folder/);
+    assert.equal((await state()).lanIpChange, undefined);
+
+    // A change whose run fails after the new IP is stored: the resumed
+    // repair (no -LanIp) still checks shifts and leases and still says
+    // rejoin; a CA replaced in that run makes it one combined notice.
+    const realRootCa = ctx.rootCa;
+    ctx.rootCa = async () => {
+        throw new Error('disk full');
+    };
+    await assert.rejects(
+        runInstaller({ mode: 'repair', ...pinned, lanIp: '192.168.1.30' }, ctx),
+        /disk full/,
+    );
+    assert.equal((await state()).lanIp, '192.168.1.30');
+    assert.deepEqual((await state()).lanIpChange, { from: '192.168.1.20' });
+    ctx.rootCa = realRootCa;
+    ctx.blockers = { openShifts: 1, activeLeases: 0 };
+    await assert.rejects(
+        runInstaller({ mode: 'repair', ...pinned }, ctx),
+        /The LAN IP cannot change now: 1 shift/,
+    );
+    ctx.blockers = { openShifts: 0, activeLeases: 0 };
+    ctx.rootCa = async (paths, options) => ({
+        ...(await realRootCa(paths, options)),
+        oldThumbprint: 'AB',
+    });
+    const resumed = await runInstaller({ mode: 'repair', ...pinned }, ctx);
+    ctx.rootCa = realRootCa;
+    const rejoins = resumed.warnings.filter((w) =>
+        /Rejoin every terminal/.test(w),
+    );
+    assert.equal(rejoins.length, 1);
+    assert.match(
+        rejoins[0],
+        /certificate authority was replaced and the LAN address changed to https:\/\/192\.168\.1\.30:1443/,
+    );
+    assert.equal((await state()).lanIpChange, undefined);
+    // Finished: the next plain repair says nothing.
+    const after = await runInstaller({ mode: 'repair', ...pinned }, ctx);
+    assert.ok(!after.warnings.some((w) => /Rejoin every terminal/.test(w)));
     assert.ok(netsh().some((l) => l.includes('localip=192.168.1.20')));
 
     // `none` turns LAN terminals off: the LAN service and rule are removed.
     ctx.log.length = 0;
-    await runInstaller({ mode: 'repair', ...pinned, lanIp: null }, ctx);
+    const off = await runInstaller(
+        { mode: 'repair', ...pinned, lanIp: null },
+        ctx,
+    );
+    assert.ok(!off.warnings.some((w) => /LAN address changed/.test(w)));
     assert.ok(!ctx.services.has(LAN_SERVICE));
     for (const ext of ['exe', 'xml'])
         assert.ok(
@@ -1422,6 +1499,7 @@ test('the PowerShell scripts are strict, offline and never run downloaded code',
         'BackupToUsb.ps1',
         'CheckHealth.ps1',
         'MakeTerminalPackage.ps1',
+        'RenewCertificate.ps1',
         'JoinTerminal.ps1',
     ]) {
         const text = await readFile(new URL(name, here), 'utf8');
@@ -1482,6 +1560,34 @@ test('the PowerShell scripts are strict, offline and never run downloaded code',
     assert.match(install, /\$env:ProgramFiles .Valorthon\\GroceryPOS./);
     assert.match(install, /installer-run-/);
     assert.match(install, /unlisted file/);
+    // #622: the run folder goes in the finally (retried, read-only cleared,
+    // rd fallback) and stale ones from earlier runs go too, before the
+    // uninstall's empty-folder removal.
+    const fin = install.slice(install.indexOf('} finally {'));
+    assert.match(
+        fin,
+        /^\} finally \{\s+(#.*\s+)*Remove-RunFolder \$run\s+Remove-StaleRunFolders/,
+    );
+    assert.ok(
+        fin.indexOf('Remove-StaleRunFolders') <
+            fin.indexOf("$Mode -eq 'uninstall'"),
+    );
+    assert.match(install, /\$_\.IsReadOnly = \$false/);
+    assert.match(install, /rd \/s \/q/);
+    assert.match(install, /'\^installer-run-\[0-9a-f\]\{32\}\$'/);
+    assert.match(install, /\[guid\]::NewGuid\(\)\.ToString\('N'\)/);
+    assert.doesNotMatch(install, /Remove-Item -LiteralPath \$run /);
+    // One run at a time, refused before its run folder exists.
+    const mutex = install.indexOf("'Global\\GroceryPOS-Installer'");
+    assert.ok(mutex > 0);
+    assert.ok(mutex < install.indexOf('$run = Join-Path'));
+    assert.match(
+        install,
+        /if \(-not \$owned\) \{ Stop-Refused 'another Grocery POS installer is running/,
+    );
+    // Reparse points are never followed.
+    assert.match(install, /-Attributes !ReparsePoint/);
+    assert.match(install, /FileAttributes\]::ReparsePoint\) \{ return \}/);
     assert.match(install, /& \(Join-Path \$run 'node\\node\.exe'\)/);
     assert.doesNotMatch(
         install,
@@ -1599,23 +1705,33 @@ test('"Check Grocery POS" and "Grocery POS help" shortcuts (owner decisions 2026
         loc.shortcuts.map((p) => p.split('/').slice(0, -1).join('/')),
     );
     const help = helpShortcutSpec('/r');
-    assert.equal(help.target, 'notepad.exe');
-    assert.equal(help.arguments, '/r/help/RECOVERY.md');
+    // #614: the HTML contents page in Chrome via OpenHelp.ps1, from disk.
+    assert.equal(help.target, 'powershell.exe');
+    assert.match(help.arguments, /OpenHelp\.ps1 -Release \/r$/);
+    assert.ok(REQUIRED_RELEASE_FILES.includes('tools/installer/OpenHelp.ps1'));
+    assert.ok(REQUIRED_RELEASE_FILES.includes('help/index.html'));
+    const opener = await readFile(
+        join(new URL('.', import.meta.url).pathname, 'OpenHelp.ps1'),
+        'utf8',
+    );
+    assert.match(opener, /\$Page = 'index\.html'/);
+    assert.match(opener, /App Paths\\chrome\.exe/);
+    assert.match(opener, /Start-Process -FilePath \$index/);
+    assert.doesNotMatch(opener, /https?:|1443/);
     // Start menu only.
     assert.equal(loc.helpShortcuts.length, 1);
     assert.match(
         loc.helpShortcuts[0],
         /Start Menu\/Programs\/Grocery POS help\.lnk$/,
     );
-    const guide = ownerGuideShortcutSpec('/r');
-    assert.equal(guide.target, 'notepad.exe');
-    assert.equal(guide.arguments, '/r/help/HANDOVER.md');
-    assert.equal(loc.ownerGuideShortcuts.length, 1);
+    // #614: the owner guide shortcut is gone; install/repair delete it.
+    assert.equal(loc.ownerGuideShortcuts, undefined);
+    assert.equal(loc.obsoleteShortcuts.length, 1);
     assert.match(
-        loc.ownerGuideShortcuts[0],
+        loc.obsoleteShortcuts[0],
         /Start Menu\/Programs\/Grocery POS owner guide\.lnk$/,
     );
-    assert.equal(allShortcuts(loc).length, 9);
+    assert.equal(allShortcuts(loc).length, 10);
     const steps = uninstallSteps({
         installedServices: [],
         shortcuts: allShortcuts(loc),
@@ -1629,7 +1745,11 @@ test('"Check Grocery POS" and "Grocery POS help" shortcuts (owner decisions 2026
     assert.match(ps, /'check', '--data-root'/);
     assert.match(ps, /'export', '--data-root'/);
     assert.match(ps, /FolderBrowserDialog/);
-    assert.match(ps, /help\\RECOVERY\.md/);
+    // Elevated window: explorer.exe opens the page de-elevated (#614).
+    assert.match(ps, /\$Release\.TrimEnd\('\\'\) 'help'\) 'RECOVERY\.html'/);
+    assert.match(ps, /-FilePath 'explorer\.exe'/);
+    assert.doesNotMatch(ps, /OpenHelp|chrome/i);
+    assert.doesNotMatch(ps, /notepad|RECOVERY\.md/);
 });
 
 test('nightly log rotation runs as SYSTEM right after the backup and only rotates logs', () => {
@@ -1718,6 +1838,22 @@ test('"Make terminal package" is a Start menu shortcut removed on uninstall (#39
     assert.ok(allShortcuts(loc).includes(loc.terminalPackageShortcuts[0]));
 });
 
+test('"Renew local certificate" is a Start menu shortcut removed on uninstall (#607)', () => {
+    const loc = locations({ ProgramData: '/pd', PUBLIC: '/pub' });
+    const spec = renewCaShortcutSpec(layout('/pd/data'), '/r');
+    assert.equal(spec.target, 'powershell.exe');
+    assert.match(
+        spec.arguments,
+        /RenewCertificate\.ps1 -DataRoot \/pd\/data -Release \/r$/,
+    );
+    assert.equal(loc.renewCaShortcuts.length, 1);
+    assert.match(
+        loc.renewCaShortcuts[0],
+        /Start Menu.*Renew local certificate\.lnk$/,
+    );
+    assert.ok(allShortcuts(loc).includes(loc.renewCaShortcuts[0]));
+});
+
 // ------------------------------------------------------------ #412
 
 test('a failed install resumes with repair once services were touched (#412)', () => {
@@ -1785,6 +1921,18 @@ test('uninstall reports as kept only paths that exist (#412)', async () => {
     await mkdir(ctx.locations.dataRoot, { recursive: true });
     const removed = await runInstaller({ mode: 'uninstall' }, ctx);
     assert.deepEqual(removed.kept, [ctx.locations.dataRoot]);
+});
+
+test('uninstall leaves no program folder after a crashed run left lock files (#679)', async () => {
+    const dir = await scratch();
+    const ctx = recordingContext(dir);
+    const { lock, programDir } = ctx.locations;
+    const dead = spawnSync(process.execPath, ['-e', '']).pid;
+    await mkdir(programDir, { recursive: true });
+    await writeFile(`${lock}.tmp-${dead}-${randomUUID()}`, 'x');
+    await writeFile(`${lock}.stale-${'a'.repeat(32)}`, `${dead} token`);
+    await runInstaller({ mode: 'uninstall' }, ctx);
+    assert.equal(existsSync(programDir), false);
 });
 
 test('the run log buffers until the state folder exists and scrubs secrets (#412)', async () => {
@@ -2077,4 +2225,130 @@ test('a hung probe ends at its timeout as unreadable (#489)', async () => {
     assert.ok(Date.now() - started < 5000);
     assert.notEqual(run.code, 0);
     assert.equal(parseAvxProbe(run), null);
+});
+
+/** A Caddy-style unconstrained root (pre-#605). */
+async function unconstrainedRoot() {
+    const alg = { name: 'ECDSA', namedCurve: 'P-256', hash: 'SHA-256' };
+    const keys = await crypto.subtle.generateKey(alg, true, ['sign', 'verify']);
+    const cert = await X509.X509CertificateGenerator.createSelfSigned({
+        serialNumber: '01',
+        name: 'CN=Caddy Local Authority - 2026 ECC Root',
+        notBefore: new Date(Date.now() - 86400000),
+        notAfter: new Date(Date.now() + 3650 * 86400000),
+        signingAlgorithm: alg,
+        keys,
+        extensions: [new X509.BasicConstraintsExtension(true, 1, true)],
+    });
+    return cert.toString('pem');
+}
+
+test('install makes a name-constrained root before Caddy starts; repair replaces an unconstrained one and untrusts it by thumbprint (#605)', async () => {
+    const dir = await scratch();
+    const bundle = await makeBundle(dir);
+    const pinned = await pin(bundle);
+    const ctx = recordingContext(dir);
+    const where = ctx.locations;
+    const fresh = await runInstaller(
+        { mode: 'install', ...pinned, adminUsername: 'owner' },
+        ctx,
+    );
+    const paths = layout(where.dataRoot);
+    const rootCrt = join(paths.caddyRoot, 'root.crt');
+    const first = inspectRoot(await readFile(rootCrt, 'utf8'));
+    assert.equal(first.status, 'ok');
+    assert.ok(first.daysLeft >= 3 * 365 - 1 && first.daysLeft <= 3 * 366);
+    assert.ok(await stat(join(paths.caddyRoot, 'root.key')));
+    assert.ok(!fresh.warnings.some((w) => /Rejoin every terminal/.test(w)));
+    let flat = ctx.log.map((e) => e.join(' '));
+    assert.ok(!flat.some((l) => l.startsWith('certutil.exe -delstore')));
+
+    // Repair keeps a valid constrained root (idempotent).
+    await runInstaller({ mode: 'repair', ...pinned }, ctx);
+    assert.equal(
+        inspectRoot(await readFile(rootCrt, 'utf8')).thumbprint,
+        first.thumbprint,
+    );
+    assert.deepEqual((await readRecord(paths)).replaced, []);
+
+    // An unconstrained root (a pre-#605 backup or installation) with its
+    // intermediate and leaves: replaced, recorded, untrusted, rejoin.
+    const old = await unconstrainedRoot();
+    const oldThumb = inspectRoot(old).thumbprint;
+    await writeFile(rootCrt, old);
+    await writeFile(join(paths.caddyRoot, 'intermediate.crt'), 'x');
+    await writeFile(join(paths.caddyRoot, 'intermediate.key'), 'x');
+    const leaves = join(paths.caddyData, 'caddy', 'certificates', 'local');
+    await mkdir(join(leaves, 'localhost'), { recursive: true });
+    await writeFile(join(leaves, 'localhost', 'localhost.crt'), 'x');
+    ctx.log.length = 0;
+    const repaired = await runInstaller({ mode: 'repair', ...pinned }, ctx);
+    assert.ok(repaired.warnings.some((w) => /Rejoin every terminal/.test(w)));
+    const now = inspectRoot(await readFile(rootCrt, 'utf8'));
+    assert.equal(now.status, 'ok');
+    assert.notEqual(now.thumbprint, first.thumbprint);
+    assert.equal(existsSync(join(paths.caddyRoot, 'intermediate.crt')), false);
+    assert.equal(existsSync(join(paths.caddyRoot, 'intermediate.key')), false);
+    assert.equal(existsSync(leaves), false);
+    assert.deepEqual(
+        (await readRecord(paths)).replaced.map((r) => [r.thumbprint, r.reason]),
+        [[oldThumb, 'unconstrained']],
+    );
+    flat = ctx.log.map((e) => e.join(' '));
+    const added = flat.findIndex((l) =>
+        /^certutil\.exe -addstore -f Root .*root\.crt$/.test(l),
+    );
+    const removed = flat.indexOf(`certutil.exe -delstore Root ${oldThumb}`);
+    assert.ok(
+        added >= 0 && removed > added,
+        'trust the new, then untrust the old',
+    );
+    assert.ok(
+        flat.findIndex((l) => /^start /.test(l)) > -1 &&
+            flat.indexOf(`start ${SERVICES.proxy}`) > -1,
+    );
+});
+
+/** Sizes in a .ico's directory (0 means 256). */
+function icoSizes(bytes) {
+    assert.equal(bytes.readUInt16LE(2), 1, 'an icon file');
+    const sizes = [];
+    for (let i = 0; i < bytes.readUInt16LE(4); i++) {
+        const at = 6 + i * 16;
+        const [w, h] = [bytes[at] || 256, bytes[at + 1] || 256];
+        assert.equal(w, h);
+        const offset = bytes.readUInt32LE(at + 12);
+        const png = bytes.subarray(offset, offset + bytes.readUInt32LE(at + 8));
+        assert.equal(png.subarray(1, 4).toString('latin1'), 'PNG');
+        assert.equal(png.readUInt32BE(16), w, 'the image matches its entry');
+        sizes.push(w);
+    }
+    return sizes;
+}
+
+test('every shortcut has its own multi-size icon in the release (#610)', async () => {
+    const paths = layout('/pd/data');
+    const specs = [
+        shortcutSpec('/r'),
+        backupShortcutSpec(paths, '/r'),
+        checkShortcutSpec(paths, '/r'),
+        terminalPackageShortcutSpec(paths, '/r'),
+        renewCaShortcutSpec(paths, '/r'),
+        helpShortcutSpec('/r'),
+    ];
+    const icons = specs.map((s) => s.icon);
+    assert.equal(new Set(icons).size, icons.length, 'no two share an icon');
+    for (const icon of icons) {
+        const rel = icon.slice('/r/'.length).replaceAll('\\', '/');
+        assert.match(rel, /^tools\/installer\/icons\/[a-z-]+\.ico$/);
+        assert.ok(REQUIRED_RELEASE_FILES.includes(rel), rel);
+    }
+    const here = new URL('.', import.meta.url).pathname;
+    for (const file of Object.values(SHORTCUT_ICONS)) {
+        const bytes = await readFile(join(here, 'icons', file));
+        assert.deepEqual(icoSizes(bytes), [16, 24, 32, 48, 64, 256], file);
+        assert.ok(
+            existsSync(join(here, 'icons', file.replace('.ico', '.svg'))),
+        );
+    }
 });

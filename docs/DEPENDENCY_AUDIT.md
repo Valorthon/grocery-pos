@@ -1,8 +1,42 @@
-# Dependency audit reconciliation — issue #93
+# Dependency audit reconciliation
 
-## Current reconciliation (2026-12-04)
+## Current reconciliation (2026-12-22, issue #678)
 
-Current integration base: `develop` at `f3d0af8` (PR #600). That PR already
+`pnpm audit` on `develop` at `e599db3` reported 8 findings (2 critical, 2 high,
+3 moderate, 1 low). It now reports none, at any level, with no audit exclusion.
+GitHub's rescan of `develop` agrees: 0 open Dependabot alerts, 63 fixed, none
+dismissed, so #93 is closed.
+
+| Package   | Severity                 | Before       | After        | How                                                       | Advisory                                                                                                                                                                                                                     |
+| --------- | ------------------------ | ------------ | ------------ | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| mongodb   | critical, high, moderate | 6.20.0       | 7.9.1        | Mongoose 8.24.12 → 9.13.6, whose own range is `~7.9`      | [GHSA-qmhq-mh7j-xr7c](https://github.com/advisories/GHSA-qmhq-mh7j-xr7c), [GHSA-77w5-j825-v4qm](https://github.com/advisories/GHSA-77w5-j825-v4qm), [GHSA-c5cf-gf4q-92vj](https://github.com/advisories/GHSA-c5cf-gf4q-92vj) |
+| vite      | critical                 | 7.3.7        | 7.3.8        | Direct dependency                                         | [GHSA-p4f5-76q4-ffq7](https://github.com/advisories/GHSA-p4f5-76q4-ffq7)                                                                                                                                                     |
+| parse5    | high                     | 8.0.1        | 8.1.1        | Lockfile refresh inside jsdom 28.1.0's `^8.0.0`           | [GHSA-wp8c-jm64-5g84](https://github.com/advisories/GHSA-wp8c-jm64-5g84)                                                                                                                                                     |
+| semver    | moderate                 | 7.8.5, 6.3.1 | 7.8.6, 6.3.2 | Lockfile refresh inside the declared ranges               | [GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6)                                                                                                                                                     |
+| minimatch | low                      | 11.0.8       | 11.0.19      | Existing overrides raised (floor 11.0.10), Depcheck's too | [GHSA-3924-r96c-gp9w](https://github.com/advisories/GHSA-3924-r96c-gp9w)                                                                                                                                                     |
+
+Notes for the next update:
+
+- `@nestjs/mongoose` stays on 11.0.4, which accepts Mongoose 9. Version 12 is
+  ESM-only and brings nothing needed here.
+- jsdom stays on 28: jsdom 30 and later need Node 22.22.2, above the
+  workspace's `engines` floor.
+- The MongoDB driver 7.9 needs MongoDB 4.4 or later and Node 20.19 or later.
+  Docker compose and Railway (`mongo:7.0`) and the single-PC bundle (MongoDB
+  7.0.48, Node 22) are covered.
+- `new: true` is deprecated in Mongoose 9, so `findOneAndUpdate` and
+  `findByIdAndUpdate` calls use `returnDocument: 'after'`, which is the same.
+- The driver loads `os` with a dynamic `import()`, which Jest's sandbox
+  refuses, so the `test:db` script passes `--experimental-vm-modules`.
+  Nothing outside Jest is affected.
+- No data migration. Indexes built by Mongoose 8 (`background: true`) are
+  accepted unchanged. `apps/api/test/db/mongoose-semantics.db-spec.ts` pins
+  this, strictness, error classification, transaction retries and the
+  append-only audit guard on a real server.
+
+## Reconciliation of 2026-12-04 (issue #93)
+
+Integration base: `develop` at `f3d0af8` (PR #600). That PR already
 patched Glob to 14.0.7, Terser to 5.51.4 and Mongoose to 8.24.12. This branch
 retains those newer resolutions and fixes the two remaining Depcheck/Minimatch
 advisories:
@@ -55,9 +89,8 @@ failures and two database failures (deadline and health probes). Both database
 cases passed in the complete Linux/Node 22 run. Manual Windows 10/11 acceptance
 remains separate under the single-PC runbook.
 
-PR #601 targets `develop`. After merge and GitHub's default-branch rescan,
-confirm the remaining alerts are fixed before closing #93 and ticking #31.
-No alerts have been dismissed.
+PR #601 targeted `develop`. The remaining alerts were confirmed fixed on
+2026-12-22 and #93 was closed. No alerts have been dismissed.
 
 ## Historical reconciliation (2026-11-03)
 
@@ -115,9 +148,8 @@ major versions. All residual paths are development tools.
 
 ## Alert closure and ongoing checks
 
-Allow GitHub to rescan the merged default branch and automatically close fixed
-alerts. Recheck the resulting scan before closing #93. The withdrawn sprintf-js
-advisory can be dismissed with that upstream evidence. Historical release branches
+GitHub rescans the default branch after each merge and closes fixed alerts by
+itself; #93 was closed on 2026-12-22 with none open. Historical release branches
 still require deliberate promotion; this fix does not deploy them.
 
 Keep the weekly dependency audit and dependency-change CI gate. Optional

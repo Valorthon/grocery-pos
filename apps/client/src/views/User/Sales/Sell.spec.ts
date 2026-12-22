@@ -11,6 +11,9 @@ import {
     ShiftStatus,
     DrawerMovementType,
     type ProductView,
+    type OfflinePendingSale,
+    type Receipt,
+    DiscountType,
 } from '@grocery-pos/contracts';
 import { useOfflineStore } from '@/stores/offline';
 import { useShiftStore } from '@/stores/shift';
@@ -413,6 +416,7 @@ async function typeKey(name: string) {
         name.length === 1 &&
         target instanceof HTMLInputElement
     ) {
+        target.dispatchEvent(new Event('beforeinput', { bubbles: true }));
         target.setRangeText(
             name,
             target.selectionStart ?? target.value.length,
@@ -686,18 +690,65 @@ describe('Sell scan box after the other controls (issue #22 review)', () => {
 });
 
 describe('Sell receipt on screen (issue #22 review, decision 2026-09-25)', () => {
-    it('takes the focus on the receipt itself, so Enter alone does nothing', async () => {
-        await completeSale();
+    it('takes the focus on the receipt itself; Enter right after opening does nothing', async () => {
+        withMilkOnTicket();
+        serve(() => Promise.resolve([]));
+        post.mockResolvedValue({ data: RECEIPT });
+        mount();
+        await clickButton(buttonNamed('Tender & Charge'));
+        const amount = document.activeElement as HTMLInputElement;
+        amount.value = '100';
+        amount.dispatchEvent(new Event('input'));
+        amount.form!.dispatchEvent(
+            new Event('submit', { bubbles: true, cancelable: true }),
+        );
+        await flush();
         const receipt = dialog('Transaction Complete');
+        expect(receipt).not.toBeNull();
         expect(document.activeElement).toBe(receipt);
 
+        // A double Enter or a scanner's trailing Enter (#640 guard).
         await press('Enter');
-        await settleTransitions();
         expect(dialog('Transaction Complete')).not.toBeNull();
         expect(get).not.toHaveBeenCalledWith(
             `/products/${MILK.EAN}`,
             STOCK_LOOKUP,
         );
+    });
+
+    it('Enter is Next Sale once the guard has passed (#640)', async () => {
+        await completeSale();
+        const enter = await press('Enter');
+        await settleTransitions();
+        expect(enter.defaultPrevented).toBe(true);
+        expect(dialog('Transaction Complete')).toBeNull();
+        expect(document.activeElement).toBe(input());
+        expect(cartNames()).toEqual([]);
+    });
+
+    it('arrow keys scroll the sale summary (#640)', async () => {
+        await completeSale();
+        const paper = document.querySelector('[data-testid="receipt-paper"]')!;
+        const box = paper.parentElement!;
+        let top = 0;
+        Object.defineProperty(box, 'scrollHeight', { value: 1000 });
+        Object.defineProperty(box, 'clientHeight', { value: 200 });
+        Object.defineProperty(box, 'scrollTop', {
+            get: () => top,
+            set: (v: number) => (top = v),
+        });
+        const down = await press('ArrowDown');
+        expect(down.defaultPrevented).toBe(true);
+        expect(top).toBe(40);
+        await press('PageDown');
+        expect(top).toBe(220);
+        await press('End');
+        expect(top).toBe(800);
+        await press('ArrowUp');
+        expect(top).toBe(760);
+        await press('Home');
+        expect(top).toBe(0);
+        expect(dialog('Transaction Complete')).not.toBeNull();
     });
 
     it('starts the next sale with a scan typed on the receipt', async () => {
@@ -1223,9 +1274,13 @@ describe('Sell keeps the focused line in view (#559)', () => {
         scroll.mockClear();
         await press('F4');
         expect(scroll).toHaveBeenCalledWith({ block: 'nearest' });
-        expect(lastScrolled()).toBe(line(0));
+        // The row, then the quantity itself: a stacked phone row can be
+        // taller than the scroller (#697).
+        const lastTwo = () => scroll.mock.contexts.slice(-2) as unknown[];
+        expect(lastTwo()).toEqual([line(0), document.activeElement]);
         await press('ArrowDown');
-        expect(lastScrolled()).toBe(line(1));
+        expect(lastTwo()).toEqual([line(1), document.activeElement]);
+        expect(document.activeElement).toBe(line(1).querySelector('input'));
     });
 
     it('arrow keys in the ticket scroll the next line into view', async () => {
@@ -2428,6 +2483,16 @@ describe('Sell discount (#23)', () => {
         ).toContain("Can't be more than the subtotal (₱215.00)");
         expect(amount.getAttribute('aria-invalid')).toBe('true');
         expect(buttonNamed('Tender & Charge').disabled).toBe(true);
+        // Never a negative total: the discount isn't applied (#710).
+        expect(text('amount-due')?.trim()).toBe('₱215.00');
+        expect(buttonNamed('Tender & Charge').textContent).toContain(
+            '(₱215.00)',
+        );
+        expect(document.body.textContent).not.toContain('-₱');
+
+        await typeText(amount, '15');
+        expect(text('amount-due')?.trim()).toBe('₱200.00');
+        expect(buttonNamed('Tender & Charge').disabled).toBe(false);
     });
 
     it('keeps the discount across leaving the register and coming back', async () => {
@@ -2502,6 +2567,84 @@ describe('Sell price change notice (#23)', () => {
         expect(
             document.querySelector('[data-testid="receipt-notice"]'),
         ).toBeNull();
+    });
+});
+
+describe('Sell offline sale notice (#641)', () => {
+    function notice() {
+        return (
+            document.querySelector('[data-testid="receipt-notice"]')
+                ?.textContent ?? null
+        );
+    }
+
+    it('drops the pending-sync notice once the sale synced', async () => {
+        withMilkOnTicket();
+        serve(() => Promise.resolve([]));
+        mount();
+        const offline = useOfflineStore();
+        offline.setConnection(false);
+        vi.spyOn(offline, 'hasQueued').mockResolvedValue(true);
+        vi.spyOn(offline, 'queue').mockImplementation(() => {
+            offline.pending = [
+                {
+                    owner: 'u1',
+                    receipt: RECEIPT,
+                } as unknown as OfflinePendingSale,
+            ];
+            return Promise.resolve(RECEIPT as unknown as Receipt);
+        });
+        await clickButton(buttonNamed('Tender & Charge'));
+        const amount = document.activeElement as HTMLInputElement;
+        amount.value = '100';
+        amount.dispatchEvent(new Event('input'));
+        amount.form!.dispatchEvent(
+            new Event('submit', { bubbles: true, cancelable: true }),
+        );
+        await settleTransitions();
+        expect(notice()).toContain('pending server sync');
+
+        offline.pending = [];
+        await flush();
+        expect(notice()).toBeNull();
+    });
+
+    it('keeps it while this sale stays queued (#641 review)', async () => {
+        withMilkOnTicket();
+        serve(() => Promise.resolve([]));
+        mount();
+        const offline = useOfflineStore();
+        offline.setConnection(false);
+        vi.spyOn(offline, 'hasQueued').mockResolvedValue(true);
+        const other = { ...RECEIPT, _id: 's2' };
+        vi.spyOn(offline, 'queue').mockImplementation(() => {
+            offline.pending = [
+                { owner: 'u1', receipt: other },
+                { owner: 'u1', receipt: RECEIPT },
+            ] as unknown as OfflinePendingSale[];
+            return Promise.resolve(RECEIPT as unknown as Receipt);
+        });
+        await clickButton(buttonNamed('Tender & Charge'));
+        const amount = document.activeElement as HTMLInputElement;
+        amount.value = '100';
+        amount.dispatchEvent(new Event('input'));
+        amount.form!.dispatchEvent(
+            new Event('submit', { bubbles: true, cancelable: true }),
+        );
+        await settleTransitions();
+        expect(notice()).toContain('pending server sync');
+        // Another receipt syncs: this one is still queued.
+        offline.pending = [
+            { owner: 'u1', receipt: RECEIPT },
+        ] as unknown as OfflinePendingSale[];
+        await flush();
+        expect(notice()).toContain('pending server sync');
+        // Blocked: still queued, the notice stays.
+        offline.pending = [
+            { owner: 'u1', receipt: RECEIPT, blocked: 'outdated' },
+        ] as unknown as OfflinePendingSale[];
+        await flush();
+        expect(notice()).toContain('pending server sync');
     });
 });
 
@@ -2959,6 +3102,18 @@ describe('Sell below lg: sticky footer and tender sheet (#26)', () => {
         }
     });
 
+    it('shows no negative total in the footer or the sheet (#710)', () => {
+        withMilkOnTicket();
+        useCartStore().setDiscount({
+            type: DiscountType.FIXED,
+            value: 30000,
+            reason: 'x',
+        });
+        mount();
+        expect(text('footer-total')?.trim()).toBe('₱95.00');
+        expect(text('amount-due')?.trim()).toBe('₱95.00');
+    });
+
     it('shows the total in a footer, with the tender panel out of the page', async () => {
         withMilkOnTicket();
         mount();
@@ -3404,7 +3559,11 @@ describe('park and resume register tickets (#35)', () => {
             data: { ...PRODUCTS[MILK.EAN], price: 10_000 },
         });
         await clickButton(buttonNamed('Parked (1)'));
-        await clickButton(buttonNamed('Resume'));
+        await clickButton(
+            document.querySelector<HTMLElement>(
+                '[data-testid="parked-ticket"]',
+            )!,
+        );
         await settleTransitions();
         expect(useCartStore().items[0]).toMatchObject({
             product: 'p1',
@@ -4216,6 +4375,59 @@ describe('weighed items: one line per piece, weight first (#547)', () => {
         expect(line(1).textContent).toContain('₱81.00');
     });
 
+    it.each([false, true])(
+        '.2, 0.2 and 0.200 all store 200 g (#638), offline %s',
+        async (offline) => {
+            serveWeighed();
+            mount();
+            if (offline) {
+                const store = useOfflineStore();
+                store.setConnection(false);
+                vi.spyOn(store, 'product').mockResolvedValue(
+                    weighed(UnitOfMeasure.KG) as unknown as ProductView,
+                );
+            }
+            for (const [i, typed] of ['.2', '0.2', '0.200'].entries()) {
+                await scanBox(MILK.EAN);
+                await typeQty(qtyInputs()[i], typed);
+                await press('Enter');
+                expect(
+                    document.querySelector(
+                        '[data-testid="line-quantity-error"]',
+                    ),
+                ).toBeNull();
+            }
+            const cart = useCartStore();
+            expect(cart.items.map((i) => i.quantity)).toEqual([200, 200, 200]);
+            expect(line(0).textContent).toContain('₱36.00');
+        },
+    );
+
+    it.each([false, true])(
+        'a weight re-typed after a refusal stores what is shown (#638), offline %s',
+        async (offline) => {
+            serveWeighed();
+            mount();
+            if (offline) {
+                const store = useOfflineStore();
+                store.setConnection(false);
+                vi.spyOn(store, 'product').mockResolvedValue(
+                    weighed(UnitOfMeasure.KG) as unknown as ProductView,
+                );
+            }
+            await scanBox(MILK.EAN);
+            const qty = qtyInputs()[0];
+            await typeQty(qty, '0.0001');
+            await press('Enter');
+            expect(useCartStore().items[0].quantity).toBe(0);
+            expect(document.activeElement).toBe(qty);
+            await typeQty(qty, '.25');
+            await press('Enter');
+            expect(useCartStore().items[0].quantity).toBe(250);
+            expect(qtyInputs()[0].value).toBe('0.250');
+        },
+    );
+
     it('refuses Enter while the weight is empty', async () => {
         serveWeighed();
         mount();
@@ -4224,6 +4436,8 @@ describe('weighed items: one line per piece, weight first (#547)', () => {
         expect(document.activeElement).toBe(qtyInputs()[0]);
         expect(useCartStore().items[0].quantity).toBe(0);
         expect(weightNotes()).toBe(1);
+        // It says why (#639).
+        expect(text('scan-alert')).toContain('Enter the weight for RICE first');
     });
 
     it('refuses a scanner burst into the empty weight field', async () => {
@@ -4266,6 +4480,7 @@ describe('weighed items: one line per piece, weight first (#547)', () => {
         expect(match).not.toBeNull();
         await clickButton(match!);
         expect(useCartStore().items).toHaveLength(1);
+        expect(text('scan-alert')).toContain('Enter the weight for RICE first');
         expect(document.activeElement).toBe(qtyInputs()[0]);
     });
 
@@ -4278,6 +4493,336 @@ describe('weighed items: one line per piece, weight first (#547)', () => {
         expect(input().value).toBe('*');
         expect(qtyInputs()[0].value).toBe('');
         expect(weightNotes()).toBe(1);
+    });
+
+    describe('a scan refused for a missing weight (#694)', () => {
+        beforeEach(() => {
+            vi.spyOn(performance, 'now').mockImplementation(() => Date.now());
+        });
+
+        /** Keys on the focused element, `gap` ms apart. */
+        async function keys(code: string, gap: number) {
+            for (const k of code) {
+                await typeKey(k);
+                await vi.advanceTimersByTimeAsync(gap);
+            }
+        }
+
+        /** A wedge: `gap` ms per key, then Enter with its submit. */
+        async function wedge(code: string, gap = 10) {
+            await keys(code, gap);
+            const typedIn = document.activeElement;
+            await press('Enter');
+            if (typedIn === input()) await pressEnter();
+            await vi.advanceTimersByTimeAsync(300);
+            await flush();
+        }
+
+        /** The rice waits for its weight; MINTS is scanned in the box. */
+        async function refusedScan() {
+            serveWeighed();
+            mount();
+            input().focus();
+            await wedge(MILK.EAN);
+            await press('Escape');
+            expect(document.activeElement).toBe(input());
+            await wedge(MINTS.EAN);
+            expect(text('scan-alert')).toContain(
+                'Enter the weight for RICE first',
+            );
+        }
+
+        async function weigh() {
+            await typeQty(qtyInputs()[0], '0.5');
+            await press('Enter');
+            expect(document.activeElement).toBe(input());
+        }
+
+        const names = () => useCartStore().items.map((i) => i.name);
+
+        it('keeps the code, selected, and the focus on the weight', async () => {
+            await refusedScan();
+            expect(document.activeElement).toBe(qtyInputs()[0]);
+            expect(input().value).toBe(MINTS.EAN);
+            expect(input().selectionStart).toBe(0);
+            expect(input().selectionEnd).toBe(MINTS.EAN.length);
+        });
+
+        it.each([10, 50])(
+            'the next scan replaces it after the weight, %i ms per key',
+            async (gap) => {
+                await refusedScan();
+                await weigh();
+                await wedge(MINTS.EAN, gap);
+                expect(names()).toEqual(['RICE', 'mints']);
+                expect(input().value).toBe('');
+            },
+        );
+
+        // A click drops the selection and puts the caret anywhere.
+        it.each([
+            ['the same code, caret at the end', MINTS.EAN, 13],
+            ['the same code, caret inside', MINTS.EAN, 5],
+            ['another code, caret at the end', MILK.EAN, 13],
+            ['another code, caret inside', MILK.EAN, 5],
+            ['another code, caret at the start', MILK.EAN, 0],
+        ])('is looked up by itself after a click: %s', async (_, code, at) => {
+            await refusedScan();
+            await weigh();
+            input().setSelectionRange(at, at);
+            get.mockClear();
+            await wedge(code);
+            expect(get.mock.calls.map(([url]) => url as string)).toContain(
+                `/products/${code}`,
+            );
+            expect(names()).toEqual([
+                'RICE',
+                code === MILK.EAN ? 'RICE' : 'mints',
+            ]);
+        });
+
+        it('a slow wedge pausing mid-code after a click is taken whole', async () => {
+            await refusedScan();
+            await weigh();
+            input().setSelectionRange(13, 13);
+            // Nothing matches the two codes together, so no dialog opens.
+            serve(() => Promise.resolve([]));
+            await keys(MINTS.EAN.slice(0, 7), 10);
+            await vi.advanceTimersByTimeAsync(300);
+            await flush();
+            await wedge(MINTS.EAN.slice(7));
+            expect(names()).toEqual(['RICE', 'mints']);
+        });
+
+        it('the next scan replaces it after Void Ticket', async () => {
+            await refusedScan();
+            await clickButton(buttonNamed('Void Ticket'));
+            await clickButton(
+                [
+                    ...dialog('Void this ticket')!.querySelectorAll('button'),
+                ].find((b) => b.textContent?.trim() === 'Void Ticket')!,
+            );
+            await settleTransitions();
+            expect(input().value).toBe(MINTS.EAN);
+            input().focus();
+            input().setSelectionRange(13, 13);
+            await wedge(MINTS.EAN);
+            expect(names()).toEqual(['mints']);
+        });
+
+        /** The rice waits for its weight; the scan box is focused, empty. */
+        async function riceWaits() {
+            serveWeighed();
+            mount();
+            input().focus();
+            await wedge(MILK.EAN);
+            await press('Escape');
+        }
+
+        it('a refused code whose burst a pause hid does not glue either', async () => {
+            await riceWaits();
+            serve(() => Promise.resolve([]));
+            await keys(MINTS.EAN.slice(0, 7), 10);
+            await vi.advanceTimersByTimeAsync(230);
+            await wedge(MINTS.EAN.slice(7));
+            expect(text('scan-alert')).toContain('Enter the weight');
+            expect(input().value).toBe(MINTS.EAN);
+            await weigh();
+            await wedge(MINTS.EAN);
+            expect(names()).toEqual(['RICE', 'mints']);
+        });
+
+        /** The whole barcode typed by hand, refused, then the weight. */
+        async function typedRefused() {
+            await riceWaits();
+            serve(() => Promise.resolve([]));
+            await keys(MINTS.EAN, 230);
+            await pressEnter();
+            expect(input().value).toBe(MINTS.EAN);
+            await weigh();
+        }
+
+        it('a scan after a refused barcode typed by hand is looked up alone', async () => {
+            await typedRefused();
+            await wedge(MINTS.EAN);
+            expect(names()).toEqual(['RICE', 'mints']);
+        });
+
+        it('digits typed by hand into a refused typed barcode are no scan', async () => {
+            await typedRefused();
+            await keys('12', 230);
+            await pressEnter();
+            await flush();
+            expect(input().value).toBe(`${MINTS.EAN}12`);
+            expect(names()).toEqual(['RICE']);
+        });
+
+        it.each([
+            ['a refused scan', 10, false],
+            ['refused typed text', 210, true],
+        ])(
+            '%s: its live search opens the matches: %s ms',
+            async (_, gap, opens) => {
+                await riceWaits();
+                await keys(MINTS.EAN, gap);
+                await press('Enter');
+                await pressEnter();
+                // Back in the box before the matches' pause is over.
+                input().focus();
+                await vi.advanceTimersByTimeAsync(400);
+                await flush();
+                expect(matchesField() !== null).toBe(opens);
+            },
+        );
+
+        it('a scan after a click into a scanned miss is looked up alone', async () => {
+            serve(
+                () => Promise.resolve([]),
+                (EAN) =>
+                    EAN === MINTS.EAN
+                        ? Promise.resolve(PRODUCTS[EAN])
+                        : Promise.reject(new Error('boom')),
+            );
+            mount();
+            input().focus();
+            await wedge(MILK.EAN);
+            expect(input().value).toBe(MILK.EAN);
+            input().setSelectionRange(13, 13);
+            await wedge(MINTS.EAN);
+            expect(names()).toEqual(['mints']);
+        });
+
+        it('a scan typed during the previous lookup is looked up alone', async () => {
+            let answer = () => {};
+            serve(
+                () => Promise.resolve([]),
+                (EAN) =>
+                    EAN === MILK.EAN
+                        ? new Promise((resolve) => {
+                              answer = () => resolve(PRODUCTS[EAN]);
+                          })
+                        : Promise.resolve(PRODUCTS[EAN]),
+            );
+            mount();
+            input().focus();
+            await wedge(MILK.EAN);
+            await keys(MINTS.EAN, 10);
+            answer();
+            await flush();
+            await press('Enter');
+            await pressEnter();
+            await flush();
+            expect(names()).toEqual(['milk', 'mints']);
+        });
+
+        it('a letter in the weight field replaces it', async () => {
+            await refusedScan();
+            await press('r');
+            expect(document.activeElement).toBe(input());
+            expect(input().value).toBe('r');
+        });
+
+        it('digits typed by hand into it stay as typed', async () => {
+            await refusedScan();
+            await weigh();
+            input().setSelectionRange(13, 13);
+            get.mockClear();
+            await keys('123', 300);
+            await pressEnter();
+            await flush();
+            expect(input().value).toBe(`${MINTS.EAN}123`);
+        });
+
+        it('typed text that is refused stays as typed, unselected', async () => {
+            serveWeighed();
+            mount();
+            input().focus();
+            await wedge(MILK.EAN);
+            await press('Escape');
+            await keys(MINTS.EAN, 210);
+            await vi.advanceTimersByTimeAsync(10);
+            await pressEnter();
+            await flush();
+            expect(text('scan-alert')).toContain('Enter the weight');
+            expect(input().value).toBe(MINTS.EAN);
+            expect(input().selectionStart).toBe(MINTS.EAN.length);
+        });
+
+        it('Escape clears it, and the same code scans again', async () => {
+            await refusedScan();
+            await weigh();
+            await press('Escape');
+            expect(input().value).toBe('');
+            await wedge(MINTS.EAN);
+            expect(names()).toEqual(['RICE', 'mints']);
+        });
+    });
+
+    it('drops the weight refusal once the weight is entered (#641)', async () => {
+        serveWeighed();
+        mount();
+        await scanBox(MILK.EAN);
+        await press('Escape');
+        await press('F9');
+        await settleTransitions();
+        expect(text('scan-alert')).toContain('Enter the weight for RICE first');
+        await typeQty(qtyInputs()[0], '0.2');
+        await press('Enter');
+        expect(useCartStore().items[0].quantity).toBe(200);
+        expect(text('scan-alert')).not.toContain('Enter the weight');
+    });
+
+    it('drops the weight refusal once its line is removed (#641)', async () => {
+        serveWeighed();
+        mount();
+        await scanBox(MILK.EAN);
+        await press('Escape');
+        await press('F9');
+        await settleTransitions();
+        expect(text('scan-alert')).toContain('Enter the weight for RICE first');
+        expect(document.activeElement).toBe(qtyInputs()[0]);
+        await press('Delete');
+        expect(useCartStore().items).toHaveLength(0);
+        expect(text('scan-alert')).not.toContain('Enter the weight');
+    });
+
+    it('keeps the stock warning of a weight above stock (#641 review)', async () => {
+        serve(
+            () => Promise.resolve([]),
+            () => Promise.resolve({ ...weighed(UnitOfMeasure.KG), stock: 100 }),
+        );
+        mount();
+        await scanBox(MILK.EAN);
+        await press('Escape');
+        await press('F9');
+        await settleTransitions();
+        expect(text('scan-alert')).toContain('Enter the weight for RICE first');
+        await typeQty(qtyInputs()[0], '0.2');
+        await press('Enter');
+        expect(useCartStore().items[0].quantity).toBe(200);
+        expect(text('scan-alert')).not.toContain('Enter the weight');
+        expect(
+            document.querySelector('[data-testid="stock-warning"]')
+                ?.textContent,
+        ).toBeTruthy();
+    });
+
+    it("weighing another line keeps the named line's refusal (#641 review)", async () => {
+        serveWeighed();
+        mount();
+        await scanBox(MILK.EAN);
+        await typeQty(qtyInputs()[0], '0.5');
+        await press('Enter');
+        await scanBox(MILK.EAN);
+        await press('Escape');
+        await press('F9');
+        await settleTransitions();
+        expect(text('scan-alert')).toContain('Enter the weight for RICE first');
+        // Re-weigh line A: line B still waits.
+        await typeQty(qtyInputs()[0], '0.6');
+        await press('Enter');
+        expect(useCartStore().items[0].quantity).toBe(600);
+        expect(text('scan-alert')).toContain('Enter the weight for RICE first');
     });
 
     it('Tender & Charge and F9 are held until every line has a weight', async () => {
@@ -4575,6 +5120,191 @@ describe('Sell Alt + letter shortcuts (#556)', () => {
             ).toContain('hidden sm:inline-flex');
         }
     });
+
+    describe("the phone's Actions menu (#702)", () => {
+        const ITEMS = [
+            ['park-ticket', 'Park Ticket', 'Alt+P'],
+            ['parked-tickets', 'Parked (0)', 'Alt+R'],
+            ['cash-in', '+ Cash In', 'Alt+I'],
+            ['cash-drop', '- Cash Drop', 'Alt+O'],
+            ['end-shift', 'End Shift', 'Alt+S'],
+        ];
+        let media: ReturnType<typeof stubMatchMedia>;
+        beforeEach(() => {
+            media = stubMatchMedia(false);
+        });
+        afterEach(() => media.restore());
+
+        const el = (testid: string) =>
+            document.querySelector<HTMLButtonElement>(
+                `[data-testid="${testid}"]`,
+            );
+        const menu = () => document.querySelector('[role="menu"]');
+        /** The closing panel itself fades out for a moment. */
+        const isOpen = () =>
+            el('register-actions')?.getAttribute('aria-expanded') === 'true';
+        /** A tap: the click a pointer makes (`detail` 1). */
+        async function tapOpen() {
+            const button = el('register-actions')!;
+            await vi.advanceTimersByTimeAsync(10);
+            button.focus();
+            button.dispatchEvent(
+                new MouseEvent('click', { bubbles: true, detail: 1 }),
+            );
+            await flush();
+        }
+
+        it('holds every action, in order, with its name and key', async () => {
+            openShift();
+            withTicket();
+            mount();
+            expect(el('register-actions')!.textContent?.trim()).toBe('Actions');
+            expect(el('parked-count')!.textContent?.trim()).toBe('Parked (0)');
+            expect(el('end-shift')).toBeNull();
+            await tapOpen();
+            const items = [
+                ...menu()!.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+            ];
+            expect(
+                items.map((i) => [
+                    i.dataset.testid,
+                    i.textContent?.trim(),
+                    i.getAttribute('aria-keyshortcuts'),
+                ]),
+            ).toEqual(ITEMS);
+            for (const item of items)
+                expect(item.className).toContain('min-h-11');
+
+            // From sm up they are the same buttons again, and no menu.
+            media.set(true);
+            await flush();
+            expect(menu()).toBeNull();
+            expect(el('register-actions')).toBeNull();
+            for (const [testid, label, key] of ITEMS)
+                expect(el(testid)!.textContent?.trim()).toBe(`${label}${key}`);
+        });
+
+        it('keeps the disabled rules and hides the shift actions without a shift', async () => {
+            mount();
+            await tapOpen();
+            expect(el('park-ticket')!.disabled).toBe(true);
+            expect(el('parked-tickets')!.disabled).toBe(false);
+            expect(el('cash-in')).toBeNull();
+            expect(el('cash-drop')).toBeNull();
+            expect(el('end-shift')).toBeNull();
+        });
+
+        it('stays open after the tap that opened it; the next tap gives the focus to the scan box', async () => {
+            openShift();
+            mount();
+            await tapOpen();
+            expect(isOpen()).toBe(true);
+            expect(document.activeElement).toBe(el('register-actions'));
+            await tapOpen();
+            expect(isOpen()).toBe(false);
+            expect(document.activeElement).toBe(input());
+        });
+
+        it('Escape closes only the menu', async () => {
+            openShift();
+            mount();
+            await tapOpen();
+            await press('Escape');
+            expect(isOpen()).toBe(false);
+            expect(document.activeElement).toBe(el('register-actions'));
+        });
+
+        /** Taps the disabled Park Ticket: the browser drops the focus. */
+        async function tapDisabledPark() {
+            expect(el('park-ticket')!.disabled).toBe(true);
+            (document.activeElement as HTMLElement).blur();
+            await flush();
+            expect(document.activeElement).toBe(document.body);
+            expect(isOpen()).toBe(true);
+        }
+        /** Safari: the tapped button gets no focus, the scan box keeps it. */
+        async function tapWithoutFocus() {
+            await vi.advanceTimersByTimeAsync(10);
+            input().focus();
+            el('register-actions')!.dispatchEvent(
+                new MouseEvent('click', { bubbles: true, detail: 1 }),
+            );
+            await flush();
+            expect(isOpen()).toBe(true);
+        }
+
+        it.each(['a disabled item tapped', 'the focus in the scan box'])(
+            'a scan and Escape close it with %s',
+            async (how) => {
+                openShift();
+                mount();
+                const start = how.startsWith('a disabled')
+                    ? async () => {
+                          await tapOpen();
+                          await tapDisabledPark();
+                      }
+                    : tapWithoutFocus;
+                await start();
+                await press('4');
+                expect(isOpen()).toBe(false);
+                expect(document.activeElement).toBe(input());
+
+                input().value = 'mil';
+                input().dispatchEvent(new Event('input'));
+                await start();
+                expect((await press('Escape')).defaultPrevented).toBe(true);
+                expect(isOpen()).toBe(false);
+                expect(input().value).toBe('mil');
+            },
+        );
+
+        it('an item runs its action; the dialog closed, the scan box has the focus', async () => {
+            openShift();
+            withTicket();
+            mount();
+            const shift = useShiftStore();
+            await tapOpen();
+            await clickButton(el('cash-drop')!);
+            expect(isOpen()).toBe(false);
+            expect(shift.drawerAction).toBe(DrawerMovementType.CASH_DROP);
+            await tapOpen();
+            await clickButton(el('end-shift')!);
+            expect(shift.shiftOutOpen).toBe(true);
+            await tapOpen();
+            await clickButton(el('park-ticket')!);
+            expect(dialog('Label or customer note')).not.toBeNull();
+            await press('Escape');
+            expect(anyModalOpen.value).toBe(false);
+            expect(document.activeElement).toBe(input());
+        });
+
+        it('the Alt keys work with the menu open, and close it', async () => {
+            openShift();
+            withTicket();
+            mount();
+            await tapOpen();
+            await alt('R');
+            expect(isOpen()).toBe(false);
+            expect(anyModalOpen.value).toBe(true);
+        });
+
+        it.each(['button', 'item'])(
+            'a scanned digit leaves the open menu for the scan box (focus on the %s)',
+            async (where) => {
+                openShift();
+                withTicket();
+                mount();
+                await tapOpen();
+                if (where === 'item') await press('ArrowUp');
+                expect(document.activeElement).toBe(
+                    el(where === 'item' ? 'end-shift' : 'register-actions'),
+                );
+                await press('4');
+                expect(document.activeElement).toBe(input());
+                expect(isOpen()).toBe(false);
+            },
+        );
+    });
 });
 
 describe('Sell matches dialog (#572)', () => {
@@ -4630,6 +5360,88 @@ describe('Sell matches dialog (#572)', () => {
         input().dispatchEvent(new Event('input'));
         await flush();
         expect(document.querySelector('[data-testid="no-match"]')).toBeNull();
+    });
+
+    it('Escape clears a scan box whose text matches nothing (#645)', async () => {
+        serve(() => Promise.resolve([]));
+        mount();
+        input().focus();
+        input().value = '123';
+        input().dispatchEvent(new Event('input'));
+        await vi.advanceTimersByTimeAsync(MATCHES_DELAY_MS);
+        await flush();
+        expect(
+            document.querySelector('[data-testid="no-match"]'),
+        ).not.toBeNull();
+
+        const esc = new KeyboardEvent('keydown', {
+            key: 'Escape',
+            bubbles: true,
+            cancelable: true,
+        });
+        input().dispatchEvent(esc);
+        await flush();
+        expect(esc.defaultPrevented).toBe(true);
+        expect(input().value).toBe('');
+        expect(document.activeElement).toBe(input());
+        expect(document.querySelector('[data-testid="no-match"]')).toBeNull();
+
+        // An empty box leaves Escape alone.
+        const again = new KeyboardEvent('keydown', {
+            key: 'Escape',
+            bubbles: true,
+            cancelable: true,
+        });
+        input().dispatchEvent(again);
+        expect(again.defaultPrevented).toBe(false);
+    });
+
+    it('Escape before the matches open: a late answer opens nothing (#645)', async () => {
+        let answer: (rows: unknown[]) => void = () => {};
+        serve(
+            () =>
+                new Promise((resolve) => {
+                    answer = resolve as (rows: unknown[]) => void;
+                }),
+        );
+        mount();
+        input().focus();
+        input().value = 'mi';
+        input().dispatchEvent(new Event('input'));
+        await vi.advanceTimersByTimeAsync(MATCHES_DELAY_MS - 50);
+        input().dispatchEvent(
+            new KeyboardEvent('keydown', {
+                key: 'Escape',
+                bubbles: true,
+                cancelable: true,
+            }),
+        );
+        await flush();
+        expect(input().value).toBe('');
+        answer([MILK]);
+        await vi.advanceTimersByTimeAsync(MATCHES_DELAY_MS);
+        await flush();
+        expect(matchesOpen()).toBe(false);
+        expect(input().value).toBe('');
+    });
+
+    it('Escape mid-IME composition leaves the scan box alone (#645)', async () => {
+        serve(() => Promise.resolve([]));
+        mount();
+        input().focus();
+        input().value = 'ka';
+        input().dispatchEvent(new Event('input'));
+        await flush();
+        const esc = new KeyboardEvent('keydown', {
+            key: 'Escape',
+            bubbles: true,
+            cancelable: true,
+            isComposing: true,
+        });
+        input().dispatchEvent(esc);
+        await flush();
+        expect(esc.defaultPrevented).toBe(false);
+        expect(input().value).toBe('ka');
     });
 
     it('hides the no-match note while the ticket is locked', async () => {

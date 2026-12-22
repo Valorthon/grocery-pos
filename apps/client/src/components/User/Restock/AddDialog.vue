@@ -16,7 +16,7 @@
                     >Unit of measure
                     <select
                         v-model="formData.unit"
-                        class="w-full min-h-11 rounded-xl border border-slate-300 px-3"
+                        class="w-full min-h-11 px-3 py-2.5 rounded-control border border-line-strong bg-surface text-sm text-ink focus-ring focus-visible:border-leaf-600 transition-colors"
                     >
                         <option
                             v-for="unit in Object.values(UnitOfMeasure)"
@@ -46,7 +46,7 @@
                     v-model="formData.EAN"
                     v-model:selected="selectedProduct"
                     :options="matchOptions"
-                    label="Search Product (EAN or Name)"
+                    label="Search product (barcode or name)"
                     placeholder="Start typing..."
                     :maxlength="STRING_LIMITS.PRODUCT_NAME"
                     :loading="isLoadingMatches"
@@ -101,12 +101,12 @@
                 />
                 <BaseInput
                     v-model="formData.unitCost"
-                    :label="`Unit Cost (₱/${unitLabel(picked?.unit ?? formData.unit)})`"
+                    :label="`Unit cost (₱/${unitLabel(picked?.unit ?? formData.unit)})`"
                     inputmode="decimal"
                     autocomplete="off"
                     placeholder="0.00"
                     :help="RESTOCK_HELP.unitCost"
-                    help-label="About Unit Cost"
+                    help-label="About unit cost"
                     :error="errors.unitCost"
                 />
             </div>
@@ -120,7 +120,7 @@
             <template v-if="formData.isNewProduct">
                 <BaseInput
                     v-model="formData.name"
-                    label="Product Name"
+                    label="Product name"
                     :maxlength="STRING_LIMITS.PRODUCT_NAME"
                     :error="errors.name"
                     @update:model-value="clearError('name')"

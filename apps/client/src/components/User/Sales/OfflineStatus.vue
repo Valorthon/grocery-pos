@@ -8,7 +8,7 @@
             status.clockWarning ||
             status.state?.lease
         "
-        class="shrink-0 px-3 py-2 bg-amber-50 border-b border-amber-200 text-sm flex flex-wrap items-center gap-2"
+        class="shrink-0 px-3 py-1 sm:py-2 bg-amber-50 border-b border-amber-200 text-sm flex flex-wrap items-center gap-x-2 sm:gap-y-2"
         role="status"
         data-testid="offline-status"
     >

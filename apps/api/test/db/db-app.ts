@@ -16,13 +16,12 @@ import { TERMINAL_ID_HEADER } from '@grocery-pos/contracts';
 import { DEFAULT_TEST_TERMINAL } from '../../src/common/testing/access-harness';
 import { createHmac, randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
-import { INestApplication, VersioningType } from '@nestjs/common';
+import type { INestApplication } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { getConnectionToken, getModelToken } from '@nestjs/mongoose';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
-import cookieParser from 'cookie-parser';
-import mongoose, { Connection, Model, Types } from 'mongoose';
+import mongoose, { ClientSession, Connection, Model, Types } from 'mongoose';
 import {
     gtinCheckDigit,
     PaymentType,
@@ -32,9 +31,8 @@ import { AppModule } from '../../src/app.module';
 import { SessionLivenessService } from '../../src/auth/session-liveness.service';
 import type { JWTPayload } from '../../src/auth/types';
 import { Role } from '../../src/auth/types';
-import { useBodyParsers } from '../../src/common/body-parsers';
-import { applyTrustProxy } from '../../src/common/http-topology';
-import { createValidationPipe } from '../../src/common/pipes/validation.pipe';
+import { configureHttpApp } from '../../src/common/http-app';
+import { TypedConfigService } from '../../src/common/typed-config/typed-config.service';
 import { DB_PREFIX, uriWithDb } from './db-uri';
 
 const COOKIE_SECRET = process.env.COOKIE_SECRET!;
@@ -105,8 +103,8 @@ export interface DbApp {
 }
 
 /**
- * Boots AppModule on this file's throwaway database. Mirrors main.ts: the
- * global ValidationPipe, signed cookies and URI versioning. Boot it once
+ * Boots AppModule on this file's throwaway database behind main.ts's own
+ * middleware (`configureHttpApp`). Boot it once
  * per spec file: the env (and so the database) is fixed at import.
  */
 export async function bootDbApp(
@@ -126,12 +124,7 @@ export async function bootDbApp(
         logger: ['error'],
         bodyParser: false,
     });
-    useBodyParsers(app);
-    // As main.ts: single-pc, dev and test trust no proxy (#358).
-    applyTrustProxy(app, process.env.APP_ENV ?? '');
-    app.useGlobalPipes(createValidationPipe());
-    app.use(cookieParser(COOKIE_SECRET));
-    app.enableVersioning({ defaultVersion: '1', type: VersioningType.URI });
+    configureHttpApp(app, app.get(TypedConfigService));
     await app.listen(0, '127.0.0.1');
 
     const server = app.getHttpServer();
@@ -196,15 +189,19 @@ export async function bootDbApp(
 
 /** See the file comment: production checks, minus the suite's shortcuts. */
 class SuiteSessionLiveness extends SessionLivenessService {
-    override async isLive(payload: JWTPayload): Promise<boolean> {
+    override async isLive(
+        payload: JWTPayload,
+        session?: ClientSession,
+    ): Promise<boolean> {
         const row = await this.users
             .findById(payload.userId)
             .select('isActive')
+            .session(session ?? null)
             .lean<{ isActive?: boolean }>();
         if (!row) return true;
         if (row.isActive === false) return false;
         if (payload.sid === payload.userId) return true;
-        return super.isLive(payload);
+        return super.isLive(payload, session);
     }
 }
 

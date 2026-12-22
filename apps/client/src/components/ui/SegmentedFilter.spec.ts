@@ -71,8 +71,15 @@ describe('SegmentedFilter (#242)', () => {
     it('wraps so every chip stays reachable on a phone (#261)', async () => {
         await mount(vi.fn());
         const group = document.querySelector('[role=group]')!;
-        for (const c of ['flex-wrap', 'gap-px', 'bg-line'])
+        for (const c of ['sm:flex-wrap', 'gap-px', 'bg-line'])
             expect(group.classList).toContain(c);
         for (const b of buttons()) expect(b.className).not.toMatch(/border-l/);
+    });
+    it('keeps the chips on one scrolling row below sm (#631)', async () => {
+        await mount(vi.fn());
+        const group = document.querySelector('[role=group]')!;
+        for (const c of ['flex-nowrap', 'overflow-x-auto', 'max-w-full'])
+            expect(group.classList).toContain(c);
+        for (const b of buttons()) expect(b.classList).toContain('shrink-0');
     });
 });

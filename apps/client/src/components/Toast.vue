@@ -57,6 +57,7 @@ import { computed } from 'vue';
 import { Color, useUIStore } from '@/stores/ui';
 import ToastItem from './ToastItem.vue';
 import { toastPlacement, type Placement } from './toast-placement';
+import { useMediaQuery } from '@/composables/useMediaQuery';
 import { anyModalOpen } from './ui/modal-stack';
 
 /**
@@ -66,7 +67,8 @@ import { anyModalOpen } from './ui/modal-stack';
  * politely. A long stack scrolls instead of covering the page.
  *
  * Where it sits is the layout's choice (`uiStore.toastPlacement`, #85):
- * top-right in the admin layout, top-centre when an error is shown;
+ * in the admin layout top-right from `sm` and bottom-centre below it
+ * (#631), top-centre when an error is shown;
  * bottom-center in the seller layout, so
  * it never covers the register's scan box or the top of the ticket. On
  * the register it also keeps clear of the tender sheet's Tender & Charge
@@ -98,10 +100,18 @@ const placement = computed<Placement>(() => {
     );
 });
 
+/** The admin stack is at the bottom only below sm (#631). */
+const isSmall = useMediaQuery('(max-width: 39.999rem)', false);
+const slidesFromTop = computed(() => {
+    const stack = placement.value.stack;
+    if (stack.startsWith('top-')) return true;
+    return stack.includes('sm:top-4') && !isSmall.value;
+});
+
 /** A toast slides in from the edge it sits at. */
 const transition = computed(() => ({
     enterActiveClass: 'transition duration-200 ease-out',
-    enterFromClass: placement.value.stack.startsWith('top-')
+    enterFromClass: slidesFromTop.value
         ? 'opacity-0 -translate-y-2'
         : 'opacity-0 translate-y-2',
     enterToClass: 'opacity-100 translate-y-0',

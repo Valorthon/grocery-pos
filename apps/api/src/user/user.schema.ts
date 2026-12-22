@@ -36,7 +36,11 @@ export class User {
     @Prop({ type: String, select: false })
     overridePinVersion?: string;
 
-    /** Serializes approval consumption with role, activation and PIN changes. */
+    /**
+     * Serializes approval consumption, sales, logins (#373) and account
+     * changes by this user (#374) with password, role, activation and PIN
+     * changes and logout.
+     */
     @Prop({ type: Number, default: 0, select: false })
     overrideApprovalLock?: number;
 
