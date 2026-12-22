@@ -460,7 +460,7 @@ import {
 
 const props = defineProps<{
     modelValue: boolean;
-    /** Preview total due, in centavos, from `previewSale` in Sell.vue. */
+    /** Preview total due, in centavos, from `useRegisterDiscount`. */
     total: number;
     initialMethod?: PaymentType;
     cashOnly?: boolean;
