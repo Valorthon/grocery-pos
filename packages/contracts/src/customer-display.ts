@@ -48,8 +48,11 @@ export type CustomerDisplayState =
           discount: number;
           total: number;
       }
-    /** GCash picked in Complete Payment; for a split, the GCash part. */
-    | { screen: 'gcash'; amount: number; qr: GcashQrImage | null }
+    /**
+     * GCash picked in Complete Payment; for a split, the GCash part. `qr` is
+     * the `id` of the `qr` message with the image, null for the amount alone.
+     */
+    | { screen: 'gcash'; amount: number; qr: number | null }
     /** A recorded sale. `cash` and `gcash` are null when not used. */
     | {
           screen: 'paid';
@@ -74,13 +77,16 @@ export type CustomerDisplayRegisterMessage =
           type: 'state';
           /** When this page was last the one in use (ms); the highest wins. */
           activeAt: number;
-          /** Goes up with every change of what this page shows. */
-          seq: number;
           storeName: string;
           state: CustomerDisplayState;
       })
-    /** The answer to a `ping`: still here, showing `seq`. */
-    | (FromRegister & { type: 'alive'; activeAt: number; seq: number })
+    /**
+     * The QR of one GCash pick, sent once before the states that name its
+     * `id`: up to 550 KB, too much to repeat on every keystroke of a split.
+     */
+    | (FromRegister & { type: 'qr'; id: number; image: GcashQrImage })
+    /** The answer to a `ping`: still here. */
+    | (FromRegister & { type: 'alive'; activeAt: number })
     /** The register page closed or was left. */
     | (FromRegister & { type: 'gone' })
     /** Is a display open? It answers `hello`. */
@@ -166,11 +172,9 @@ function parseState(raw: unknown): CustomerDisplayState | null {
             return { screen: 'basket', lines, active, discount, total };
         }
         case 'gcash': {
-            if (!isCount(raw.amount)) return null;
-            const qr = raw.qr === null ? null : parseQr(raw.qr);
-            // A broken image is refused whole, not shown as "no QR".
-            if (raw.qr !== null && !qr) return null;
-            return { screen: 'gcash', amount: raw.amount, qr };
+            const { amount, qr } = raw;
+            if (!isCount(amount) || !(qr === null || isCount(qr))) return null;
+            return { screen: 'gcash', amount, qr };
         }
         case 'paid': {
             const { total, cash, gcash, change } = raw;
@@ -201,15 +205,21 @@ export function parseCustomerDisplayMessage(
     if (type === 'hello' || type === 'ping' || type === 'bye')
         return { v, type };
 
-    const { source, activeAt, seq, storeName } = raw;
+    const { source, activeAt, storeName } = raw;
     if (!isText(source, 100) || !source) return null;
     if (type === 'gone' || type === 'find') return { v, type, source };
-    if (!isCount(activeAt) || !isCount(seq)) return null;
-    if (type === 'alive') return { v, type, source, activeAt, seq };
+    if (type === 'qr') {
+        const image = parseQr(raw.image);
+        return image && isCount(raw.id)
+            ? { v, type, source, id: raw.id, image }
+            : null;
+    }
+    if (!isCount(activeAt)) return null;
+    if (type === 'alive') return { v, type, source, activeAt };
     if (type !== 'state' || !isText(storeName, SETTINGS_LIMITS.STORE_NAME))
         return null;
     const state = parseState(raw.state);
-    return state && { v, type, source, activeAt, seq, storeName, state };
+    return state && { v, type, source, activeAt, storeName, state };
 }
 
 /** Whether `raw` comes from a newer build than this one. */

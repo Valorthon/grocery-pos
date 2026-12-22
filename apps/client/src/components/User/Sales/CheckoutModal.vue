@@ -713,7 +713,8 @@ watch(
 );
 
 const gcashDue = computed(() => {
-    if (!props.modelValue) return null;
+    // Offline it can't be recorded, so the customer must not pay it.
+    if (!props.modelValue || props.cashOnly) return null;
     if (method.value === PaymentType.GCASH) return total.value;
     if (
         method.value === PaymentType.SPLIT &&

@@ -14,9 +14,11 @@ import {
     UnitOfMeasure,
 } from '@grocery-pos/contracts';
 import { startCustomerDisplay } from '@/customer-display/boot';
+import { FULL_SCREEN_MS } from '@/customer-display/open-window';
 import { FIND_DISPLAY_MS } from '@/customer-display/useDisplayPublisher';
 import { initialSettings, storePresentation } from '@/settings/presentation';
-import { useCartStore } from '@/stores/cart';
+import { lineKey, useCartStore } from '@/stores/cart';
+import { useOfflineStore } from '@/stores/offline';
 import { useShiftStore } from '@/stores/shift';
 import { useUIStore } from '@/stores/ui';
 import { stubBroadcastChannel } from '@/testing/broadcast-channel';
@@ -97,6 +99,9 @@ beforeEach(() => {
     );
 });
 afterEach(() => {
+    // The display refuses anything else, and would freeze on what it has.
+    for (const message of bus.sent)
+        expect(parseCustomerDisplayMessage(message)).toEqual(message);
     registers.forEach((app) => app.unmount());
     registers = [];
     closeDisplay();
@@ -236,6 +241,65 @@ describe('the register feeds the customer display (#603)', () => {
         expect(highlighted()).toContain('RICE');
     });
 
+    it('shows the undiscounted total while the discount is refused', async () => {
+        openRegister();
+        openDisplay();
+        const cart = useCartStore();
+        const fixed = (value: number) =>
+            cart.setDiscount({ type: DiscountType.FIXED, value, reason: 'x' });
+        const discounted = () => !!byId('discount');
+        cart.add({ ...MILK, unitPrice: 10000 });
+        cart.add({ ...MILK, product: 'p-egg', name: 'EGG', unitPrice: 8000 });
+        // Typed as "500" on a P180.00 ticket, digit by digit.
+        for (const [value, total, applied] of [
+            [500, '₱175.00', true],
+            [5000, '₱130.00', true],
+            [50000, '₱180.00', false],
+            [18000, '₱180.00', false],
+            [9000, '₱90.00', true],
+        ] as const) {
+            fixed(value);
+            await flush();
+            expect(shown()).toContain(`Total${total}`);
+            expect(discounted()).toBe(applied);
+        }
+        // A line removed under a discount that no longer fits.
+        cart.remove(lineKey(cart.items[0]));
+        await flush();
+        expect(shown()).not.toContain('MILK');
+        expect(shown()).toContain('Total₱80.00');
+        expect(discounted()).toBe(false);
+        // Only a line still waiting for its weight.
+        cart.clear();
+        const rice = cart.addWeighed(RICE)!;
+        fixed(1000);
+        await flush();
+        expect(shown()).toMatch(/RICE\s*Weighing….*Total₱0.00/);
+        cart.setQuantity(rice, 1000);
+        await flush();
+        expect(shown()).toContain('Total₱170.00');
+        expect(discounted()).toBe(true);
+    });
+
+    it('welcomes rather than freeze when a ticket cannot be sent', async () => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        openRegister();
+        openDisplay();
+        const cart = useCartStore();
+        cart.add(MILK);
+        await flush();
+        cart.add({ ...MILK, product: 'p-x', name: 'X'.repeat(51) });
+        await flush();
+        cart.add(MILK);
+        await flush();
+        expect(screen()).toBe('idle');
+        expect(cart.items).toHaveLength(2);
+        expect(error).toHaveBeenCalledTimes(1);
+        cart.remove(lineKey(cart.items[1]));
+        await flush();
+        expect(shown()).toContain('MILK');
+    });
+
     it('sends nothing private in a whole sale', async () => {
         await atPayment();
         useCartStore().setDiscount({
@@ -267,16 +331,14 @@ describe('the register feeds the customer display (#603)', () => {
             'u-ana',
         ])
             expect(said).not.toContain(secret);
-        // The parser rebuilds a message from its known fields alone.
-        for (const message of bus.sent)
-            expect(parseCustomerDisplayMessage(message)).toEqual(message);
         expect(new Set(bus.sent.flatMap((m) => Object.keys(m)))).toEqual(
             new Set([
                 'v',
                 'type',
                 'source',
                 'activeAt',
-                'seq',
+                'id',
+                'image',
                 'storeName',
                 'state',
             ]),
@@ -388,6 +450,14 @@ describe('paying by GCash on the customer display (#603)', () => {
         await type('Customer cash given', '100');
         expect(shown()).toMatch(/Pay\s*₱90.00/);
         expect(qrReads()).toBe(1);
+        // Up to 550 KB: sent once per pick, not on every keystroke.
+        expect(bus.sent.filter((m) => m.type === 'qr')).toHaveLength(1);
+        expect(document.querySelector('#display img')).not.toBeNull();
+        // A display opened now gets it too.
+        closeDisplay();
+        openDisplay();
+        await flush();
+        expect(document.querySelector('#display img')).not.toBeNull();
         await type('Customer cash given', '200');
         expect(screen()).toBe('basket');
     });
@@ -421,6 +491,23 @@ describe('paying by GCash on the customer display (#603)', () => {
             expect(shown()).toMatch(/Pay\s*₱190.00/);
             expect(document.querySelector('#display img')).toBeNull();
         }
+    });
+
+    it('takes the request down when the connection drops', async () => {
+        await atPayment();
+        await method(PaymentType.GCASH);
+        expect(screen()).toBe('gcash');
+        useOfflineStore().connected = false;
+        await flush();
+        expect(screen()).toBe('basket');
+        await method(PaymentType.CASH);
+        useOfflineStore().connected = true;
+        await method(PaymentType.SPLIT);
+        await type('Customer cash given', '40');
+        expect(screen()).toBe('gcash');
+        useOfflineStore().connected = false;
+        await flush();
+        expect(screen()).toBe('basket');
     });
 
     it('drops a QR that arrives after the cashier moved on', async () => {
@@ -532,7 +619,6 @@ describe('windows that come and go (#603)', () => {
             type: 'state',
             source: 'other',
             activeAt: later,
-            seq: 1,
             storeName: 'ANA STORE',
             state: { screen: 'gcash', amount: 100, qr: null },
         };
@@ -542,7 +628,7 @@ describe('windows that come and go (#603)', () => {
         window.dispatchEvent(new Event('focus'));
         await flush();
         expect(shown()).toContain('EGG');
-        other.postMessage({ ...theirs, seq: 2 });
+        other.postMessage(theirs);
         await flush();
         expect(shown()).toContain('EGG');
     });
@@ -556,7 +642,10 @@ describe('the Open customer display button (#603)', () => {
         const w = {
             closed: false,
             location: { href: 'about:blank' },
-            focus: vi.fn(),
+            document: Object.assign(new EventTarget(), {
+                fullscreenElement: null,
+            }),
+            postMessage: vi.fn(),
         };
         const open = vi
             .spyOn(window, 'open')
@@ -574,12 +663,15 @@ describe('the Open customer display button (#603)', () => {
         expect(toast().join()).toContain('Drag the customer display');
         expect(document.activeElement).toBe(byId('scan-input'));
 
-        // With one open the answer comes at once, and no window is opened.
-        openDisplay();
+        // Pressed again, twice at once: one try, and no window is opened.
         await click(openButton()!);
+        await click(openButton()!);
+        await vi.advanceTimersByTimeAsync(FULL_SCREEN_MS);
         await flush();
         expect(open).toHaveBeenCalledTimes(1);
+        expect(w.postMessage).toHaveBeenCalledTimes(1);
         expect(toast().join()).toContain('already open');
+        expect(document.activeElement).toBe(byId('scan-input'));
         w.closed = true;
     });
 

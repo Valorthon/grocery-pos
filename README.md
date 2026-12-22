@@ -420,14 +420,17 @@ cash received and change.
    **Allow** and the display opens on the other screen. If it was blocked,
    drag the window there. If Chrome blocks the pop-up, allow pop-ups for this
    site and press the button again.
-4. Click the display once to make it full screen, then **click back on the
-   register** before scanning.
+4. Press the screen button again: the display goes full screen.
+5. **Click once on the register**, then scan. The click matters: the scanner
+   types into whichever window was used last.
 
 The display needs no login and has no buttons. It shows the register of the
 same Chrome profile on the same PC, online or offline, and goes back to
-"Welcome!" when the register closes (within about 20 seconds if it crashes).
-Reloading either window is safe; a reloaded display needs one click to be full
-screen again. With several register tabs it follows the one last used.
+"Welcome!" when the register closes. With several register tabs it follows the
+one last used. Reloading either window is safe; press the button to make a
+reloaded display full screen again. If the register page crashes, a display
+opened by its button crashes with it: reload the register, close the dead
+display window and press the button again.
 
 ## Categories (#39)
 

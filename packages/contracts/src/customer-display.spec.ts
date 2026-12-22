@@ -33,7 +33,6 @@ const message = (state: unknown) => ({
     type: 'state',
     source: 'a',
     activeAt: 1,
-    seq: 1,
     storeName: 'Store',
     state,
 });
@@ -45,12 +44,13 @@ describe('customer display messages (#603)', () => {
         { v, type: 'bye' },
         { v, type: 'gone', source: 'a' },
         { v, type: 'find', source: 'a' },
-        { v, type: 'alive', source: 'a', activeAt: 0, seq: 3 },
+        { v, type: 'alive', source: 'a', activeAt: 0 },
+        { v, type: 'qr', source: 'a', id: 1, image: QR },
         message({ screen: 'idle' }),
         message(BASKET),
         message({ ...BASKET, active: null }),
         message({ screen: 'gcash', amount: 100, qr: null }),
-        message({ screen: 'gcash', amount: 100, qr: QR }),
+        message({ screen: 'gcash', amount: 100, qr: 1 }),
         message(PAID),
         message({ ...PAID, cash: null, gcash: 19000 }),
     ])('reads $type back unchanged', (raw) => {
@@ -65,16 +65,10 @@ describe('customer display messages (#603)', () => {
             lines: [{ ...LINE, ...extra }],
         });
         expect(parse({ ...raw, ...extra })).toEqual(message(BASKET));
-        expect(
-            parse(
-                message({
-                    screen: 'gcash',
-                    amount: 1,
-                    qr: { ...QR, ...extra },
-                    ...extra,
-                }),
-            ),
-        ).toEqual(message({ screen: 'gcash', amount: 1, qr: QR }));
+        const qr = { v, type: 'qr', source: 'a', id: 1, image: QR };
+        expect(parse({ ...qr, ...extra, image: { ...QR, ...extra } })).toEqual(
+            qr,
+        );
     });
 
     it.each<readonly [string, unknown]>([
@@ -87,7 +81,6 @@ describe('customer display messages (#603)', () => {
         ['no source', { v, type: 'gone' }],
         ['an empty source', { v, type: 'gone', source: '' }],
         ['a bad time', { ...message(BASKET), activeAt: '1' }],
-        ['a bad seq', { v, type: 'alive', source: 'a', activeAt: 1, seq: -1 }],
         [
             'a long store name',
             { ...message(BASKET), storeName: 'x'.repeat(121) },
@@ -124,20 +117,25 @@ describe('customer display messages (#603)', () => {
         ['a GCash without qr', message({ screen: 'gcash', amount: 1 })],
         [
             'an SVG',
-            message({
-                screen: 'gcash',
-                amount: 1,
-                qr: { ...QR, mimeType: 'image/svg+xml' },
-            }),
+            {
+                v,
+                type: 'qr',
+                source: 'a',
+                id: 1,
+                image: { ...QR, mimeType: 'image/svg+xml' },
+            },
         ],
         [
             'an image that is not base64',
-            message({
-                screen: 'gcash',
-                amount: 1,
-                qr: { ...QR, data: '"><script>' },
-            }),
+            {
+                v,
+                type: 'qr',
+                source: 'a',
+                id: 1,
+                image: { ...QR, data: '"><script>' },
+            },
         ],
+        ['an image without id', { v, type: 'qr', source: 'a', image: QR }],
         ['a paid total', message({ ...PAID, total: null })],
         ['a change', message({ ...PAID, change: undefined })],
         ['a cash', message({ ...PAID, cash: 'x' })],

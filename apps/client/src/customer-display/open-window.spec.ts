@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 type Opened = { href: string; close: () => void; focus: () => void };
 let openCustomerDisplay: typeof import('./open-window').openCustomerDisplay;
 let DISPLAY_WINDOW: string;
+let GO_FULL_SCREEN: string;
+let FULL_SCREEN_MS: number;
 
 const REGISTER = {
     availLeft: 0,
@@ -21,15 +23,27 @@ const SECOND = {
 const nobody = () => Promise.resolve(false);
 const somebody = () => Promise.resolve(true);
 
-/** The window `window.open` answers with, at `href`. */
-function fakeWindow(href = 'about:blank') {
+/**
+ * The window `window.open` answers with, at `href`. `fills`: it goes full
+ * screen when a click is lent to it.
+ */
+function fakeWindow(href = 'about:blank', fills = true) {
+    const page = Object.assign(new EventTarget(), {
+        fullscreenElement: null as unknown,
+    });
     const w = {
         closed: false,
         location: { href },
+        document: page,
         focus: vi.fn(),
         close: vi.fn(),
+        postMessage: vi.fn(() => {
+            if (!fills) return;
+            page.fullscreenElement = {};
+            page.dispatchEvent(new Event('fullscreenchange'));
+        }),
     };
-    return w as typeof w & Window & Opened;
+    return w as unknown as typeof w & Window & Opened;
 }
 function screens(
     list: (typeof REGISTER)[] | Error,
@@ -52,7 +66,8 @@ const open = () => vi.mocked(window.open);
 
 beforeEach(async () => {
     vi.resetModules();
-    ({ openCustomerDisplay, DISPLAY_WINDOW } = await import('./open-window'));
+    ({ openCustomerDisplay, DISPLAY_WINDOW, GO_FULL_SCREEN, FULL_SCREEN_MS } =
+        await import('./open-window'));
     vi.spyOn(window, 'open');
     window.name = '';
 });
@@ -114,9 +129,17 @@ describe('opening the customer display (#603)', () => {
         const w = fakeWindow();
         open().mockReturnValue(w);
         await openCustomerDisplay(nobody);
-        expect(await openCustomerDisplay(somebody)).toBe('already-open');
+        expect(await openCustomerDisplay(somebody)).toBe('full-screen');
+        expect(w.postMessage).toHaveBeenCalledExactlyOnceWith(GO_FULL_SCREEN, {
+            targetOrigin: window.location.origin,
+            delegate: 'fullscreen',
+        });
+        // Full screen already: there is nothing to lend.
+        expect(await openCustomerDisplay(somebody)).toBe('full-screen');
+        expect(w.postMessage).toHaveBeenCalledTimes(1);
         expect(open()).toHaveBeenCalledTimes(1);
-        expect(w.focus).toHaveBeenCalledTimes(1);
+        // The scanner types where the focus is.
+        expect(w.focus).not.toHaveBeenCalled();
         Object.assign(w, { closed: true });
         open().mockReturnValue(fakeWindow());
         expect(await openCustomerDisplay(nobody)).toBe('window');
@@ -125,11 +148,20 @@ describe('opening the customer display (#603)', () => {
     it('finds its display after a reload without loading it again', async () => {
         const w = fakeWindow('https://pos.example/customer-display');
         open().mockReturnValue(w);
-        expect(await openCustomerDisplay(somebody)).toBe('already-open');
-        expect(w.focus).toHaveBeenCalled();
+        expect(await openCustomerDisplay(somebody)).toBe('full-screen');
         expect(w.location.href).toBe('https://pos.example/customer-display');
         await openCustomerDisplay(somebody);
         expect(open()).toHaveBeenCalledTimes(1);
+    });
+
+    it('says so when the browser keeps it a window', async () => {
+        vi.useFakeTimers();
+        open().mockReturnValue(fakeWindow('about:blank', false));
+        await openCustomerDisplay(nobody);
+        const again = openCustomerDisplay(somebody);
+        await vi.advanceTimersByTimeAsync(FULL_SCREEN_MS);
+        expect(await again).toBe('already-open');
+        vi.useRealTimers();
     });
 
     it('leaves no second window when another tab has the display', async () => {

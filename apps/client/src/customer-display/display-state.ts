@@ -2,7 +2,6 @@ import {
     CUSTOMER_DISPLAY_LINES_MAX,
     type CustomerDisplayLine,
     type CustomerDisplayState,
-    type GcashQrImage,
     quantityAmount,
     type Receipt,
     TenderType,
@@ -25,11 +24,20 @@ function displayLine(item: CartItem): CustomerDisplayLine {
     };
 }
 
-/** The ticket. `active` is the index of the newest or last changed line. */
+/**
+ * The ticket. `active` is the index of the newest or last changed line. A
+ * discount the register itself refuses (over the subtotal, say) is not
+ * applied, so the customer sees the undiscounted total until it is valid.
+ */
 export function basketState(
     items: readonly CartItem[],
     active: number | null,
-    amounts: { discountAmount: number; total: number },
+    amounts: {
+        subtotal: number;
+        discountAmount: number;
+        total: number;
+        isChargeable: boolean;
+    },
 ): CustomerDisplayState {
     // Only the newest lines of an impossibly long ticket.
     const skipped = Math.max(0, items.length - CUSTOMER_DISPLAY_LINES_MAX);
@@ -37,19 +45,8 @@ export function basketState(
         screen: 'basket',
         lines: items.slice(skipped).map(displayLine),
         active: active !== null && active >= skipped ? active - skipped : null,
-        discount: amounts.discountAmount,
-        total: amounts.total,
-    };
-}
-
-export function gcashState(
-    amount: number,
-    qr: GcashQrImage | null,
-): CustomerDisplayState {
-    return {
-        screen: 'gcash',
-        amount,
-        qr: qr && { mimeType: qr.mimeType, data: qr.data },
+        discount: amounts.isChargeable ? amounts.discountAmount : 0,
+        total: amounts.isChargeable ? amounts.total : amounts.subtotal,
     };
 }
 

@@ -8,6 +8,7 @@ import {
 } from '@grocery-pos/contracts';
 import { stubBroadcastChannel } from '@/testing/broadcast-channel';
 import { startCustomerDisplay } from './boot';
+import { GO_FULL_SCREEN } from './open-window';
 import {
     displayReloader,
     MAX_MISSED_PINGS,
@@ -58,12 +59,10 @@ const basket = (
 
 /** A register tab's messages. */
 function tab(source: string, activeAt = 1) {
-    let seq = 0;
-    const base = () => ({ v, source, activeAt, seq });
+    const base = () => ({ v, source, activeAt });
     return {
         async show(state: unknown, at = activeAt) {
             activeAt = at;
-            seq += 1;
             register.postMessage({
                 ...base(),
                 type: 'state',
@@ -73,8 +72,14 @@ function tab(source: string, activeAt = 1) {
             await nextTick();
             await nextTick();
         },
-        /** A state the display never got. */
-        lose: () => (seq += 1),
+        qr: (id: number, data: string) =>
+            register.postMessage({
+                v,
+                source,
+                type: 'qr',
+                id,
+                image: { mimeType: 'image/png', data },
+            }),
         alive: () => register.postMessage({ ...base(), type: 'alive' }),
         async gone() {
             register.postMessage({ v, source, type: 'gone' });
@@ -195,11 +200,12 @@ describe('customer display page (#603)', () => {
         await a.show({ screen: 'gcash', amount: 12345, qr: null });
         expect(text()).toMatch(/Pay\s*₱123.45\s*via GCash/);
         expect(document.querySelector('img')).toBeNull();
-        await a.show({
-            screen: 'gcash',
-            amount: 12345,
-            qr: { mimeType: 'image/png', data: 'QQ==' },
-        });
+        // Another tab's image, or one it never got, is never shown.
+        tab('b').qr(1, 'Tg==');
+        await a.show({ screen: 'gcash', amount: 12345, qr: 1 });
+        expect(document.querySelector('img')).toBeNull();
+        a.qr(2, 'QQ==');
+        await a.show({ screen: 'gcash', amount: 12345, qr: 2 });
         expect(document.querySelector('img')!.getAttribute('src')).toBe(
             'data:image/png;base64,QQ==',
         );
@@ -329,16 +335,13 @@ describe('which register the display follows (#603)', () => {
         expect(sentTypes()).toEqual(['alive', 'hello']);
     });
 
-    it('asks again when a state was lost or a tab in use is heard late', async () => {
+    it('asks when a tab in use is heard late or looks for it', async () => {
         open();
         const a = tab('a', 10);
         await a.show(basket(['MILK']));
         bus.sent.length = 0;
         a.alive();
         expect(sentTypes()).toEqual(['alive']);
-        a.lose();
-        a.alive();
-        expect(sentTypes()).toEqual(['alive', 'alive', 'hello']);
         tab('b', 20).alive();
         expect(lastType()).toBe('hello');
         register.postMessage({ v, type: 'find', source: 'b' });
@@ -374,6 +377,29 @@ describe("the display's window (#603)", () => {
         });
         window.dispatchEvent(new MouseEvent('click'));
         expect(requestFullscreen).toHaveBeenCalledTimes(2);
+    });
+
+    it("goes full screen on the register's click, and on no other message", () => {
+        const say = (init: MessageEventInit) =>
+            window.dispatchEvent(new MessageEvent('message', init));
+        const origin = window.location.origin;
+        open();
+        // Opened by hand: nobody to take it from.
+        say({ origin, data: GO_FULL_SCREEN });
+        window.opener = window;
+        for (const init of [
+            { origin, data: GO_FULL_SCREEN, source: null },
+            { origin, data: { type: GO_FULL_SCREEN }, source: window },
+            {
+                origin: 'https://evil.example',
+                data: GO_FULL_SCREEN,
+                source: window,
+            },
+        ])
+            say(init);
+        expect(requestFullscreen).not.toHaveBeenCalled();
+        say({ origin, data: GO_FULL_SCREEN, source: window });
+        expect(requestFullscreen).toHaveBeenCalledTimes(1);
     });
 
     it('gives a key typed on it back to the register', () => {

@@ -8,7 +8,7 @@ import {
     UnitOfMeasure,
 } from '@grocery-pos/contracts';
 import type { CartItem } from '@/stores/cart';
-import { basketState, gcashState, paidState } from './display-state';
+import { basketState, paidState } from './display-state';
 
 /** Fields a later change might add to the cart or the receipt. */
 const PRIVATE = {
@@ -66,6 +66,7 @@ const amounts = {
     subtotal: 27100,
     discountAmount: 0,
     total: 27100,
+    isChargeable: true,
 };
 
 /** Every key anywhere in `value`. */
@@ -98,18 +99,17 @@ describe('what the customer display is told (#603)', () => {
         );
     });
 
-    it('sends exactly these fields of a GCash request', () => {
-        const qr = { ...PRIVATE, mimeType: 'image/png', data: 'QQ==' } as const;
-        const state = gcashState(500, qr);
-        expect(state).toEqual({
-            screen: 'gcash',
-            amount: 500,
-            qr: { mimeType: 'image/png', data: 'QQ==' },
+    it('leaves out a discount the register refuses', () => {
+        const refused = {
+            subtotal: 8000,
+            discountAmount: 9000,
+            total: -1000,
+            isChargeable: false,
+        };
+        expect(basketState([milk], 0, refused)).toMatchObject({
+            discount: 0,
+            total: 8000,
         });
-        expect(keysOf(state)).toEqual(
-            'amount data mimeType qr screen'.split(' '),
-        );
-        expect(gcashState(500, null)).toMatchObject({ qr: null });
     });
 
     it('sends exactly these fields of a sale', () => {

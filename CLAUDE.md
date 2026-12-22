@@ -1317,19 +1317,31 @@ requestId}`. A 5xx never carries details or internals.
   figures come from the receipt only and stay until Next Sale. A newer
   version makes the display reload, at most once a minute.
 - The register (`useDisplayPublisher`) sends only while a display is open,
-  after the render, and never throws into a sale. It sends nothing after its
-  `gone`, or the display would take the closed page up again. The QR is
-  read again on every GCash pick and shown only once that read succeeds.
+  after the render, and never throws into a sale. Every message is parsed
+  first: one the display would refuse becomes the welcome screen plus one
+  console error, never a frozen ticket. A discount the register refuses is
+  not applied there. Nothing is sent after its `gone`, or the display would
+  take the closed page up again.
+- The QR is read again on every GCash pick, shown only once that read
+  succeeds, and sent once per pick (`qr`; states name its id): up to 550 KB
+  on the thread the display shares with the register. No GCash request while
+  offline. The QR screen is white with 11% of the QR's side around it, the
+  4-module quiet zone of a picture cropped to its edge.
 - Several register tabs: the display follows the one last in use (highest
-  `activeAt`, set on focus). A closed one says `gone` (idle at once); a crashed
-  one is dropped after 3 unanswered 5 s pings (about 20 s). Pings are answered
-  from the message handler, so throttled background tabs still count.
-- The screen button (`RegisterActions`, from `sm`, no Alt key) opens or
-  reuses one named window, on the other screen when Window Management is
-  allowed. Chrome can't open it full screen, nor give the focus back to
-  the register: the display takes one click for full screen, and the cashier
-  clicks back. A key typed on the display brings the register forward, which
-  drops full screen.
+  `activeAt`, set on focus). A closed one says `gone` (idle at once); one that
+  leaves 3 pings, 5 s apart, unanswered is dropped (about 20 s). Pings are
+  answered from the message handler, so throttled background tabs still
+  count. A display opened by the button shares its register's process and
+  crashes with it (reload, close it, press again); the pings serve one opened
+  by hand or by another tab.
+- The screen button (`RegisterActions`, from `sm`, no Alt key) opens one named
+  window, on the other screen when Window Management is allowed. That spends
+  the click, so a second press lends its own (`postMessage` with
+  `delegate: 'fullscreen'`) and the display goes full screen; a click on the
+  display does too. Full screen takes the keyboard focus and Chrome gives no
+  script a way back: the cashier clicks the register, which keeps it full
+  screen. A key typed on the display brings the register forward but drops
+  full screen.
 
 **Parked tickets** (#35)
 

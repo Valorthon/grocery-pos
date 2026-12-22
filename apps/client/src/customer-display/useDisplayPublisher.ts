@@ -8,6 +8,7 @@ import {
 } from 'vue';
 import {
     CUSTOMER_DISPLAY_VERSION as v,
+    type CustomerDisplayRegisterMessage,
     type CustomerDisplayState,
     type GcashQrImage,
     parseCustomerDisplayMessage,
@@ -17,14 +18,14 @@ import { useGcashQr } from '@/composables/useGcashQr';
 import { type CartItem, lineKey } from '@/stores/cart';
 import { newUuid } from '@/utils/uuid';
 import { openDisplayChannel } from './channel';
-import { basketState, gcashState, paidState } from './display-state';
+import { basketState, paidState } from './display-state';
 
 /** How long `findDisplay` waits for an open display to answer. */
 export const FIND_DISPLAY_MS = 250;
 
 export interface DisplaySource {
     items: readonly CartItem[];
-    amounts: { discountAmount: number; total: number };
+    amounts: Parameters<typeof basketState>[2];
     /** The sale just recorded, while its summary is open. */
     receipt: Receipt | null;
     /** Centavos to pay by GCash while it is picked in Complete Payment. */
@@ -50,7 +51,7 @@ export function useDisplayPublisher(read: () => DisplaySource) {
      */
     let left = false;
     let answer: (() => void) | null = null;
-    let seq = 0;
+    let refused = false;
     /** When this page was last the one in use; the display follows the latest. */
     let activeAt = 0;
     /** The latest `activeAt` of another register tab, whatever the clock did. */
@@ -61,13 +62,14 @@ export function useDisplayPublisher(read: () => DisplaySource) {
         const message = parseCustomerDisplayMessage(data);
         switch (message?.type) {
             case 'hello':
+                sentPick = 0;
                 answer?.();
                 if (present.value) publish();
                 else present.value = true;
                 break;
             case 'ping':
                 present.value = true;
-                channel.post({ v, type: 'alive', source, activeAt, seq });
+                channel.post({ v, type: 'alive', source, activeAt });
                 break;
             case 'bye':
                 present.value = false;
@@ -85,6 +87,8 @@ export function useDisplayPublisher(read: () => DisplaySource) {
 
     const qr = shallowRef<GcashQrImage | null>(null);
     let pick = 0;
+    /** The pick whose image the display already has. */
+    let sentPick = 0;
     watch(
         () => present.value && owned().gcashDue !== null,
         async (picked) => {
@@ -143,23 +147,52 @@ export function useDisplayPublisher(read: () => DisplaySource) {
         const { receipt, gcashDue } = owned();
         if (receipt) return paidState(receipt);
         if (!items.length) return { screen: 'idle' };
-        if (gcashDue !== null) return gcashState(gcashDue, qr.value);
+        if (gcashDue !== null) {
+            const id = qr.value && pick;
+            return { screen: 'gcash', amount: gcashDue, qr: id };
+        }
         return basketState(items, active, amounts);
     }
 
     function publish() {
         if (left) return;
         const state = currentState();
-        seq += 1;
-        channel.post({
+        const image = qr.value;
+        if (state.screen === 'gcash' && image && sentPick !== pick) {
+            sentPick = pick;
+            const { mimeType, data } = image;
+            send({
+                v,
+                type: 'qr',
+                source,
+                id: pick,
+                image: { mimeType, data },
+            });
+        }
+        const message = {
             v,
             type: 'state',
             source,
             activeAt,
-            seq,
             storeName: read().storeName,
-            state,
-        });
+        } as const;
+        // Better a welcome than a ticket that is no longer true.
+        if (!send({ ...message, state }))
+            send({ ...message, storeName: '', state: { screen: 'idle' } });
+    }
+    /**
+     * Sends what the display will accept. It refuses anything else and would
+     * stay on the previous ticket, so a refusal is a bug here: say so once.
+     */
+    function send(message: CustomerDisplayRegisterMessage): boolean {
+        if (parseCustomerDisplayMessage(message)) {
+            channel.post(message);
+            return true;
+        }
+        if (!refused)
+            console.error('Customer display: refused message', message.type);
+        refused = true;
+        return false;
     }
     // After the render, so a scan is never held up; and only for a display.
     watchEffect(

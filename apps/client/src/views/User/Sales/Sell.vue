@@ -645,10 +645,15 @@ const displayAction: RegisterAction = {
     run: () => void showCustomerDisplay(),
 };
 
+let openingDisplay = false;
 async function showCustomerDisplay() {
+    // Still looking for the open one, or Chrome is asking for permission.
+    if (openingDisplay) return;
+    openingDisplay = true;
     const opening = await openCustomerDisplay(
         customerDisplay.findDisplay,
     ).catch(() => 'blocked' as const);
+    openingDisplay = false;
     uiStore.queueMessage(
         opening === 'blocked' ? Color.ERROR : Color.INFO,
         DISPLAY_OPENING_TEXT[opening],

@@ -1,7 +1,8 @@
-import { onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
 import {
     CUSTOMER_DISPLAY_VERSION as v,
     type CustomerDisplayState,
+    type GcashQrImage,
     isNewerCustomerDisplayMessage,
     parseCustomerDisplayMessage,
 } from '@grocery-pos/contracts';
@@ -46,8 +47,9 @@ function reloadForNewBuild() {
 export function useDisplayFeed() {
     const state = shallowRef<CustomerDisplayState>(IDLE);
     const storeName = ref('');
-    let followed: { source: string; activeAt: number; seq: number } | null =
-        null;
+    let followed: { source: string; activeAt: number } | null = null;
+    /** Each register tab's latest QR, by `source`. */
+    const images = new Map<string, { id: number; image: GcashQrImage }>();
     let missed = 0;
 
     const channel = openDisplayChannel((data) => {
@@ -58,25 +60,26 @@ export function useDisplayFeed() {
                 hello();
                 break;
             case 'gone':
+                images.delete(message.source);
                 if (message.source === followed?.source) letGo();
                 break;
             case 'alive':
-                if (message.source === followed?.source) {
-                    missed = 0;
-                    // A message was lost: ask for the state again.
-                    if (message.seq !== followed.seq) hello();
-                } else if (!followed || message.activeAt > followed.activeAt)
+                if (message.source === followed?.source) missed = 0;
+                else if (!followed || message.activeAt > followed.activeAt)
                     hello();
                 break;
+            case 'qr':
+                images.set(message.source, message);
+                break;
             case 'state': {
-                const { source, activeAt, seq } = message;
+                const { source, activeAt } = message;
                 if (
                     followed &&
                     source !== followed.source &&
                     activeAt <= followed.activeAt
                 )
                     return;
-                followed = { source, activeAt, seq };
+                followed = { source, activeAt };
                 missed = 0;
                 storeName.value = message.storeName;
                 state.value = message.state;
@@ -88,6 +91,7 @@ export function useDisplayFeed() {
     const hello = () => channel.post({ v, type: 'hello' });
     const bye = () => channel.post({ v, type: 'bye' });
     function letGo() {
+        if (followed) images.delete(followed.source);
         followed = null;
         missed = 0;
         state.value = IDLE;
@@ -117,5 +121,13 @@ export function useDisplayFeed() {
         channel.close();
     });
 
-    return { state, storeName };
+    /** The image the state names; it always came before that state. */
+    const qr = computed(() => {
+        const s = state.value;
+        if (s.screen !== 'gcash' || s.qr === null || !followed) return null;
+        const sent = images.get(followed.source);
+        return sent?.id === s.qr ? sent.image : null;
+    });
+
+    return { state, storeName, qr };
 }

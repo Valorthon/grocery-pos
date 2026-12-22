@@ -94,20 +94,20 @@
         <!-- Paying by GCash -->
         <div
             v-else-if="state.screen === 'gcash'"
-            class="h-full flex portrait:flex-col items-center justify-center gap-[4vmin] p-[4vmin] text-center"
+            class="h-full flex portrait:flex-col items-center justify-center bg-white text-center [--qr:min(82vmin,49vw)] portrait:[--qr:min(82vw,60vh)]"
         >
-            <!-- White all round: the QR's quiet zone. -->
-            <div
-                v-if="state.qr"
-                class="shrink-0 bg-white rounded-card shadow-card p-[3vmin] h-[92vmin] max-w-[56vw] portrait:h-auto portrait:max-h-[62vh] portrait:max-w-full flex"
-            >
-                <img
-                    :src="gcashQrSrc(state.qr)"
-                    alt="GCash QR code"
-                    class="min-w-0 min-h-0 h-full max-w-full portrait:max-h-[56vh] object-contain"
-                    data-testid="gcash-qr"
-                />
-            </div>
+            <!--
+                A QR needs 4 modules of white all round, and the picture may
+                be cropped to its very edge: 11% of its side is 4 modules of
+                any QR from 37 across, smaller than a GCash payload makes.
+            -->
+            <img
+                v-if="qr"
+                :src="gcashQrSrc(qr)"
+                alt="GCash QR code"
+                class="shrink-0 size-(--qr) m-[calc(var(--qr)*0.11)] object-contain"
+                data-testid="gcash-qr"
+            />
             <p class="min-w-0 flex-1 portrait:flex-none" data-testid="gcash">
                 <span
                     class="block text-[clamp(1.5rem,7vmin,5rem)] font-bold text-muted"
@@ -116,8 +116,8 @@
                 <span
                     class="block font-display num font-[800] tracking-tight whitespace-nowrap"
                     :class="
-                        state.qr
-                            ? 'text-[clamp(1.75rem,8vmin,7rem)] portrait:text-[11vmin]'
+                        qr
+                            ? 'text-[min(8vmin,5.4vw)] portrait:text-[11vmin]'
                             : 'text-[12vmin]'
                     "
                     >{{ formatCurrency(state.amount) }}</span
@@ -178,9 +178,10 @@ import {
 } from '@grocery-pos/contracts';
 import { gcashQrSrc } from '@/utils/gcash-qr-src';
 import { formatCurrency } from '@/utils/currency';
+import { GO_FULL_SCREEN } from './open-window';
 import { useDisplayFeed } from './useDisplayFeed';
 
-const { state, storeName } = useDisplayFeed();
+const { state, storeName, qr } = useDisplayFeed();
 const list = useTemplateRef<HTMLElement>('list');
 
 /** A weighed item waits for its weight with no figures (#547). */
@@ -241,7 +242,7 @@ async function reveal() {
 }
 watch(state, reveal, { flush: 'post' });
 
-/** Full screen, on a click: the browser asks for one on this very window. */
+/** Full screen, on a click here or one lent by the register. */
 async function goFullScreen() {
     try {
         if (!document.fullscreenElement)
@@ -270,14 +271,26 @@ function focusRegister(event: KeyboardEvent) {
 }
 
 const onClick = () => void goFullScreen();
+/** The register's button lends its click to this window (`open-window.ts`). */
+function onMessage({ origin, source, data }: MessageEvent<unknown>) {
+    if (
+        origin === window.location.origin &&
+        source !== null &&
+        source === window.opener &&
+        data === GO_FULL_SCREEN
+    )
+        void goFullScreen();
+}
 const onResize = () => void reveal();
 onMounted(() => {
     window.addEventListener('click', onClick);
+    window.addEventListener('message', onMessage);
     window.addEventListener('keydown', focusRegister);
     window.addEventListener('resize', onResize);
 });
 onBeforeUnmount(() => {
     window.removeEventListener('click', onClick);
+    window.removeEventListener('message', onMessage);
     window.removeEventListener('keydown', focusRegister);
     window.removeEventListener('resize', onResize);
 });

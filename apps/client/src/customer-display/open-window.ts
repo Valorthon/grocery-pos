@@ -4,11 +4,15 @@ import { CUSTOMER_DISPLAY_PATH } from './channel';
 /*
  * Opening the customer display (#603). Chrome's Window Management API
  * places it on the other screen when the PC has one and the cashier allowed
- * it; otherwise it is an ordinary window to drag there. Chrome has no way to
- * open a window full screen from one click (`window.open(…, 'fullscreen')`
- * was a trial, dropped in 2024), so the display goes full screen on its own
- * first click (CustomerDisplay.vue).
+ * it; otherwise it is an ordinary window to drag there. The click that opens
+ * a window is spent on that, so full screen takes a second one: pressed
+ * again, the button lends its click to the display (capability delegation).
  */
+
+/** The message that lends it. */
+export const GO_FULL_SCREEN = 'grocery-pos-customer-display-full-screen';
+/** How long the display may take to fill its screen. */
+export const FULL_SCREEN_MS = 1000;
 
 /** The window's name: a reloaded register finds its display by it. */
 export const DISPLAY_WINDOW = 'grocery-pos-customer-display';
@@ -52,7 +56,9 @@ export type DisplayOpening =
     | 'placed'
     /** Opened as an ordinary window. */
     | 'window'
-    /** One was open already. */
+    /** One was open already, and fills its screen (now). */
+    | 'full-screen'
+    /** One was open already; the browser did not make it full screen. */
     | 'already-open'
     /** The browser's pop-up blocker refused it. */
     | 'blocked';
@@ -68,7 +74,32 @@ function nameRegister() {
 }
 
 /**
- * Opens the customer display, or brings the open one to the front.
+ * Lends this click to the open display, and tells whether it fills its
+ * screen. Going full screen takes the keyboard focus there, and Chrome lets
+ * no script bring it back: the cashier clicks here, which keeps it full
+ * screen. Without delegation the display just stays a window.
+ */
+function fillScreen(target: Window): Promise<DisplayOpening> {
+    const page = target.document;
+    if (page.fullscreenElement) return Promise.resolve('full-screen');
+    return new Promise((resolve) => {
+        const settle = () => {
+            clearTimeout(timer);
+            page.removeEventListener('fullscreenchange', settle);
+            resolve(page.fullscreenElement ? 'full-screen' : 'already-open');
+        };
+        const timer = setTimeout(settle, FULL_SCREEN_MS);
+        page.addEventListener('fullscreenchange', settle);
+        const lend: WindowPostMessageOptions & { delegate: string } = {
+            targetOrigin: window.location.origin,
+            delegate: 'fullscreen',
+        };
+        target.postMessage(GO_FULL_SCREEN, lend);
+    });
+}
+
+/**
+ * Opens the customer display, or makes the open one full screen.
  * `findDisplay` tells whether one is open that this page can't reach, e.g.
  * opened by another register tab.
  */
@@ -76,10 +107,7 @@ export async function openCustomerDisplay(
     findDisplay: () => Promise<boolean>,
 ): Promise<DisplayOpening> {
     nameRegister();
-    if (display && !display.closed) {
-        display.focus();
-        return 'already-open';
-    }
+    if (display && !display.closed) return fillScreen(display);
     const elsewhere = await findDisplay();
     const screen = elsewhere ? null : await otherScreen();
     const box = screen
@@ -91,8 +119,7 @@ export async function openCustomerDisplay(
     if (!opened) return elsewhere ? 'already-open' : 'blocked';
     if (opened.location.href !== 'about:blank') {
         display = opened;
-        opened.focus();
-        return 'already-open';
+        return fillScreen(opened);
     }
     if (elsewhere) {
         opened.close();
@@ -105,10 +132,12 @@ export async function openCustomerDisplay(
 
 /** What to tell the cashier after each outcome. */
 export const DISPLAY_OPENING_TEXT: Record<DisplayOpening, string> = {
-    placed: 'Customer display opened on the other screen. Click it once to make it full screen, then click back here to scan.',
-    window: 'Drag the customer display to the second screen and click it once to make it full screen, then click back here to scan.',
+    placed: 'Customer display opened on the other screen. Press the button again to make it full screen.',
+    window: 'Drag the customer display to the second screen, then press the button again to make it full screen.',
+    'full-screen':
+        'The customer display is full screen. Click back here, then scan.',
     'already-open':
-        'The customer display is already open. Click back here to scan.',
+        'The customer display is already open. If it is not full screen, click it once, then click back here to scan.',
     blocked:
         'Chrome blocked the customer display. Allow pop-ups for this site, then try again.',
 };
