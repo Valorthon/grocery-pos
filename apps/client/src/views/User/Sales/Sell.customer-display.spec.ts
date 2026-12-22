@@ -650,6 +650,81 @@ describe('after Confirm, the customer is not asked again (#709)', () => {
         },
     );
 
+    it.each([
+        ['stock', 400, ErrorCode.VALIDATION_INVALID_INPUT],
+        ['duplicate reference', 409, ErrorCode.SALE_DUPLICATE_REFERENCE],
+    ])(
+        'stays quiet when an unanswered ticket is edited, then refused (%s)',
+        async (_, status, code) => {
+            await atGcash();
+            post.mockRejectedValue(lost());
+            await submit();
+            await button('Back');
+            useCartStore().add(MILK);
+            await flush();
+            await press('F9');
+            await method(PaymentType.GCASH);
+            await type('GCash reference number', REFERENCE);
+            bus.sent.length = 0;
+            post.mockRejectedValue(refusal(status, code));
+            await submit();
+            await method(PaymentType.CASH);
+            await method(PaymentType.GCASH);
+            expect(screen()).toBe('basket');
+            expect(shown()).toContain('Total₱285.00');
+            expect(JSON.stringify(bus.sent)).not.toContain('"screen":"gcash"');
+            // Not the next cashier's business.
+            await button('Back');
+            useCartStore().setOwner('u-ben');
+            useCartStore().add(MILK);
+            await flush();
+            await press('F9');
+            await method(PaymentType.GCASH);
+            expect(shown()).toMatch(/Pay\s*₱95.00/);
+        },
+    );
+
+    it.each([
+        ['duplicate reference', 409, ErrorCode.SALE_DUPLICATE_REFERENCE],
+        ['expired approval', 403, ErrorCode.OVERRIDE_INVALID],
+    ])(
+        'can ask again after a %s refusal, then a cancelled approval',
+        async (_, status, code) => {
+            await atGcash();
+            post.mockRejectedValue(refusal(status, code));
+            await submit();
+            post.mockRejectedValue(refusal(403, ErrorCode.OVERRIDE_REQUIRED));
+            await submit();
+            notAsking();
+            await button('Cancel');
+            expect(byId('checkout-error')!.textContent).toContain(
+                'Nothing was charged',
+            );
+            notAsking();
+            await method(PaymentType.GCASH);
+            expect(shown()).toMatch(/Pay\s*₱190.00/);
+        },
+    );
+
+    it('stays quiet when another tab sent the key during the refused send', async () => {
+        await atGcash();
+        post.mockImplementation(() => {
+            // This tab ignores the other's write while its own send runs.
+            const key = 'grocery_pos_cart_v1:u-ana';
+            const saved = JSON.parse(localStorage.getItem(key)!) as {
+                attempt: { claim: string };
+            };
+            saved.attempt.claim = 'other-tab';
+            localStorage.setItem(key, JSON.stringify(saved));
+            return Promise.reject(
+                refusal(409, ErrorCode.SALE_DUPLICATE_REFERENCE),
+            );
+        });
+        await submit();
+        await method(PaymentType.GCASH);
+        notAsking();
+    });
+
     it('stays quiet when another tab sent the refused ticket again', async () => {
         await atGcash();
         post.mockRejectedValue(

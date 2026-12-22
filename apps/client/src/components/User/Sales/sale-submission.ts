@@ -36,6 +36,15 @@ export function createCheckoutAttempt(
      * reload forgets it: both are unknown again.
      */
     const refused = ref<string | null>(null);
+    /**
+     * An attempt that may be recorded was replaced by a new key, because the
+     * ticket was edited (#709). Whatever becomes of the new key, the customer
+     * may have paid for the first; only a recorded sale, a void or another
+     * cashier ends that.
+     */
+    const unresolved = ref(false);
+    const mayExist = (current: CheckoutAttempt | null) =>
+        !!current && current.claim !== refused.value;
     return {
         /**
          * The key for this ticket, with a new claim written into the stored
@@ -55,26 +64,37 @@ export function createCheckoutAttempt(
             const idempotencyKey =
                 reuse && current ? current.idempotencyKey : generate();
             const claim = newUuid();
-            const unrecorded = !reuse || current.claim === refused.value;
+            const unrecorded = !reuse || !mayExist(current);
+            const abandoned = !reuse && mayExist(current);
             store.set({ idempotencyKey, ticketSignature: signature, claim });
+            if (abandoned) unresolved.value = true;
             return { key: idempotencyKey, claim, fresh: !reuse, unrecorded };
         },
-        /** The server refused this send, and no earlier one was recorded. */
+        /**
+         * This send recorded nothing, nor did an earlier one of its key (an
+         * abandoned key is `unresolved`'s). Ignored, as in `release`, when
+         * another tab has sent the key since: that send may be recorded.
+         */
         refuse(claim: string) {
-            refused.value = claim;
+            const latest = (store.latest ?? store.get)();
+            if (latest?.claim === claim) refused.value = claim;
         },
         /**
-         * A send of the stored attempt is in flight or its outcome is unknown,
-         * so the sale may exist (#709). Stricter than "there is an attempt",
+         * A send for this ticket is in flight or its outcome is unknown, so
+         * the sale may exist (#709). For the stored attempt this is stricter than "there is an attempt",
          * which also outlives some refusals (see `nothingRecorded`).
          */
         mayBeRecorded(): boolean {
-            const current = store.get();
-            return !!current && current.claim !== refused.value;
+            return unresolved.value || mayExist(store.get());
+        },
+        /** Another cashier's ticket: what this one left open is not theirs. */
+        forget() {
+            unresolved.value = false;
         },
         /** The sale went through (or was dropped): the next checkout gets a new key. */
         settle() {
             store.set(null);
+            unresolved.value = false;
         },
         /**
          * Drops the key only while the stored attempt still carries this
@@ -186,7 +206,10 @@ export function useSaleCheckout(deps: {
                 // recorded, unless another send has reused it since.
                 if (sent.fresh && nothingRecorded(error))
                     attempt.release(sent.claim);
-                if (sent.unrecorded && isRefusal(error))
+                if (
+                    sent.unrecorded &&
+                    (isRefusal(error) || nothingRecorded(error))
+                )
                     attempt.refuse(sent.claim);
                 throw error;
             }
@@ -213,6 +236,7 @@ export function useSaleCheckout(deps: {
         /** Drops the ticket's key, e.g. when the ticket is voided. */
         discardKey: () => attempt.settle(),
         mayBeRecorded: () => attempt.mayBeRecorded(),
+        forgetUnresolved: () => attempt.forget(),
     };
 }
 

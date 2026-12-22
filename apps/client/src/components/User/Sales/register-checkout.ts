@@ -107,6 +107,9 @@ export function useRegisterCheckout(deps: {
         },
     });
 
+    // A logout or another cashier empties the cart without settling the key.
+    watch(() => cart.owner, checkout.forgetUnresolved, { flush: 'sync' });
+
     /**
      * Called by the checkout modal, which stays open until this settles. A
      * rejection carries the message the modal shows inline.

@@ -1330,7 +1330,10 @@ requestId}`. A 5xx never carries details or internals.
   checkout attempt is in flight or unanswered, also reopened or reloaded),
   and after a known refusal only once the cashier picks a method or types
   the split's cash again, since the customer may have paid (a mistyped
-  reference). The QR screen is white with 11% of the QR's side around it, the
+  reference). An unanswered sale keeps its ticket quiet after an edit and a refusal too (in memory: a reload after a 400 forgets
+  it). A reload forgets a known refusal (quiet). A ticket emptied
+  line by line after an unanswered sale keeps the next one quiet until a
+  sale completes or a void. The QR screen is white with 11% of the QR's side around it, the
   4-module quiet zone of a picture cropped to its edge.
 - Several register tabs: the display follows the one last in use (highest
   `activeAt`, set on focus). A closed one says `gone` (idle at once); one that
