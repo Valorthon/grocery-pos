@@ -920,3 +920,111 @@ describe('Sell summary notice follows the send, not the connection (#688)', () =
         },
     );
 });
+
+describe('Sell highlight after a line is removed (#689)', () => {
+    const BREAD = {
+        _id: 'p4',
+        EAN: '2000000000046',
+        name: 'bread',
+        price: 6000,
+    };
+
+    /** One of each product on a mounted register. */
+    function withLines(products: (typeof MILK)[]) {
+        for (const p of products)
+            useCartStore().add(
+                {
+                    product: p._id,
+                    EAN: p.EAN,
+                    name: p.name,
+                    unitPrice: p.price,
+                },
+                1,
+            );
+        mount();
+    }
+
+    function highlighted() {
+        return [
+            ...document.querySelectorAll(
+                '[data-ticket-line][aria-current="true"] [data-testid="line-item"] .font-bold',
+            ),
+        ].map((el) => el.textContent?.trim());
+    }
+
+    const removals: [string, (name: string) => Promise<void>][] = [
+        ['the trash button', (name) => click(button(`Remove ${name}`))],
+        ['− at quantity 1', (name) => click(button(`One less ${name}`))],
+        [
+            'the Delete key',
+            async (name) => {
+                const at = useCartStore().items.findIndex(
+                    (i) => i.name === name,
+                );
+                quantities()[at].closest('tr')!.focus();
+                await press('Delete');
+            },
+        ],
+    ];
+
+    describe.each(removals)('%s', (_label, remove) => {
+        it.each([
+            ['first', 'milk', 'mints'],
+            ['middle', 'mints', 'bread'],
+            ['last', 'bread', 'mints'],
+        ])('the %s line: %s gone, %s highlighted', async (_at, gone, next) => {
+            withLines([MILK, MINTS, BREAD]);
+            await remove(gone);
+            expect(names()).not.toContain(`1x ${gone}`);
+            expect(highlighted()).toEqual([next]);
+        });
+
+        it('the only line: nothing left to highlight', async () => {
+            withLines([MILK]);
+            await remove('milk');
+            expect(names()).toEqual([]);
+            expect(highlighted()).toEqual([]);
+            expect(document.activeElement).toBe(box());
+
+            // The next ticket starts without a highlight.
+            withTicket();
+            await flush();
+            expect(highlighted()).toEqual([]);
+        });
+    });
+
+    it('− on a weighed line of at most one unit does the same', async () => {
+        useCartStore().addWeighed({
+            product: RICE._id,
+            EAN: RICE.EAN,
+            name: RICE.name,
+            unitPrice: RICE.price,
+            unit: RICE.unit,
+        });
+        withLines([MILK, MINTS]);
+        await click(button('One less rice'));
+        expect(names()).toEqual(['1x milk', '1x mints']);
+        expect(highlighted()).toEqual(['milk']);
+    });
+
+    it('Delete from the empty scan box then removes the neighbour, and Undo puts the line back', async () => {
+        withLines([MILK, MINTS, BREAD]);
+        await click(button('Remove milk'));
+        expect(document.activeElement).toBe(box());
+        await press('Delete');
+        expect(names()).toEqual(['1x bread']);
+
+        await click(byId('undo-button')!);
+        expect(names()).toEqual(['1x mints', '1x bread']);
+        expect(highlighted()).toEqual(['mints']);
+        expect(document.activeElement).toBe(box());
+    });
+
+    it('− above quantity 1 keeps the clicked line highlighted', async () => {
+        withLines([MILK, MINTS]);
+        await click(button('One more milk'));
+        await click(button('One less milk'));
+        expect(names()).toEqual(['1x milk', '1x mints']);
+        expect(highlighted()).toEqual(['milk']);
+    });
+});
