@@ -3,6 +3,7 @@ import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { ClientSession, Connection, Model } from 'mongoose';
 import {
     AuditAction,
+    GCASH_QR_CHANGED,
     Role,
     type AuthUser,
     type StoreGcashQr,
@@ -98,10 +99,7 @@ export class GcashQrService implements OnModuleInit {
                 (before?.version ?? 0) !== version ||
                 (!image && !before?.image)
             )
-                throw new ConflictError(
-                    ErrorCode.CONFLICT,
-                    'The GCash QR was changed by someone else. Check the current one, then try again.',
-                );
+                throw new ConflictError(ErrorCode.CONFLICT, GCASH_QR_CHANGED);
             const after = { image, version: version + 1 };
             await this.model.updateOne(
                 { key: KEY },

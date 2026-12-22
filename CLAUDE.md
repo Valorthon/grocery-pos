@@ -1959,9 +1959,15 @@ remaining testing.
   removal keeps the row, so versions never repeat; the settings version is
   untouched. Audit `SETTINGS.GCASH_QR_CHANGED` holds `imageSha256` and
   `version` before/after, never the image.
+- A pick only previews: a dialog shows the exact image to store (beside
+  the current one when replacing), Cancel focused; nothing is sent before
+  Upload/Replace. A lost answer or 5xx reloads the QR and reports what the
+  server now has. `useGcashQr` ignores a lower version than it holds (a
+  restored database shows after a page reload); its requests get 60 s.
 - The server takes canonical base64 of a complete PNG or JPEG only, by
   content (`gcash-qr.image.ts`), within contracts `GCASH_QR_LIMITS` (400 KB,
   100–1200 px a side); only that upload gets the larger body limit. The client
   (`utils/gcash-qr-image.ts`) redraws and shrinks the file first, PNG unless
   too heavy, decoding with `createImageBitmap`: an `<img>` shows a cut-off
-  file as blank without an error. Read it with `useGcashQr()`.
+  file as blank without an error. A picture with practically no contrast
+  (light modules on transparent) is refused. Read it with `useGcashQr()`.

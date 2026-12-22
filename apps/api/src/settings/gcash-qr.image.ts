@@ -51,7 +51,9 @@ const JPEG_FRAMES = new Set([0xc0, 0xc1, 0xc2]);
 
 /**
  * The size in a JPEG's frame header, or null unless image data follows it
- * and the file ends with the end-of-image marker.
+ * and the file ends with the end-of-image marker. It does not look for
+ * the first such marker, so data before the last one passes: browsers
+ * ignore it, and the client's redraw never sends any.
  */
 function jpegSize(bytes: Buffer): Size | null {
     if (bytes.readUInt16BE(bytes.length - 2) !== 0xffd9) return null;

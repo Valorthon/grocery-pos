@@ -24,6 +24,10 @@ export const GCASH_QR_LIMITS = {
 /** For an image over `IMAGE_BYTES`, from the API or the client. */
 export const GCASH_QR_TOO_LARGE = `The image is too large. Use one of at most ${IMAGE_BYTES / 1024} KB.`;
 
+/** The 409 for a change naming an older version. */
+export const GCASH_QR_CHANGED =
+    'The GCash QR has changed since you opened this page. Check the current one, then try again.';
+
 export const GCASH_QR_TYPES = ['image/png', 'image/jpeg'] as const;
 export type GcashQrType = (typeof GCASH_QR_TYPES)[number];
 

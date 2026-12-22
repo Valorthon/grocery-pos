@@ -2,7 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, type App } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import { AxiosError, type AxiosResponse } from 'axios';
-import { ErrorCode, type StoreGcashQr } from '@grocery-pos/contracts';
+import {
+    ErrorCode,
+    GCASH_QR_CHANGED,
+    type GcashQrImage,
+    type StoreGcashQr,
+} from '@grocery-pos/contracts';
 import { click, flush, type } from '@/testing/form-dom';
 import type { ApiSend } from '@/testing/api-mock';
 import { Color, useUIStore } from '@/stores/ui';
@@ -14,7 +19,9 @@ const api = vi.hoisted(() => ({
     post: vi.fn<ApiSend>(),
 }));
 vi.mock('@/axios', () => ({ default: api }));
-const prepare = vi.hoisted(() => vi.fn<(file: File) => Promise<string>>());
+const prepare = vi.hoisted(() =>
+    vi.fn<(file: File) => Promise<GcashQrImage>>(),
+);
 vi.mock('@/utils/gcash-qr-image', async (original) => ({
     ...(await original<object>()),
     prepareGcashQrImage: prepare,
@@ -32,7 +39,9 @@ beforeEach(() => {
     setActivePinia(createPinia());
     api.get.mockReset().mockResolvedValue({ data: NONE });
     api.post.mockReset();
-    prepare.mockReset().mockResolvedValue('bmV3');
+    prepare
+        .mockReset()
+        .mockResolvedValue({ mimeType: 'image/jpeg', data: 'bmV3' });
 });
 afterEach(() => {
     app?.unmount();
@@ -48,7 +57,26 @@ async function mount(qr: StoreGcashQr = NONE) {
     app.mount(host);
     await flush();
 }
-const preview = () => document.querySelector('img')?.getAttribute('src');
+const preview = () =>
+    document.querySelector('[data-testid="gcash-qr"] img')?.getAttribute('src');
+const TITLE = "Use this as the store's GCash QR?";
+const dialogImages = () =>
+    [...document.querySelectorAll('[role="dialog"] img')].map((img) => [
+        img.getAttribute('alt'),
+        img.getAttribute('src'),
+    ]);
+/** The button named exactly `label`, the topmost dialog's first. */
+const button = (label: string) =>
+    [...document.querySelectorAll('button')]
+        .reverse()
+        .find((b) => b.textContent?.trim() === label)!;
+/** Waits for a dialog's closing transition to end. */
+const gone = (title: string) =>
+    vi.waitFor(() => expect(text()).not.toContain(title));
+async function press(label: string) {
+    button(label).click();
+    await flush();
+}
 const text = () => document.body.textContent ?? '';
 const alert = () =>
     document
@@ -101,10 +129,19 @@ describe('GCash QR card (#705)', () => {
         const file = new File(['x'], 'qr.png');
         await pick(file);
         expect(prepare).toHaveBeenCalledWith(file);
-        expect(api.post).toHaveBeenCalledWith(PATH, {
-            version: 0,
-            image: 'bmV3',
-        });
+        expect(text()).toContain(TITLE);
+        expect(dialogImages()).toEqual([
+            ['New GCash QR', 'data:image/jpeg;base64,bmV3'],
+        ]);
+        expect(api.post).not.toHaveBeenCalled();
+
+        await press('Upload');
+        expect(api.post).toHaveBeenCalledWith(
+            PATH,
+            { version: 0, image: 'bmV3' },
+            { timeout: 60_000 },
+        );
+        await gone(TITLE);
         expect(preview()).toBe('data:image/png;base64,c3RvcmVk');
         expect(toasts()).toEqual([[Color.SUCCESS, 'GCash QR uploaded.']]);
     });
@@ -116,6 +153,7 @@ describe('GCash QR card (#705)', () => {
             .mockResolvedValueOnce({ data: undefined })
             .mockResolvedValueOnce({ data: withImage('bmV3', 4) });
         await pick();
+        await press('Replace');
         expect(text()).toContain("Confirm it's you");
         await type('Your password', 'secret-password');
         await click('Confirm');
@@ -134,10 +172,143 @@ describe('GCash QR card (#705)', () => {
             refusal(403, ErrorCode.USER_REAUTH_REQUIRED),
         );
         await pick();
-        await click('Cancel');
+        await press('Replace');
+        expect(text()).toContain("Confirm it's you");
+        await press('Cancel');
+        await gone("Confirm it's you");
+        // Nothing was saved, so the picked image is still on offer.
+        expect(text()).toContain(TITLE);
+        expect(button('Replace').disabled).toBe(false);
+        await press('Cancel');
+        await gone(TITLE);
         expect(preview()).toBe('data:image/png;base64,b2xk');
         expect(toasts()).toEqual([]);
         expect(buttons()).toContain('Replace QR');
+    });
+
+    it('shows the new image beside the current one, and Cancel or Escape changes nothing', async () => {
+        await mount(withImage('b2xk', 3));
+        for (const leave of [
+            () => press('Cancel'),
+            async () => {
+                document.dispatchEvent(
+                    new KeyboardEvent('keydown', {
+                        key: 'Escape',
+                        bubbles: true,
+                    }),
+                );
+                await flush();
+            },
+        ]) {
+            await pick();
+            expect(dialogImages()).toEqual([
+                ['Current GCash QR', 'data:image/png;base64,b2xk'],
+                ['New GCash QR', 'data:image/jpeg;base64,bmV3'],
+            ]);
+            expect(document.activeElement).toBe(button('Cancel'));
+            await leave();
+            await gone(TITLE);
+        }
+        expect(api.post).not.toHaveBeenCalled();
+        expect(preview()).toBe('data:image/png;base64,b2xk');
+    });
+
+    it('previews only the last of two quick picks', async () => {
+        await mount();
+        let first!: (image: GcashQrImage) => void;
+        prepare.mockReturnValueOnce(new Promise((done) => (first = done)));
+        await pick();
+        await pick();
+        first({ mimeType: 'image/png', data: 'Zmlyc3Q=' });
+        await flush();
+        expect(dialogImages()).toEqual([
+            ['New GCash QR', 'data:image/jpeg;base64,bmV3'],
+        ]);
+    });
+
+    describe('after an unconfirmed change', () => {
+        const lost = () => new AxiosError('timeout', 'ECONNABORTED');
+        const crash = () => refusal(500, ErrorCode.INTERNAL_ERROR, 'Oops.');
+        async function replaceWith(error: AxiosError, now: StoreGcashQr) {
+            await mount(withImage('b2xk', 3));
+            await pick();
+            api.post.mockRejectedValue(error);
+            api.get.mockResolvedValue({ data: now });
+            await press('Replace');
+            await gone(TITLE);
+        }
+
+        it.each([
+            ['a lost answer', lost],
+            ['a 5xx', crash],
+        ])('%s: says it went through when it did', async (_label, error) => {
+            await replaceWith(error(), withImage('bmV3', 4));
+            expect(toasts()).toEqual([[Color.SUCCESS, 'GCash QR replaced.']]);
+            expect(preview()).toBe('data:image/png;base64,bmV3');
+        });
+
+        it('reports the failure when nothing changed', async () => {
+            await replaceWith(lost(), withImage('b2xk', 3));
+            expect(toasts()).toEqual([
+                [
+                    Color.ERROR,
+                    expect.stringContaining('Could not reach the server'),
+                ],
+            ]);
+            expect(buttons()).toContain('Replace QR');
+        });
+
+        it('shows what someone else saved', async () => {
+            await replaceWith(lost(), withImage('dGhlaXJz', 5));
+            expect(toasts()).toEqual([[Color.ERROR, GCASH_QR_CHANGED]]);
+            expect(preview()).toBe('data:image/png;base64,dGhlaXJz');
+        });
+
+        it('replaces the old preview by Retry when the reload fails too', async () => {
+            await mount(withImage('b2xk', 3));
+            await pick();
+            api.post.mockRejectedValue(lost());
+            api.get.mockRejectedValue(lost());
+            await press('Replace');
+            expect(toasts()).toEqual([
+                [Color.ERROR, expect.stringContaining("didn't confirm")],
+            ]);
+            await gone(TITLE);
+            expect(preview()).toBeUndefined();
+            expect(buttons()).toContain('Retry');
+            expect(buttons()).not.toContain('Replace QR');
+        });
+
+        it('knows a removal went through', async () => {
+            await mount(withImage('b2xk', 3));
+            api.post.mockRejectedValue(lost());
+            api.get.mockResolvedValue({ data: { image: null, version: 4 } });
+            await click('Remove QR');
+            await press('Remove');
+            expect(toasts()).toEqual([[Color.SUCCESS, 'GCash QR removed.']]);
+            expect(text()).toContain('No GCash QR uploaded.');
+        });
+    });
+
+    it('keeps the dialog open after a plain refusal', async () => {
+        await mount();
+        await pick();
+        api.post.mockRejectedValue(
+            refusal(400, ErrorCode.VALIDATION_INVALID_INPUT, 'Damaged.'),
+        );
+        await press('Upload');
+        expect(toasts()).toEqual([[Color.ERROR, 'Damaged.']]);
+        expect(text()).toContain(TITLE);
+        expect(api.get).toHaveBeenCalledOnce();
+    });
+
+    it('explains an unexpected failure to prepare the file', async () => {
+        await mount();
+        const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+        prepare.mockRejectedValueOnce(new Error('bug'));
+        await pick();
+        expect(alert()).toContain('could not be used');
+        log.mockRestore();
     });
 
     it('shows a problem with the file inline, until the next pick', async () => {
@@ -166,14 +337,12 @@ describe('GCash QR card (#705)', () => {
 
         api.post.mockResolvedValue({ data: { image: null, version: 4 } });
         await click('Remove QR');
-        const [confirm] = [...document.querySelectorAll('button')].filter(
-            (b) => b.textContent?.trim() === 'Remove',
+        await press('Remove');
+        expect(api.post).toHaveBeenCalledWith(
+            `${PATH}/remove`,
+            { version: 3 },
+            { timeout: 60_000 },
         );
-        confirm.click();
-        await flush();
-        expect(api.post).toHaveBeenCalledWith(`${PATH}/remove`, {
-            version: 3,
-        });
         expect(text()).toContain('No GCash QR uploaded.');
         expect(toasts()).toEqual([[Color.SUCCESS, 'GCash QR removed.']]);
     });
@@ -181,11 +350,12 @@ describe('GCash QR card (#705)', () => {
     it("shows the other admin's image after a conflict", async () => {
         await mount(withImage('b2xk', 3));
         api.post.mockRejectedValue(
-            refusal(409, ErrorCode.CONFLICT, 'Changed by someone else.'),
+            refusal(409, ErrorCode.CONFLICT, GCASH_QR_CHANGED),
         );
         api.get.mockResolvedValue({ data: withImage('dGhlaXJz', 4) });
         await pick();
-        expect(toasts()).toEqual([[Color.ERROR, 'Changed by someone else.']]);
+        await press('Replace');
+        expect(toasts()).toEqual([[Color.ERROR, GCASH_QR_CHANGED]]);
         expect(preview()).toBe('data:image/png;base64,dGhlaXJz');
     });
 
@@ -198,8 +368,14 @@ describe('GCash QR card (#705)', () => {
         await flush();
         expect(alert()).toContain('Could not reach the server');
         expect(buttons()).not.toContain('Upload QR');
-        api.get.mockResolvedValue({ data: withImage('b2xk', 3) });
+        let answer!: (value: { data: StoreGcashQr }) => void;
+        api.get.mockReturnValueOnce(new Promise((done) => (answer = done)));
         await click('Retry');
+        expect(text()).toContain('Loading…');
+        expect(button('Upload QR').disabled).toBe(true);
+        answer({ data: withImage('b2xk', 3) });
+        await flush();
+        expect(button('Replace QR').disabled).toBe(false);
         expect(preview()).toBe('data:image/png;base64,b2xk');
     });
 });

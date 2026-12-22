@@ -2,6 +2,7 @@ import type { Connection, Model } from 'mongoose';
 import {
     AuditAction,
     ErrorCode,
+    GCASH_QR_CHANGED,
     Role,
     type AuthUser,
 } from '@grocery-pos/contracts';
@@ -145,7 +146,10 @@ describe('GcashQrService (#705)', () => {
         const t = setup(row);
         await expect(
             t.service.remove(actor, { version }),
-        ).rejects.toMatchObject({ code: ErrorCode.CONFLICT });
+        ).rejects.toMatchObject({
+            code: ErrorCode.CONFLICT,
+            message: GCASH_QR_CHANGED,
+        });
         expect(t.model.updateOne).not.toHaveBeenCalled();
         expect(t.audit.record).not.toHaveBeenCalled();
     });
