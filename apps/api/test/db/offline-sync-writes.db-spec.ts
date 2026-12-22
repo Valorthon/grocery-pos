@@ -391,14 +391,15 @@ describe('the documents of one upload', () => {
             { price: 1000, stock: 5 },
             { price: 1000 },
         ]);
-        // 4 then 4 of the first: only the second line runs short.
+        // 4 then 4 of the first: only the second line runs short. The last
+        // line is in stock and must not clear the sale's flag.
         const body = upload(
             f,
             [
                 [0, 4],
                 [0, 4],
-                [1, 5],
                 [2, 2],
+                [1, 5],
             ],
             15000,
         );
