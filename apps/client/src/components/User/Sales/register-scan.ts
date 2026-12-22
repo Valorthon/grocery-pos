@@ -21,6 +21,7 @@ import { useOfflineStore } from '@/stores/offline';
 import { apiErrorCode } from '@/utils/api-error';
 import { formatCurrency } from '@/utils/currency';
 import { isBarcode, type Match, useProductSearch } from './product-search';
+import { isScannedCode } from './qty-burst';
 import type { ScanFeedback } from './scan-feedback';
 import type { StockHints } from './stock-hints';
 import type { TicketLines } from './ticket-lines';
@@ -102,9 +103,45 @@ export function useRegisterScan(deps: {
         matchesGateTimer = undefined;
     }
 
+    /**
+     * The last scanned text or whole barcode submitted, until the box is
+     * emptied (#694).
+     */
+    let scannedText: string | null = null;
+    /** What was around the caret when something was typed into that text. */
+    let around: { head: string; tail: string } | null = null;
+
+    /**
+     * Before every change typed in the box (#694). A scanned code can stay
+     * there (refused for a weight, a miss, a slow lookup), and a click or an
+     * arrow key drops the selection that would let the next scan replace it:
+     * where the typing starts tells the two apart at Enter.
+     */
+    function onBeforeInput() {
+        const el = scanInput.value;
+        if (!el || scannedText === null || query.value !== scannedText) return;
+        const start = el.selectionStart ?? scannedText.length;
+        const end = el.selectionEnd ?? start;
+        around = {
+            head: scannedText.slice(0, start),
+            tail: scannedText.slice(end),
+        };
+    }
+
+    /** What was typed into a scanned code left in the box, or ''. */
+    function typedIntoScanned(): string {
+        if (!around) return '';
+        const { head, tail } = around;
+        const text = query.value;
+        if (!text.startsWith(head) || !text.endsWith(tail)) return '';
+        return text.slice(head.length, text.length - tail.length).trim();
+    }
+
     /** Empties the box and drops the search for what was in it. */
     function emptyBox() {
         cancelPendingSearch();
+        scannedText = null;
+        around = null;
         search.reset();
         query.value = '';
     }
@@ -262,12 +299,17 @@ export function useRegisterScan(deps: {
 
     /**
      * A scanner burst after typed text (#576): only the burst's barcode is
-     * scanned; the text before it is dropped.
+     * scanned; the text before it is dropped. So is an earlier scan's code
+     * still in the box, wherever the caret was in it (#694): all that was
+     * typed into it is taken, so a slow wedge's pause cuts nothing off, and
+     * a whole barcode counts even if that pause hid the burst.
      */
     function onScanBoxSubmit(scanned: boolean, code: string | null) {
-        if (scanned && code && term.value !== code) {
+        const typed = typedIntoScanned();
+        const next = code ?? (scanned || isScannedCode(typed) ? typed : '');
+        if (next && term.value !== next) {
             cancelPendingSearch();
-            query.value = code;
+            query.value = next;
         }
         void submit(null, scanned);
     }
@@ -297,6 +339,8 @@ export function useRegisterScan(deps: {
      */
     async function onQtyLeave(line: string, key: string) {
         lines.discardQuantity(line);
+        // A scanned code left there is done with: the key replaces it (#694).
+        if (query.value === scannedText) emptyBox();
         query.value += key;
         const box = scanInput.value;
         box?.focus();
@@ -335,7 +379,18 @@ export function useRegisterScan(deps: {
         if (cart.locked) return;
         const submitted = query.value;
         const wanted = submitted.trim();
-        if (!wanted || lines.refuseWhileUnweighed()) return;
+        if (!wanted) return;
+        around = null;
+        // A whole barcode too: a wedge's pause can hide its burst.
+        if (scanned || isScannedCode(wanted)) scannedText = submitted;
+        if (lines.refuseWhileUnweighed()) {
+            if (scanned) {
+                // Its live search must not open the matches dialog later.
+                cancelPendingSearch();
+                void selectRefusedScan(submitted);
+            }
+            return;
+        }
         clearMessages();
 
         const picked = search.highlightedMatch();
@@ -403,6 +458,18 @@ export function useRegisterScan(deps: {
         el.select();
     }
 
+    /**
+     * A scan refused for a missing weight (#694): its code stays, selected,
+     * so the next scan replaces it. The weight field keeps the focus, so no
+     * `select()`, which also focuses in Chromium.
+     */
+    async function selectRefusedScan(submitted: string) {
+        // A code scanned elsewhere reaches the box on the next render.
+        await nextTick();
+        if (query.value !== submitted) return;
+        scanInput.value?.setSelectionRange(0, submitted.length);
+    }
+
     // ---- Product lookup and add
 
     async function lookUp(EAN: string): Promise<ProductView> {
@@ -429,7 +496,7 @@ export function useRegisterScan(deps: {
         try {
             const product = await lookUp(EAN);
             if (basket !== cart.items) return 'failed';
-            addProduct(product, submitted);
+            addProduct(product, submitted, scanned);
             return 'added';
         } catch (error) {
             if (basket !== cart.items) return 'failed';
@@ -438,7 +505,7 @@ export function useRegisterScan(deps: {
                 try {
                     const product = await offline.product(EAN);
                     if (basket === cart.items) {
-                        addProduct(product, submitted);
+                        addProduct(product, submitted, scanned);
                         return 'added';
                     }
                 } catch {
@@ -469,13 +536,20 @@ export function useRegisterScan(deps: {
     }
 
     /** Rings up one of the product (a weighed one waits for its weight). */
-    function addProduct(product: ProductView, submitted: string) {
+    function addProduct(
+        product: ProductView,
+        submitted: string,
+        scanned = false,
+    ) {
         if (cart.locked) {
             feedback.show('error', 'Wait for the sale to finish recording');
             return;
         }
         // Another weighed line went unweighed during the lookup (#547).
-        if (lines.refuseWhileUnweighed()) return;
+        if (lines.refuseWhileUnweighed()) {
+            if (scanned) void selectRefusedScan(submitted);
+            return;
+        }
         const line = {
             product: product._id,
             EAN: product.EAN,
@@ -565,6 +639,7 @@ export function useRegisterScan(deps: {
         search,
         noMatch,
         matchesOpen,
+        onBeforeInput,
         onSearchChange,
         clearQuery,
         emptyBox,

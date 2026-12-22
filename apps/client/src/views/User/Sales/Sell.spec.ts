@@ -415,6 +415,7 @@ async function typeKey(name: string) {
         name.length === 1 &&
         target instanceof HTMLInputElement
     ) {
+        target.dispatchEvent(new Event('beforeinput', { bubbles: true }));
         target.setRangeText(
             name,
             target.selectionStart ?? target.value.length,
@@ -4465,6 +4466,269 @@ describe('weighed items: one line per piece, weight first (#547)', () => {
         expect(input().value).toBe('*');
         expect(qtyInputs()[0].value).toBe('');
         expect(weightNotes()).toBe(1);
+    });
+
+    describe('a scan refused for a missing weight (#694)', () => {
+        beforeEach(() => {
+            vi.spyOn(performance, 'now').mockImplementation(() => Date.now());
+        });
+
+        /** Keys on the focused element, `gap` ms apart. */
+        async function keys(code: string, gap: number) {
+            for (const k of code) {
+                await typeKey(k);
+                await vi.advanceTimersByTimeAsync(gap);
+            }
+        }
+
+        /** A wedge: `gap` ms per key, then Enter with its submit. */
+        async function wedge(code: string, gap = 10) {
+            await keys(code, gap);
+            const typedIn = document.activeElement;
+            await press('Enter');
+            if (typedIn === input()) await pressEnter();
+            await vi.advanceTimersByTimeAsync(300);
+            await flush();
+        }
+
+        /** The rice waits for its weight; MINTS is scanned in the box. */
+        async function refusedScan() {
+            serveWeighed();
+            mount();
+            input().focus();
+            await wedge(MILK.EAN);
+            await press('Escape');
+            expect(document.activeElement).toBe(input());
+            await wedge(MINTS.EAN);
+            expect(text('scan-alert')).toContain(
+                'Enter the weight for RICE first',
+            );
+        }
+
+        async function weigh() {
+            await typeQty(qtyInputs()[0], '0.5');
+            await press('Enter');
+            expect(document.activeElement).toBe(input());
+        }
+
+        const names = () => useCartStore().items.map((i) => i.name);
+
+        it('keeps the code, selected, and the focus on the weight', async () => {
+            await refusedScan();
+            expect(document.activeElement).toBe(qtyInputs()[0]);
+            expect(input().value).toBe(MINTS.EAN);
+            expect(input().selectionStart).toBe(0);
+            expect(input().selectionEnd).toBe(MINTS.EAN.length);
+        });
+
+        it.each([10, 50])(
+            'the next scan replaces it after the weight, %i ms per key',
+            async (gap) => {
+                await refusedScan();
+                await weigh();
+                await wedge(MINTS.EAN, gap);
+                expect(names()).toEqual(['RICE', 'mints']);
+                expect(input().value).toBe('');
+            },
+        );
+
+        // A click drops the selection and puts the caret anywhere.
+        it.each([
+            ['the same code, caret at the end', MINTS.EAN, 13],
+            ['the same code, caret inside', MINTS.EAN, 5],
+            ['another code, caret at the end', MILK.EAN, 13],
+            ['another code, caret inside', MILK.EAN, 5],
+            ['another code, caret at the start', MILK.EAN, 0],
+        ])('is looked up by itself after a click: %s', async (_, code, at) => {
+            await refusedScan();
+            await weigh();
+            input().setSelectionRange(at, at);
+            get.mockClear();
+            await wedge(code);
+            expect(get.mock.calls.map(([url]) => url as string)).toContain(
+                `/products/${code}`,
+            );
+            expect(names()).toEqual([
+                'RICE',
+                code === MILK.EAN ? 'RICE' : 'mints',
+            ]);
+        });
+
+        it('a slow wedge pausing mid-code after a click is taken whole', async () => {
+            await refusedScan();
+            await weigh();
+            input().setSelectionRange(13, 13);
+            // Nothing matches the two codes together, so no dialog opens.
+            serve(() => Promise.resolve([]));
+            await keys(MINTS.EAN.slice(0, 7), 10);
+            await vi.advanceTimersByTimeAsync(300);
+            await flush();
+            await wedge(MINTS.EAN.slice(7));
+            expect(names()).toEqual(['RICE', 'mints']);
+        });
+
+        it('the next scan replaces it after Void Ticket', async () => {
+            await refusedScan();
+            await clickButton(buttonNamed('Void Ticket'));
+            await clickButton(
+                [
+                    ...dialog('Void this ticket')!.querySelectorAll('button'),
+                ].find((b) => b.textContent?.trim() === 'Void Ticket')!,
+            );
+            await settleTransitions();
+            expect(input().value).toBe(MINTS.EAN);
+            input().focus();
+            input().setSelectionRange(13, 13);
+            await wedge(MINTS.EAN);
+            expect(names()).toEqual(['mints']);
+        });
+
+        /** The rice waits for its weight; the scan box is focused, empty. */
+        async function riceWaits() {
+            serveWeighed();
+            mount();
+            input().focus();
+            await wedge(MILK.EAN);
+            await press('Escape');
+        }
+
+        it('a refused code whose burst a pause hid does not glue either', async () => {
+            await riceWaits();
+            serve(() => Promise.resolve([]));
+            await keys(MINTS.EAN.slice(0, 7), 10);
+            await vi.advanceTimersByTimeAsync(230);
+            await wedge(MINTS.EAN.slice(7));
+            expect(text('scan-alert')).toContain('Enter the weight');
+            expect(input().value).toBe(MINTS.EAN);
+            await weigh();
+            await wedge(MINTS.EAN);
+            expect(names()).toEqual(['RICE', 'mints']);
+        });
+
+        /** The whole barcode typed by hand, refused, then the weight. */
+        async function typedRefused() {
+            await riceWaits();
+            serve(() => Promise.resolve([]));
+            await keys(MINTS.EAN, 230);
+            await pressEnter();
+            expect(input().value).toBe(MINTS.EAN);
+            await weigh();
+        }
+
+        it('a scan after a refused barcode typed by hand is looked up alone', async () => {
+            await typedRefused();
+            await wedge(MINTS.EAN);
+            expect(names()).toEqual(['RICE', 'mints']);
+        });
+
+        it('digits typed by hand into a refused typed barcode are no scan', async () => {
+            await typedRefused();
+            await keys('12', 230);
+            await pressEnter();
+            await flush();
+            expect(input().value).toBe(`${MINTS.EAN}12`);
+            expect(names()).toEqual(['RICE']);
+        });
+
+        it.each([
+            ['a refused scan', 10, false],
+            ['refused typed text', 210, true],
+        ])(
+            '%s: its live search opens the matches: %s ms',
+            async (_, gap, opens) => {
+                await riceWaits();
+                await keys(MINTS.EAN, gap);
+                await press('Enter');
+                await pressEnter();
+                // Back in the box before the matches' pause is over.
+                input().focus();
+                await vi.advanceTimersByTimeAsync(400);
+                await flush();
+                expect(matchesField() !== null).toBe(opens);
+            },
+        );
+
+        it('a scan after a click into a scanned miss is looked up alone', async () => {
+            serve(
+                () => Promise.resolve([]),
+                (EAN) =>
+                    EAN === MINTS.EAN
+                        ? Promise.resolve(PRODUCTS[EAN])
+                        : Promise.reject(new Error('boom')),
+            );
+            mount();
+            input().focus();
+            await wedge(MILK.EAN);
+            expect(input().value).toBe(MILK.EAN);
+            input().setSelectionRange(13, 13);
+            await wedge(MINTS.EAN);
+            expect(names()).toEqual(['mints']);
+        });
+
+        it('a scan typed during the previous lookup is looked up alone', async () => {
+            let answer = () => {};
+            serve(
+                () => Promise.resolve([]),
+                (EAN) =>
+                    EAN === MILK.EAN
+                        ? new Promise((resolve) => {
+                              answer = () => resolve(PRODUCTS[EAN]);
+                          })
+                        : Promise.resolve(PRODUCTS[EAN]),
+            );
+            mount();
+            input().focus();
+            await wedge(MILK.EAN);
+            await keys(MINTS.EAN, 10);
+            answer();
+            await flush();
+            await press('Enter');
+            await pressEnter();
+            await flush();
+            expect(names()).toEqual(['milk', 'mints']);
+        });
+
+        it('a letter in the weight field replaces it', async () => {
+            await refusedScan();
+            await press('r');
+            expect(document.activeElement).toBe(input());
+            expect(input().value).toBe('r');
+        });
+
+        it('digits typed by hand into it stay as typed', async () => {
+            await refusedScan();
+            await weigh();
+            input().setSelectionRange(13, 13);
+            get.mockClear();
+            await keys('123', 300);
+            await pressEnter();
+            await flush();
+            expect(input().value).toBe(`${MINTS.EAN}123`);
+        });
+
+        it('typed text that is refused stays as typed, unselected', async () => {
+            serveWeighed();
+            mount();
+            input().focus();
+            await wedge(MILK.EAN);
+            await press('Escape');
+            await keys(MINTS.EAN, 210);
+            await vi.advanceTimersByTimeAsync(10);
+            await pressEnter();
+            await flush();
+            expect(text('scan-alert')).toContain('Enter the weight');
+            expect(input().value).toBe(MINTS.EAN);
+            expect(input().selectionStart).toBe(MINTS.EAN.length);
+        });
+
+        it('Escape clears it, and the same code scans again', async () => {
+            await refusedScan();
+            await weigh();
+            await press('Escape');
+            expect(input().value).toBe('');
+            await wedge(MINTS.EAN);
+            expect(names()).toEqual(['RICE', 'mints']);
+        });
     });
 
     it('drops the weight refusal once the weight is entered (#641)', async () => {

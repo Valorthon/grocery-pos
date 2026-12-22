@@ -24,6 +24,7 @@
                     query ? 'pr-43 sm:pr-52' : 'pr-32 sm:pr-48'
                 "
                 class="w-full min-h-14 pl-12 py-3 bg-surface text-ink placeholder:text-muted text-base font-mono font-bold rounded-card border-2 border-line-strong shadow-card focus:border-leaf-600 focus:outline-3 focus:outline-offset-0 focus:outline-leaf-500 disabled:opacity-60 transition-colors"
+                @beforeinput="emit('before-input')"
                 @input="emit('search-change')"
                 @keydown="onKeydown"
             />
@@ -136,6 +137,8 @@ const emit = defineEmits<{
      * the burst's own digits when they are a valid barcode (#576).
      */
     submit: [scanned: boolean, code: string | null];
+    /** The text is about to change: the box still holds the old one (#694). */
+    'before-input': [];
     'search-change': [];
     clear: [];
 }>();
