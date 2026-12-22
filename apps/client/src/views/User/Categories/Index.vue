@@ -211,6 +211,7 @@ async function remove(row: CategoryDto) {
     saving.value = true;
     try {
         await api.delete(`/categories/${row._id}`);
+        useUIStore().queueMessage(Color.SUCCESS, 'Category deleted');
         await refresh();
     } catch (cause) {
         useUIStore().queueMessage(Color.ERROR, apiErrorText(cause));

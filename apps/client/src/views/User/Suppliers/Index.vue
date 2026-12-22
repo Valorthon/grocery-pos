@@ -202,8 +202,8 @@ async function remove(row: SupplierView) {
     if (
         saving.value ||
         !(await confirm({
-            title: 'Delete unused supplier?',
-            message: 'Suppliers with receipt history must be archived instead.',
+            title: 'Delete supplier?',
+            message: `Delete ${row.name}? Suppliers with receipt or purchase-order history must be archived instead.`,
             confirmLabel: 'Delete',
             danger: true,
         }))
@@ -212,6 +212,7 @@ async function remove(row: SupplierView) {
     saving.value = true;
     try {
         await api.delete(`/suppliers/${row._id}`);
+        useUIStore().queueMessage(Color.SUCCESS, 'Supplier deleted');
         await refresh();
     } catch (cause) {
         useUIStore().queueMessage(Color.ERROR, apiErrorText(cause));

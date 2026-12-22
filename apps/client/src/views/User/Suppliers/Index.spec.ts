@@ -9,7 +9,7 @@ import {
     headerText,
     headerClasses,
 } from '@/testing/form-dom';
-import { useUIStore } from '@/stores/ui';
+import { Color, useUIStore } from '@/stores/ui';
 const api = vi.hoisted(() => ({
     get: vi.fn(),
     post: vi.fn(),
@@ -213,7 +213,8 @@ describe('supplier administration', () => {
         await confirmWith('Delete');
         expect(api.delete).toHaveBeenCalledWith(`/suppliers/${row._id}`);
         expect(document.body.textContent).toContain('Farm');
-        expect(useUIStore().toasts.length).toBeGreaterThan(0);
+        // Only the error, no "deleted" (#692).
+        expect(useUIStore().toasts.map((t) => t.color)).toEqual([Color.ERROR]);
     });
     it('retries list errors and deletes unused suppliers', async () => {
         api.get.mockRejectedValueOnce(new Error('offline'));
@@ -223,6 +224,26 @@ describe('supplier administration', () => {
         await rowAction('Delete');
         await confirmWith('Delete');
         expect(api.delete).toHaveBeenCalled();
+    });
+    it('says the supplier was deleted, even when the list then fails to reload (#692)', async () => {
+        await mount();
+        await rowAction('Delete');
+        const dialog = document.querySelector('[role=dialog]')?.textContent;
+        expect(dialog).toContain('Delete supplier?');
+        expect(dialog).toContain(
+            'Delete Farm? Suppliers with receipt or purchase-order history must be archived instead.',
+        );
+        const reload = deferred();
+        api.get.mockReturnValueOnce(reload.promise);
+        await confirmWith('Delete');
+        const shown = () =>
+            useUIStore().toasts.map(({ color, lines }) => ({ color, lines }));
+        const deleted = [{ color: Color.SUCCESS, lines: ['Supplier deleted'] }];
+        expect(shown()).toEqual(deleted);
+        reload.reject(new Error('offline'));
+        await flush();
+        expect(document.querySelector('[role=alert]')).not.toBeNull();
+        expect(shown()).toEqual(deleted);
     });
     it('reports archive errors and lets cancelled confirmation return to list', async () => {
         api.patch.mockRejectedValue(new Error('offline'));
