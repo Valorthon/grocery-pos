@@ -95,6 +95,7 @@
                 </form>
             </div>
         </PageCard>
+        <GcashQrCard />
         <PageCard heading="This terminal">
             <div class="p-5 space-y-4" data-testid="this-terminal">
                 <p class="text-sm text-slate-600">
@@ -211,6 +212,7 @@ import PageCard from '@/components/ui/PageCard.vue';
 import PageFrame from '@/components/ui/PageFrame.vue';
 import BaseButton from '@/components/ui/BaseButton.vue';
 import BaseInput from '@/components/ui/BaseInput.vue';
+import GcashQrCard from '@/components/User/GcashQrCard.vue';
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue';
 import { useSettingsStore } from '@/stores/settings';
 import { Color, useUIStore } from '@/stores/ui';

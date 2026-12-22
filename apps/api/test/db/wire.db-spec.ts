@@ -72,6 +72,8 @@ import {
     SALE_ROW_SHAPE,
     SALE_VIEW_SHAPE,
     SHIFT_LIST_ITEM_SHAPE,
+    GCASH_QR_IMAGE_SHAPE,
+    STORE_GCASH_QR_SHAPE,
     STORE_SETTINGS_SHAPE,
     STORE_TODAY_SHAPE,
     TERMINAL_SEEN_SHAPE,
@@ -487,6 +489,20 @@ describe('settings', () => {
             expectShape('GET /settings/today', body, STORE_TODAY_SHAPE);
             expect(body.today).toMatch(/^\d{4}-\d{2}-\d{2}$/);
         }
+    });
+    it('GET /settings/gcash-qr matches its shapes, with and without an image (#705)', async () => {
+        const at = 'GET /settings/gcash-qr';
+        const none = await get(seller, '/settings/gcash-qr');
+        expectShape(at, none, STORE_GCASH_QR_SHAPE);
+        expect(none).toEqual({ image: null, version: 0 });
+        await db.model('GcashQr').create({
+            key: 'store',
+            version: 1,
+            image: { mimeType: 'image/png', data: 'iVBORw==', sha256: 'x' },
+        });
+        const qr = await get(admin, '/settings/gcash-qr');
+        expectShape(at, qr, STORE_GCASH_QR_SHAPE);
+        expectShape(`${at} image`, qr.image, GCASH_QR_IMAGE_SHAPE);
     });
 });
 

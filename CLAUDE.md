@@ -1561,8 +1561,8 @@ Phases 1–7 of #31 are complete. Phase 7 (#28, #30, #27, #29) laid
 foundations: CI that gates, coverage and a real-DB suite, wire contracts, and
 deploy hardening. The feature roadmap in #31 (#34–#47, plus purchase orders
 #123) is merged. Open: #48 (BIR compliance, deferred), #92 (first-deploy
-Railway checks, owner) and #389 (Nest CLI 12, after round 10). Dependency
-alerts are reconciled (#93, `docs/DEPENDENCY_AUDIT.md`); #677 tracks the
+Railway checks, owner) and #389 (Nest CLI 12, deferred until further
+notice). Dependency alerts are reconciled (#93, `docs/DEPENDENCY_AUDIT.md`); #677 tracks the
 remaining testing.
 
 **Product editing and archival** (#38)
@@ -1950,3 +1950,18 @@ remaining testing.
   under `DEFAULT_TERMINAL`, shown as one "(no label)" row). Every Store settings save shows a success toast.
   Offline store identity uses last-known authenticated presentation;
   API responses are never cached by the service worker.
+- GCash QR (#705, owner decision 2026-12-22): one image for the whole store,
+  in its own `GcashQr` row (`gcash-qr.service.ts`), never in `GET /settings`
+  or a store-identity snapshot. `GET /settings/gcash-qr` (SELLER, ADMIN)
+  answers `{image: {mimeType, data} | null, version}` (null and 0: none).
+  `POST` there uploads or replaces and `POST …/remove` removes: ADMIN with a
+  live step-up (#310), naming the `version` they replace (409 when stale). A
+  removal keeps the row, so versions never repeat; the settings version is
+  untouched. Audit `SETTINGS.GCASH_QR_CHANGED` holds `imageSha256` and
+  `version` before/after, never the image.
+- The server takes canonical base64 of a complete PNG or JPEG only, by
+  content (`gcash-qr.image.ts`), within contracts `GCASH_QR_LIMITS` (400 KB,
+  100–1200 px a side); only that upload gets the larger body limit. The client
+  (`utils/gcash-qr-image.ts`) redraws and shrinks the file first, PNG unless
+  too heavy, decoding with `createImageBitmap`: an `<img>` shows a cut-off
+  file as blank without an error. Read it with `useGcashQr()`.
