@@ -37,6 +37,7 @@ import {
     parseArgs,
     provision,
     releaseLock,
+    removeLockLeftovers,
 } from './provision.mjs';
 import { spawnSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
@@ -428,6 +429,75 @@ test('a takeover claim refuses while its run lives and is itself taken over afte
         const token = await acquireLock(lock);
         assert.equal(await readFile(lock, 'utf8'), token);
         assert.deepEqual(await readdir(dir), ['provision.lock']);
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});
+
+for (const [what, fails] of [
+    ['its temporary file', (path) => path.includes('.lock.tmp-')],
+    ['the moved stale lock', (path) => /\.stale-\d+-[0-9a-f-]{36}$/.test(path)],
+    ['its claim', (path) => /\.stale-[0-9a-f]{32}$/.test(path)],
+]) {
+    test(`a taken lock is kept when removing ${what} fails (#679)`, async () => {
+        const dir = await mkdtemp(join(tmpdir(), 'gpos-lock-'));
+        const lock = join(dir, 'provision.lock');
+        const { unlink: realUnlink, rm: realRm } = fsPromises;
+        let refusals = 0;
+        const held =
+            (real) =>
+            async (path, ...rest) => {
+                if (!fails(String(path))) return real(path, ...rest);
+                refusals++;
+                throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
+            };
+        try {
+            const dead = spawnSync(process.execPath, ['-e', '']).pid;
+            await writeFile(lock, `${dead} stale`);
+            fsPromises.unlink = held(realUnlink);
+            fsPromises.rm = held(realRm);
+            syncBuiltinESMExports();
+            const token = await acquireLock(lock);
+            assert.ok(refusals > 0);
+            assert.equal(await readFile(lock, 'utf8'), token);
+            await releaseLock(lock, token);
+            assert.ok(!(await readdir(dir)).includes('provision.lock'));
+        } finally {
+            fsPromises.unlink = realUnlink;
+            fsPromises.rm = realRm;
+            syncBuiltinESMExports();
+            await rm(dir, { recursive: true, force: true });
+        }
+    });
+}
+
+test('lock leftovers are removed by exact name, never those of a live run (#679)', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'gpos-lock-'));
+    try {
+        const dead = spawnSync(process.execPath, ['-e', '']).pid;
+        const live = process.ppid;
+        const uuid = '00000000-0000-4000-8000-000000000000';
+        const [a, b] = ['a'.repeat(32), 'b'.repeat(32)];
+        const leftovers = {
+            [`x.lock.tmp-${dead}-${uuid}`]: '',
+            [`x.lock.tmp-${process.pid}-${uuid}`]: '',
+            [`x.lock.stale-${dead}-${uuid}`]: 'any',
+            [`x.lock.stale-${a}`]: `${dead} token`,
+            [`x.lock.stale-${a}.stale-${b}`]: `${dead} token`,
+            [`x.lock.stale-${a}.tmp-${dead}-${uuid}`]: '',
+        };
+        const kept = {
+            'x.lock': `${process.pid} token`,
+            [`x.lock.tmp-${live}-${uuid}`]: '',
+            [`x.lock.stale-${b}`]: `${live} token`,
+            [`x.lock.stale-${'c'.repeat(32)}`]: 'unreadable',
+            'x.lock.bak': `${dead} token`,
+            [`y.lock.tmp-${dead}-${uuid}`]: '',
+        };
+        for (const [name, text] of Object.entries({ ...leftovers, ...kept }))
+            await writeFile(join(dir, name), text);
+        await removeLockLeftovers(join(dir, 'x.lock'));
+        assert.deepEqual((await readdir(dir)).sort(), Object.keys(kept).sort());
     } finally {
         await rm(dir, { recursive: true, force: true });
     }

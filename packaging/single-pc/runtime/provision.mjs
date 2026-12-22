@@ -23,7 +23,7 @@ import {
     unlink,
     writeFile,
 } from 'node:fs/promises';
-import { isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { boundedWait } from '../proof/policy.mjs';
 import {
@@ -160,7 +160,9 @@ async function writeAtomic(path, text, mode) {
 }
 
 /** Write once: link() refuses an existing name, so a secret is never
- *  replaced, and the file appears with its full content. True if written. */
+ *  replaced, and the file appears with its full content. True if written.
+ *  Removing the temporary file is best effort: once linked, the write has
+ *  succeeded (antivirus may hold the file on Windows). */
 async function writeOnce(path, text) {
     const temp = `${path}.tmp-${process.pid}-${randomUUID()}`;
     await writeFile(temp, text, { flag: 'wx', mode: 0o600 });
@@ -171,7 +173,7 @@ async function writeOnce(path, text) {
         if (error.code !== 'EEXIST') throw error;
         return false;
     } finally {
-        await unlink(temp);
+        await unlink(temp).catch(() => {});
     }
 }
 
@@ -206,7 +208,8 @@ function pidAlive(pid) {
  *  lock (dead pid) is removed only by the run holding the claim on exactly
  *  that content (`<lock>.stale-<hash>`, itself such a lock), after
  *  re-reading it under the claim: a run that read the stale lock before
- *  another took it over can never move the new, live one (#679). */
+ *  another took it over can never move the new, live one (#679). Cleanup
+ *  is best effort: failing it must not lose a lock already held. */
 export async function acquireLock(path) {
     const token = `${process.pid} ${randomUUID()}`;
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -224,10 +227,10 @@ export async function acquireLock(path) {
             if ((await readLock(path)) !== seen) continue; // taken over
             const aside = `${path}.stale-${process.pid}-${randomUUID()}`;
             await rename(path, aside);
-            await unlink(aside); // left by an interrupted run
+            await unlink(aside).catch(() => {}); // an interrupted run's
             if (await writeOnce(path, token)) return token;
         } finally {
-            await releaseLock(claim, claimToken);
+            await releaseLock(claim, claimToken).catch(() => {});
         }
     }
     throw new RefusedError('Could not take the provisioning lock.');
@@ -247,6 +250,28 @@ async function readLock(path) {
 export async function releaseLock(path, token) {
     const held = await readFile(path, 'utf8').catch(() => undefined);
     if (held === token) await rm(path, { force: true });
+}
+
+/** Deletes what crashed or failed cleanups left beside a lock: temporary
+ *  files, moved stale locks and claims, by exact name and only of a dead
+ *  run or this one. Call it only while holding the lock: a claim then
+ *  names a lock that is gone for good, so removing it cannot matter. */
+export async function removeLockLeftovers(path) {
+    const pattern =
+        /^((?:\.stale-[0-9a-f]{32})*)(?:\.(?:tmp|stale)-(\d+)-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})?$/;
+    for (const name of await readdir(dirname(path))) {
+        if (!name.startsWith(`${basename(path)}.`)) continue;
+        const match = pattern.exec(name.slice(basename(path).length));
+        if (!match) continue;
+        const file = join(dirname(path), name);
+        const owner =
+            match[2] ??
+            (await readFile(file, 'utf8').catch(() => '')).split(' ')[0];
+        const pid = Number(owner);
+        if (!Number.isSafeInteger(pid) || pid <= 0) continue;
+        if (pid !== process.pid && pidAlive(pid)) continue;
+        await unlink(file).catch(() => {});
+    }
 }
 
 function portInUse(port) {

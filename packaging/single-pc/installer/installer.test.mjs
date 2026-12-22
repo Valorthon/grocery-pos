@@ -2,7 +2,8 @@
 // Windows execution (services, ACLs, Task Scheduler, certutil, shortcuts)
 // is not exercised here; the orchestration runs against a recording
 // context. See README.md "Verification".
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import {
     mkdir,
@@ -1920,6 +1921,18 @@ test('uninstall reports as kept only paths that exist (#412)', async () => {
     await mkdir(ctx.locations.dataRoot, { recursive: true });
     const removed = await runInstaller({ mode: 'uninstall' }, ctx);
     assert.deepEqual(removed.kept, [ctx.locations.dataRoot]);
+});
+
+test('uninstall leaves no program folder after a crashed run left lock files (#679)', async () => {
+    const dir = await scratch();
+    const ctx = recordingContext(dir);
+    const { lock, programDir } = ctx.locations;
+    const dead = spawnSync(process.execPath, ['-e', '']).pid;
+    await mkdir(programDir, { recursive: true });
+    await writeFile(`${lock}.tmp-${dead}-${randomUUID()}`, 'x');
+    await writeFile(`${lock}.stale-${'a'.repeat(32)}`, `${dead} token`);
+    await runInstaller({ mode: 'uninstall' }, ctx);
+    assert.equal(existsSync(programDir), false);
 });
 
 test('the run log buffers until the state folder exists and scrubs secrets (#412)', async () => {

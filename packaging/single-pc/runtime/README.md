@@ -116,11 +116,15 @@ found). Steps, journaled in `state\provision.json`:
    `<pid> <token>`, created exclusively and complete) is taken, and only
    under it is an absent or empty root turned into a new installation
    (`install.json` written once with `link`, never replaced) or another
-   schema refused. A concurrent run is refused. A dead run's lock is removed only under a
-   claim on that exact lock (`provision.lock.stale-<hash>`, itself such a
-   lock) and after re-reading it, so of several racing runs exactly one
-   wins and a live lock is never moved. A run removes the lock only while
-   it still holds its own token.
+   schema refused. A concurrent run is refused. A dead run's lock is
+   removed only under a claim on that exact lock
+   (`provision.lock.stale-<hash>`, itself such a lock) and after re-reading
+   it, so of several racing runs exactly one wins and a live lock is never
+   moved. A run removes the lock only while it still holds its own token.
+   Tools of a release before #679 don't know the claim, so don't run an old
+   and a new release's tools at the same time. A crash or a file held by
+   antivirus may leave `*.lock.tmp-*` or `*.lock.stale-*` files behind;
+   they are harmless, and uninstall deletes its own (`installer.lock.*`).
 2. **secrets:** generated once. A secret missing or damaged after this stage
    completed is refused ("restore it from a backup"), never regenerated.
 3. **database:** writes `mongod.cfg`, starts a private mongod (if the port is
