@@ -25,7 +25,7 @@ export interface FakeUserRow {
 type Filter = Record<string, unknown>;
 
 export interface WriteCall {
-    op: 'updateOne' | 'updateMany' | 'insertMany';
+    op: 'updateOne' | 'updateMany' | 'insertMany' | 'findOneAndUpdate';
     filter?: Filter;
     update?: unknown;
     options?: Record<string, unknown>;
@@ -153,6 +153,28 @@ export class FakeUserModel {
         for (const key of Object.keys(update.$unset ?? {}))
             delete (row as unknown as Record<string, unknown>)[key];
         return Promise.resolve({ matchedCount: 1 });
+    }
+
+    /** Returns the updated row, or `null` when nothing matches. */
+    findOneAndUpdate(
+        filter: Filter,
+        update: { $inc: Record<string, number> },
+        options: Record<string, unknown> = {},
+    ): FakeQuery<FakeUserRow | null> {
+        return new FakeQuery(() => {
+            this.writes.push({
+                op: 'findOneAndUpdate',
+                filter,
+                update,
+                options,
+            });
+            const row = this.rows.find((r) => matches(r, filter));
+            if (!row) return null;
+            const fields = row as unknown as Record<string, number>;
+            for (const [key, by] of Object.entries(update.$inc))
+                fields[key] = (fields[key] ?? 0) + by;
+            return clone(row);
+        });
     }
 
     updateMany(

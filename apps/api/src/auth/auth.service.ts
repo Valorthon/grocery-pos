@@ -5,7 +5,7 @@ import { InjectConnection } from '@nestjs/mongoose';
 import { Connection } from 'mongoose';
 import { runInTransaction } from '../common/utils/db';
 import { LoginDto } from './types';
-import { UserService } from '../user/user.service';
+import { UserService, type VerifiedUser } from '../user/user.service';
 import { JwtService } from '@nestjs/jwt';
 import { JWTPayload } from './types/auth.types';
 import { TypedConfigService } from '../common/typed-config/typed-config.service';
@@ -87,17 +87,24 @@ export class AuthService {
     }> {
         const { username, password } = dto;
 
-        const userInfo = await this.userService.checkCredentials(
+        const verified = await this.userService.checkCredentials(
             username,
             password,
         );
+        // The password was checked against a row that may have changed
+        // since, so the session is only issued against that same credential
+        // (#373).
+        const issued = verified?.isActive
+            ? await this.issueSession(verified)
+            : null;
 
         // One answer for an unknown user, a wrong password and a
         // deactivated account, so the response never confirms that a
         // username exists (issue #12). checkCredentials runs an argon2
         // verify in every case, so the timing does not tell them apart
-        // either.
-        if (!userInfo || !userInfo.isActive) {
+        // either. A credential replaced or an account deactivated while
+        // this login was in flight gets that same answer.
+        if (!issued) {
             await this.audit.record({
                 actor: null,
                 action: AuditAction.AUTH_LOGIN_FAILED,
@@ -110,16 +117,7 @@ export class AuthService {
             );
         }
 
-        const { refreshId, sid, expiry } =
-            await this.refreshTokenService.create(userInfo._id.toString());
-
-        await this.audit.record({
-            actor: { userId: userInfo._id.toString(), username: userInfo.name },
-            action: AuditAction.AUTH_LOGIN,
-            targetModel: 'User',
-            targetId: userInfo._id.toString(),
-            after: { name: userInfo.name },
-        });
+        const { user: userInfo, refreshId, sid, expiry } = issued;
 
         const jwtPayload = {
             userId: userInfo._id.toString(),
@@ -137,6 +135,40 @@ export class AuthService {
             sessionExpiry: expiry,
             user: { username },
         };
+    }
+
+    /**
+     * Starts the session of a login whose password was just verified, or
+     * returns `null` when that credential no longer stands (#373). Locking
+     * the user row, storing the refresh token and the audit entry commit
+     * together, so a concurrent password change, deactivation or role change
+     * is strictly ordered against the login: committed first, the login is
+     * refused (or gets the new roles); committed after, its revocation sees
+     * and deletes this session. Retries repeat no argon2 work.
+     */
+    private issueSession(verified: VerifiedUser) {
+        return runInTransaction(async (session) => {
+            const user = await this.userService.lockVerifiedUser(
+                verified,
+                session,
+            );
+            if (!user) return null;
+            const userId = user._id.toString();
+            const created = await this.refreshTokenService.create(userId, {
+                session,
+            });
+            await this.audit.record(
+                {
+                    actor: { userId, username: user.name },
+                    action: AuditAction.AUTH_LOGIN,
+                    targetModel: 'User',
+                    targetId: userId,
+                    after: { name: user.name },
+                },
+                session,
+            );
+            return { user, ...created };
+        }, this.connection);
     }
 
     async refresh(oldRefreshId: string) {

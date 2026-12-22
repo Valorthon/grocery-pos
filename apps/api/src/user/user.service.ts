@@ -87,6 +87,29 @@ class UserInfo {
     mustChangePassword?: true;
 }
 
+/** A user whose password was just verified, with the hash it matched. */
+export class VerifiedUser extends UserInfo {
+    passwordHash!: string;
+}
+
+function toUserInfo(user: {
+    _id: Types.ObjectId;
+    name: string;
+    roles: Role[];
+    isActive: boolean;
+    mustChangePassword?: boolean;
+}): UserInfo {
+    return {
+        name: user.name,
+        roles: user.roles,
+        _id: user._id,
+        isActive: user.isActive,
+        ...(user.mustChangePassword
+            ? { mustChangePassword: true as const }
+            : {}),
+    };
+}
+
 @Injectable()
 export class UserService implements OnModuleInit {
     private dummyHash?: Promise<string>;
@@ -153,6 +176,13 @@ export class UserService implements OnModuleInit {
         dto: UpdateBulkDto,
         session?: ClientSession,
     ): Promise<string[]> {
+        // Hashed before the transaction: a target logging in at the same
+        // time conflicts with it (#373), and a retry must not hash again.
+        const hashes = new Map<string, string>();
+        for (const { user, update } of dto.updates)
+            if (update.password !== undefined)
+                hashes.set(user, await argon.hash(update.password));
+
         return await runInTransaction(
             async (session) => {
                 const actorInfo = await this.loadActor(actor, session);
@@ -206,7 +236,7 @@ export class UserService implements OnModuleInit {
                     const { password, ...fields } = update;
                     const set: Record<string, unknown> = { ...fields };
                     if (password !== undefined) {
-                        set.passwordHash = await argon.hash(password);
+                        set.passwordHash = hashes.get(target.id);
                         // Owner decision (#361): a reset password is
                         // temporary; the user must change it at next login.
                         // (Resetting your own is refused by the policy.)
@@ -439,6 +469,10 @@ export class UserService implements OnModuleInit {
                 'Choose a new password, not the temporary one',
             );
 
+        // Outside the transaction: logins lock the user row too (#373), so
+        // it may retry, and a retry must not hash again.
+        const passwordHash = await argon.hash(dto.newPassword);
+
         // Matching on the old hash makes a concurrent change of the same
         // password lose instead of silently overwriting the winner.
         await runInTransaction(async (session) => {
@@ -446,7 +480,7 @@ export class UserService implements OnModuleInit {
                 { _id: user._id, passwordHash: user.passwordHash },
                 {
                     $set: {
-                        passwordHash: await argon.hash(dto.newPassword),
+                        passwordHash,
                         overridePinVersion: randomUUID(),
                     },
                     $unset: { mustChangePassword: 1 },
@@ -505,7 +539,7 @@ export class UserService implements OnModuleInit {
     async checkCredentials(
         username: string,
         password: string,
-    ): Promise<UserInfo | null> {
+    ): Promise<VerifiedUser | null> {
         const user = await this.model.findOne({ name: username }).lean();
 
         const matches = await verifyPassword(
@@ -517,14 +551,34 @@ export class UserService implements OnModuleInit {
             return null;
         }
 
-        return {
-            name: user.name,
-            roles: user.roles,
-            _id: user._id,
-            isActive: user.isActive,
-            ...(user.mustChangePassword
-                ? { mustChangePassword: true as const }
-                : {}),
-        };
+        return { ...toUserInfo(user), passwordHash: user.passwordHash };
+    }
+
+    /**
+     * The current account of `verified` while it is active and its password
+     * is still the one that was verified, else `null` (#373). It writes the
+     * row in `session` (a counter, like sales and approvals), so a concurrent
+     * change of the account conflicts instead of slipping past a plain read.
+     * Roles, name and the required-change flag come from this read, not from
+     * the earlier one.
+     */
+    async lockVerifiedUser(
+        verified: Pick<VerifiedUser, '_id' | 'passwordHash'>,
+        session: ClientSession,
+    ): Promise<UserInfo | null> {
+        const user = await this.model
+            .findOneAndUpdate(
+                {
+                    _id: verified._id,
+                    passwordHash: verified.passwordHash,
+                    isActive: true,
+                },
+                { $inc: { overrideApprovalLock: 1 } },
+                // Not a user-visible edit: leave updatedAt alone.
+                { session, timestamps: false },
+            )
+            .select('name roles isActive mustChangePassword')
+            .lean();
+        return user && toUserInfo(user);
     }
 }

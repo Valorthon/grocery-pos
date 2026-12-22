@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { RefreshToken } from './refresh-token.schema';
 import { StepUp } from '../step-up/step-up.schema';
-import { Model, Types } from 'mongoose';
+import { ClientSession, Model, Types } from 'mongoose';
 import { TypedConfigService } from '../../common/typed-config/typed-config.service';
 import { JWTPayload, Role } from '../types';
 import { AuthError, ErrorCode } from '../../common/errors';
@@ -47,11 +47,12 @@ export class RefreshTokenService {
 
     /**
      * Stores a new refresh token. Without `family` it starts a new session
-     * (login); rotation passes the old token's family and expiry on.
+     * (login, in the transaction that locks the verified user row, #373);
+     * rotation passes the old token's family and expiry on.
      */
     async create(
         userId: string,
-        opts: { expiry?: Date; family?: string } = {},
+        opts: { expiry?: Date; family?: string; session?: ClientSession } = {},
     ): Promise<CreatedRefresh> {
         const expiry =
             opts.expiry ??
@@ -61,9 +62,10 @@ export class RefreshTokenService {
             );
         const family = opts.family ?? new Types.ObjectId().toString();
 
-        const [created] = await this.model.create([
-            { user: userId, expiry, family },
-        ]);
+        const [created] = await this.model.create(
+            [{ user: userId, expiry, family }],
+            opts.session ? { session: opts.session } : {},
+        );
 
         return { refreshId: created._id.toString(), sid: family, expiry };
     }

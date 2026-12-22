@@ -680,6 +680,69 @@ describe('UserService.checkCredentials (no enumeration, #12)', () => {
     });
 });
 
+describe('UserService.lockVerifiedUser (#373)', () => {
+    let service: UserService;
+    let model: FakeUserModel;
+    let cashier: FakeUserRow;
+    const session = {} as mongoose.ClientSession;
+
+    beforeEach(async () => {
+        model = new FakeUserModel();
+        cashier = model.seed({
+            name: 'cashier',
+            roles: [Role.Seller],
+            passwordHash: 'verified-hash',
+        });
+        const moduleRef = await Test.createTestingModule({
+            providers: [
+                { provide: AuditService, useValue: { record: jest.fn() } },
+                UserService,
+                { provide: StepUpService, useValue: stepUp },
+                {
+                    provide: getConnectionToken(),
+                    useValue: fakeConnection(model),
+                },
+                { provide: getModelToken(User.name), useValue: model },
+            ],
+        }).compile();
+        service = moduleRef.get(UserService);
+    });
+
+    const lock = () =>
+        service.lockVerifiedUser(
+            { _id: cashier._id, passwordHash: 'verified-hash' },
+            session,
+        );
+
+    it('writes the row in the session and returns its current state, not the verified one', async () => {
+        const row = model.byId(cashier._id)!;
+        row.roles = [Role.Restocker];
+        Object.assign(row, { mustChangePassword: true });
+
+        await expect(lock()).resolves.toEqual({
+            _id: cashier._id,
+            name: 'cashier',
+            roles: [Role.Restocker],
+            isActive: true,
+            mustChangePassword: true,
+        });
+        expect(model.writes).toEqual([
+            expect.objectContaining({
+                op: 'findOneAndUpdate',
+                options: { session, timestamps: false },
+            }),
+        ]);
+    });
+
+    it.each([
+        ['the password was replaced', { passwordHash: 'new-hash' }],
+        ['the account was deactivated', { isActive: false }],
+    ])('refuses once %s', async (_, change) => {
+        Object.assign(model.byId(cashier._id)!, change);
+        await expect(lock()).resolves.toBeNull();
+    });
+});
+
 describe('UserService argon2 parameters (#109)', () => {
     const hash = jest.mocked(argon.hash);
 
