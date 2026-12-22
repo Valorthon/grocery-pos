@@ -125,7 +125,7 @@ Rules:
   the line). Enter while it is empty (#639), a scan (box or burst) or a
   match pick, Park and Tender & Charge/F9 are refused with "Enter the
   weight for <PRODUCT> first", focusing that field (a refused scan box
-  scan keeps its text). Letters, `*` and
+  scan keeps its text; a scanned code is selected, #694). Letters, `*` and
   Escape leave it waiting. A waiting line survives a reload but is never
   parked. A sale (online and offline, #547 lifted the offline duplicate
   check) may repeat a product; stock is netted. "At most" names display
@@ -1130,6 +1130,9 @@ requestId}`. A 5xx never carries details or internals.
   then moves to the scan box. A burst that is a valid barcode (check
   digit, `isScannedCode`) after typed text in the box drops that text and
   scans just the code (#576); an invalid one stays a scanned miss. A
+  scan typed into an earlier scan's code still in the box (refused,
+  missed or being looked up) replaces it even when a click dropped the
+  selection, wherever the caret was (#694, `beforeinput`). A
   typed miss keeps its text unselected; a
   scanned fragment with matches says "N items match…" and opens no
   matches dialog (#572).

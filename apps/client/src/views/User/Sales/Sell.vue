@@ -152,6 +152,7 @@
                     :stock-warning="stock.warning.value"
                     :no-match="scan.noMatch.value"
                     @submit="scan.onScanBoxSubmit"
+                    @before-input="scan.onBeforeInput"
                     @search-change="scan.onSearchChange"
                     @clear="scan.clearQuery"
                 />
