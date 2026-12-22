@@ -1,4 +1,8 @@
-import type { INestApplication } from '@nestjs/common';
+import {
+    PayloadTooLargeException,
+    type INestApplication,
+} from '@nestjs/common';
+import { GCASH_QR_LIMITS, GCASH_QR_TOO_LARGE } from '@grocery-pos/contracts';
 import { json } from 'body-parser';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { useCspReportLimit } from '../csp-report/csp-report.throttle';
@@ -68,6 +72,25 @@ export function withSafeErrors(parser: RequestHandler): RequestHandler {
 }
 
 /**
+ * The larger limit for a GCash QR upload (#705): `POST` on the mounted path
+ * itself only, not its sub-paths. An oversized body names the image limit.
+ */
+function gcashQrParser(): RequestHandler {
+    const parse = withSafeErrors(json({ limit: GCASH_QR_LIMITS.BODY_BYTES }));
+    return (req, res, next) => {
+        if (req.method !== 'POST' || req.path !== '/') return next();
+        parse(req, res, (err?: unknown) =>
+            next(
+                (err as BodyParserFailure | undefined)?.type ===
+                    'entity.too.large'
+                    ? new PayloadTooLargeException(GCASH_QR_TOO_LARGE)
+                    : err,
+            ),
+        );
+    };
+}
+
+/**
  * The app's global body parser: JSON only (body-parser's 100kb limit),
  * installed by hand so its errors go through `withSafeErrors`. There is no
  * urlencoded parser: only an HTML form sends that and no route takes one
@@ -89,5 +112,6 @@ export function useBodyParsers(app: INestApplication): void {
         ['/v1/offline/sync', '/v1/offline/reconcile'],
         withSafeErrors(json({ limit: '256kb' })),
     );
+    app.use('/v1/settings/gcash-qr', gcashQrParser());
     app.use(withSafeErrors(json()));
 }

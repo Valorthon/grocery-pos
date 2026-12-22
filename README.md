@@ -761,6 +761,14 @@ Currency remains **PHP**. Every nonzero discount still requires ADMIN PIN
 approval. The reorder default is whole displayed units and applies only to new
 products without an explicit level; it does not change existing or legacy levels.
 
+The **GCash QR** card there holds one QR image for the whole store (PNG or JPEG;
+the browser redraws and shrinks it before upload). The new image is shown first and
+nothing changes until it is confirmed. Uploading, replacing or removing it may
+ask for the administrator's own password again (once per five minutes), and the
+audit log keeps a hash of the image before and after, never the image. After an upload,
+scan it with a phone. The image is stored in MongoDB, so backups
+include it.
+
 The settings singleton initializes its timezone from `STORE_TIMEZONE` on first
 startup. Subsequent API calendar boundaries read the committed database value.
 Close all shifts and release every active offline terminal lease before changing

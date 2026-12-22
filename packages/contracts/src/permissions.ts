@@ -64,6 +64,19 @@ export const PERMISSIONS: Permission[] = [
         pages: ['Settings'],
     },
     {
+        label: 'Read the store GCash QR',
+        roles: [Role.Seller, Role.Admin],
+        routes: ['GET /settings/gcash-qr'],
+        // No seller screen until the customer display (#603).
+        appRoles: [],
+    },
+    {
+        label: 'Upload, replace or remove the store GCash QR',
+        roles: [Role.Admin],
+        routes: ['POST /settings/gcash-qr', 'POST /settings/gcash-qr/remove'],
+        pages: ['Settings'],
+    },
+    {
         label: 'View sensitive-action audit log',
         roles: [Role.Admin],
         routes: ['GET /audit'],

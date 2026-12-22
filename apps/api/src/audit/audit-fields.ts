@@ -28,6 +28,8 @@ const FIELDS: Record<AuditAction, readonly string[]> = {
         'expiryAlertDays',
         'version',
     ],
+    /** A hash (null: no image), never the image. */
+    [AuditAction.SETTINGS_GCASH_QR_CHANGED]: ['imageSha256', 'version'],
     [AuditAction.USER_CREATED]: ['name', 'roles', 'isActive'],
     [AuditAction.USER_UPDATED]: ['name', 'roles', 'isActive'],
     [AuditAction.USER_ROLE_CHANGED]: ['roles'],
