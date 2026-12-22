@@ -53,7 +53,9 @@ interface RefusedRotation {
  * it has to fit what is left of a lost request (the client gives up on one
  * after its API timeout, 10 s as deployed) plus loading the page again on a
  * slow connection. No longer than that: until it ends, the old cookie is
- * worth as much as the new one.
+ * worth as much as the new one. Two holders of one cookie who each refresh
+ * within this time of the other's rotation share the session without either
+ * seeing a 401, until a logout, a revocation or the session's end.
  */
 export const REFRESH_REPEAT_GRACE_S = 30;
 
@@ -128,7 +130,7 @@ export class RefreshTokenService {
      * Swaps a refresh token for a new one and the access token payload.
      *
      * Every way the token or its owner is no longer good is a 401: unknown
-     * (revoked, logged out or already rotated), expired, or belonging to a
+     * (revoked, logged out, or rotated and past repeating), expired, or belonging to a
      * user who has since been deactivated or deleted.
      *
      * One transaction (#374): a database failure part-way leaves the old

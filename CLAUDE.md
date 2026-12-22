@@ -767,8 +767,10 @@ requestId}`. A 5xx never carries details or internals.
   `REFRESH_REPEAT_GRACE_S` (30 s from the rotation, never past the session
   end) a refresh with the old cookie is answered with that same successor:
   read-only, no new token, same `sid` and end. It is 401 once the successor
-  is rotated, revoked or logged out, or after an own password change (which
-  keeps the session). Two parallel refreshes thus share one new token.
+  is rotated, revoked or logged out; an own password change (which keeps
+  the session) ends a grace already running. Two parallel refreshes thus
+  share one new token; so could a stolen copy that keeps refreshing within
+  30 s of each rotation, until logout, revocation or the session end.
 - Login errors are chosen by status only (`login-error.ts`): 400/401 the
   generic message, 429 "try again in…", network/5xx "can't reach the
   server". The login page has no Remember me, Privacy or Terms; a forgotten

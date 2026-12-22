@@ -76,7 +76,7 @@ export class AuthController {
 
     /**
      * Every way the refresh token can be unusable -- no cookie, a malformed
-     * one, unknown, revoked, already rotated (reused) or expired -- is a 401
+     * one, unknown, revoked, expired, or rotated and past repeating (#708) -- is a 401
      * and clears the session cookies, so the client sends the user to login.
      * Anything else (e.g. the database being down) propagates as-is and
      * leaves the cookies alone: a transient failure must not end the session.
