@@ -7,7 +7,7 @@ Guidance for Claude Code sessions (local or cloud) working in this repo. Read
 
 pnpm 10 workspace, Node 22:
 
-- `apps/api`: NestJS 11 + Mongoose 8 (MongoDB, transactions need a replica set)
+- `apps/api`: NestJS 11 + Mongoose 9 (MongoDB, transactions need a replica set)
 - `apps/client`: Vue 3 + Vite + Tailwind 4
 - `packages/contracts`: the single source of truth for roles, limits, enums,
   error codes and shared money math. Change shared things here, not in one app.
@@ -87,7 +87,9 @@ Rules:
   over HTTP (`test/db/db-app.ts`), one throwaway `gpos_dbtest_*` database per
   file. Run it with `pnpm --filter grocery-pos-api test:db`, with
   `MONGO_URI_TEST` pointing at the docker compose MongoDB (README). It is
-  not part of `pnpm -r test`; CI's `db` job runs it on every PR and push. A
+  not part of `pnpm -r test`; CI's `db` job runs it on every PR and push. Its
+  script passes `--experimental-vm-modules`, which MongoDB driver 7 needs
+  under Jest (`jest.db.config.ts`). A
   cloud session may be able to start `dockerd` and run
   `mirror.gcr.io/library/mongo:7` (Docker Hub rate-limits) with the repo's
   `mongo-init.sh`; if it can't, say so in the PR and rely on the `db` job.
@@ -1309,7 +1311,7 @@ requestId}`. A 5xx never carries details or internals.
   `package.json`, `pnpm-workspace.yaml` or
   `pnpm-lock.yaml` changes.
 - Depcheck 1.4.7 is patched to use Minimatch 11's named export in both its
-  parser selection and Gulp plugin detector. Its scoped override selects 11.0.8;
+  parser selection and Gulp plugin detector. Its scoped override selects 11.0.19;
   `node --test scripts/depcheck.test.mjs` checks both paths before CI runs
   dependency hygiene. Keep `patches/` available to frozen Docker installs and
   preserve patch LF endings (`.gitattributes`) so pnpm's patch hash is portable.

@@ -120,7 +120,11 @@ describe('supplier lifecycle and confidential cost defaults', () => {
         expect(f.suppliers.findByIdAndUpdate).toHaveBeenCalledWith(
             String(f.row._id),
             { $set: patch, $inc: { receiptVersion: 1 } },
-            { new: true, runValidators: true, session: f.session },
+            {
+                returnDocument: 'after',
+                runValidators: true,
+                session: f.session,
+            },
         );
         f.suppliers.findByIdAndUpdate.mockReturnValue(new Query(null));
         await expect(

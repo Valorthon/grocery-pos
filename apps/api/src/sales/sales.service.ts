@@ -533,7 +533,7 @@ export class SalesService {
 
     /** Rebuilds a stored sale's receipt, the same shape `POST /sales` returns. */
     async receiptOf(
-        sale: Sales & { _id: unknown },
+        sale: Sales & { _id: Types.ObjectId },
         user: AuthUser,
         session?: ClientSession,
     ): Promise<ReceiptDto> {
@@ -875,7 +875,7 @@ export class SalesService {
                         },
                         {
                             session,
-                            new: true,
+                            returnDocument: 'after',
                             runValidators: true,
                             // The response is the sale, less its internals.
                             projection: INTERNAL_SALE_FIELDS,

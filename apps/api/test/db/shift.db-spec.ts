@@ -34,6 +34,7 @@ import {
     read,
     seedProduct,
 } from './db-app';
+import type { Shift } from '../../src/shift/shift.schema';
 
 const MONGO_DUPLICATE_KEY = 11000;
 
@@ -173,7 +174,7 @@ describe('shift and sales filters (#586, real MongoDB)', () => {
     it('lists an ADMIN the shifts of one cashier opened on store days', async () => {
         const seller = newSeller();
         const other = newSeller();
-        const [late, early] = await db.model('Shift').create([
+        const [late, early] = await db.model<Shift>('Shift').create([
             // 00:00:00 on 2026-09-25 in Manila...
             {
                 ...shiftDoc(seller.userId, ShiftStatus.CLOSED),

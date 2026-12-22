@@ -451,7 +451,7 @@ describe('manager approvals (#34)', () => {
                 expiresAt: { $gt: expect.any(Date) },
             }),
             expect.anything(),
-            { session, new: true },
+            { session, returnDocument: 'after' },
         );
         expect(users.findOneAndUpdate).toHaveBeenCalledWith(
             expect.objectContaining({

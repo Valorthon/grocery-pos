@@ -55,7 +55,7 @@ it('upserts stable name keys and rewrites only matching legacy values inside one
     expect(f.model.findOneAndUpdate).toHaveBeenCalledWith(
         { nameKey: 'food' },
         { $setOnInsert: { name: 'FOOD', isActive: true, sortOrder: 0 } },
-        { upsert: true, new: true, session: f.session },
+        { upsert: true, returnDocument: 'after', session: f.session },
     );
     expect(f.products.updateMany).toHaveBeenCalledWith(
         { category: 'FOOD' },

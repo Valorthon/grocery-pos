@@ -544,7 +544,7 @@ export class ManagerOverrideService implements OnModuleInit {
                     expiresAt: { $gt: new Date() },
                 },
                 { $set: { consumedAt: new Date() } },
-                { session, new: true },
+                { session, returnDocument: 'after' },
             )
             .lean();
         if (!grant) throw invalidApproval();
