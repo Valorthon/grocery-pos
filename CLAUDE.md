@@ -1561,9 +1561,9 @@ Phases 1–7 of #31 are complete. Phase 7 (#28, #30, #27, #29) laid
 foundations: CI that gates, coverage and a real-DB suite, wire contracts, and
 deploy hardening. The feature roadmap in #31 (#34–#47, plus purchase orders
 #123) is merged. Open: #48 (BIR compliance, deferred), #92 (first-deploy
-Railway checks, owner) and #93 (dependency fixes prepared on
-`fix/dependency-fix-1`; closure awaits merge and GitHub's rescan, with current
-evidence in `docs/DEPENDENCY_AUDIT.md`).
+Railway checks, owner) and #389 (Nest CLI 12, after round 10). Dependency
+alerts are reconciled (#93, `docs/DEPENDENCY_AUDIT.md`); #677 tracks the
+remaining testing.
 
 **Product editing and archival** (#38)
 

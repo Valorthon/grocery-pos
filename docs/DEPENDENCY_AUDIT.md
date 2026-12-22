@@ -4,6 +4,8 @@
 
 `pnpm audit` on `develop` at `e599db3` reported 8 findings (2 critical, 2 high,
 3 moderate, 1 low). It now reports none, at any level, with no audit exclusion.
+GitHub's rescan of `develop` agrees: 0 open Dependabot alerts, 63 fixed, none
+dismissed, so #93 is closed.
 
 | Package   | Severity                 | Before       | After        | How                                                       | Advisory                                                                                                                                                                                                                     |
 | --------- | ------------------------ | ------------ | ------------ | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -87,9 +89,8 @@ failures and two database failures (deadline and health probes). Both database
 cases passed in the complete Linux/Node 22 run. Manual Windows 10/11 acceptance
 remains separate under the single-PC runbook.
 
-PR #601 targets `develop`. After merge and GitHub's default-branch rescan,
-confirm the remaining alerts are fixed before closing #93 and ticking #31.
-No alerts have been dismissed.
+PR #601 targeted `develop`. The remaining alerts were confirmed fixed on
+2026-12-22 and #93 was closed. No alerts have been dismissed.
 
 ## Historical reconciliation (2026-11-03)
 
@@ -147,9 +148,8 @@ major versions. All residual paths are development tools.
 
 ## Alert closure and ongoing checks
 
-Allow GitHub to rescan the merged default branch and automatically close fixed
-alerts. Recheck the resulting scan before closing #93. The withdrawn sprintf-js
-advisory can be dismissed with that upstream evidence. Historical release branches
+GitHub rescans the default branch after each merge and closes fixed alerts by
+itself; #93 was closed on 2026-12-22 with none open. Historical release branches
 still require deliberate promotion; this fix does not deploy them.
 
 Keep the weekly dependency audit and dependency-change CI gate. Optional
