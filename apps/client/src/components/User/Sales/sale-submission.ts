@@ -87,6 +87,17 @@ export function createCheckoutAttempt(
         mayBeRecorded(): boolean {
             return unresolved.value || mayExist(store.get());
         },
+        /**
+         * Sending this very ticket again reuses the key of a send that may be
+         * recorded, so the retry must stay possible: it replays that sale.
+         */
+        mayReplay(ticket: SaleTicketRequest): boolean {
+            const current = store.get();
+            return (
+                mayExist(current) &&
+                current?.ticketSignature === JSON.stringify(ticket)
+            );
+        },
         /** Another cashier's ticket: what this one left open is not theirs. */
         forget() {
             unresolved.value = false;
@@ -236,6 +247,7 @@ export function useSaleCheckout(deps: {
         /** Drops the ticket's key, e.g. when the ticket is voided. */
         discardKey: () => attempt.settle(),
         mayBeRecorded: () => attempt.mayBeRecorded(),
+        mayReplay: () => attempt.mayReplay(deps.ticket()),
         forgetUnresolved: () => attempt.forget(),
     };
 }

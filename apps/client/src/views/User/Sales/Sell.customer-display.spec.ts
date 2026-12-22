@@ -757,6 +757,43 @@ describe('after Confirm, the customer is not asked again (#709)', () => {
         expect(shown()).toMatch(/Pay\s*₱200.00/);
     });
 
+    it('never asks for a total whose discount no longer fits (#710)', async () => {
+        await atPayment();
+        useCartStore().setDiscount({
+            type: DiscountType.FIXED,
+            value: 5000,
+            reason: 'dented',
+        });
+        await method(PaymentType.GCASH);
+        await type('GCash reference number', REFERENCE);
+        expect(shown()).toMatch(/Pay\s*₱140.00/);
+        post.mockRejectedValue(
+            refusal(400, ErrorCode.VALIDATION_INVALID_INPUT),
+        );
+        const answers = get.getMockImplementation()!;
+        get.mockImplementation((url: string) =>
+            url.startsWith('/products/')
+                ? Promise.resolve({ data: { _id: 'p-milk', price: 150 } })
+                : (answers(url) as Promise<object>),
+        );
+        await submit();
+        bus.sent.length = 0;
+        await method(PaymentType.CASH);
+        await method(PaymentType.GCASH);
+        await method(PaymentType.SPLIT);
+        await type('Customer cash given', '1');
+        expect(screen()).toBe('basket');
+        expect(shown()).toContain('Total₱3.00');
+        expect(JSON.stringify(bus.sent)).not.toContain('"screen":"gcash"');
+        // Corrected: asked as usual.
+        await button('Back');
+        useCartStore().setDiscount(null);
+        await flush();
+        await press('F9');
+        await method(PaymentType.GCASH);
+        expect(shown()).toMatch(/Pay\s*₱3.00/);
+    });
+
     it('does the same for the GCash part of a split', async () => {
         await atPayment();
         await method(PaymentType.SPLIT);

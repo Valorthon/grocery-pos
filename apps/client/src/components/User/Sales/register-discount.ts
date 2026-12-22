@@ -101,6 +101,21 @@ export function useRegisterDiscount() {
     /** What every total on screen shows, the customer's included. */
     const amounts = computed(() => appliedAmounts(preview.value));
 
+    /**
+     * Why the discount can't be charged, for the open checkout dialog, where
+     * the panel's own errors are behind it (#710). Null when it can.
+     */
+    const refusal = computed(() => {
+        if (!cart.discount) return null;
+        if (fixedErrorShown.value)
+            return `Discount amount: ${fixedErrorShown.value}. Close this and change the discount.`;
+        if (needsReason.value)
+            return 'The discount needs a reason. Close this and type one.';
+        if (!preview.value.isChargeable)
+            return 'The discount no longer fits this ticket. Close this and change the discount.';
+        return null;
+    });
+
     /** Resets the discount's on-page state; the cart holds the discount. */
     function reset() {
         fixedText.value = '';
@@ -150,6 +165,7 @@ export function useRegisterDiscount() {
         label,
         preview,
         amounts,
+        refusal,
         apply,
         reset,
     };

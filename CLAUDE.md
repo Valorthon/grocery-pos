@@ -1333,7 +1333,11 @@ requestId}`. A 5xx never carries details or internals.
   first: one the display would refuse becomes the welcome screen plus one
   console error, never a frozen ticket. A discount the register refuses
   (over the subtotal, say) is not applied there, nor in any total on the
-  register (`appliedAmounts`, #710): both show the undiscounted subtotal. Nothing is sent after its `gone`, or the display would
+  register (`appliedAmounts`, #710): both show the undiscounted subtotal. The
+  open checkout dialog re-checks the ticket (`checkoutBlocked`: a refusal
+  re-read the prices, another tab changed it): it says why, asks for no GCash
+  and disables Confirm/Retry, except Retry of an unanswered sale of that same
+  ticket (`mayReplay`). Offline is unchanged. Nothing is sent after its `gone`, or the display would
   take the closed page up again.
 - The QR is read again on every GCash pick, shown only once that read
   succeeds, and sent once per pick (`qr`; states name its id): up to 550 KB

@@ -280,6 +280,8 @@
             :total="amounts.total"
             :initial-method="checkoutMethod"
             :cash-only="offline.offline || !offline.connected"
+            :blocked="checkoutBlocked"
+            :may-replay="checkout.mayReplay()"
             :submit="checkout.submitSale"
             @gcash-due="gcashDue = $event"
         />
@@ -326,7 +328,13 @@ import BaseModal from '@/components/ui/BaseModal.vue';
 import BaseButton from '@/components/ui/BaseButton.vue';
 import ParkedTicketsDialog from '@/components/User/Sales/ParkedTicketsDialog.vue';
 import ManagerOverrideDialog from '@/components/User/Sales/ManagerOverrideDialog.vue';
-import { lineKey, PARKED_LABEL_MAX, useCartStore } from '@/stores/cart';
+import {
+    lineKey,
+    PARKED_LABEL_MAX,
+    TICKET_AMOUNT_MAX,
+    useCartStore,
+    weightMissingMessage,
+} from '@/stores/cart';
 import { useShiftStore } from '@/stores/shift';
 import { Color, REGISTER_TOAST_IDLE, useUIStore } from '@/stores/ui';
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue';
@@ -473,6 +481,22 @@ const canCheckout = computed(
         Object.keys(lines.qtyErrors.value).length === 0 &&
         preview.value.isChargeable,
 );
+
+/**
+ * Why the ticket behind the open checkout dialog can't be charged any more:
+ * a refusal re-read its prices, or another tab changed it (#710). The panel
+ * says so too, but the dialog covers it. Offline sales keep their own checks.
+ */
+const checkoutBlocked = computed(() => {
+    if (!isCheckoutOpen.value || offline.offline) return null;
+    if (!cartStore.items.length)
+        return 'This ticket is empty now. If another tab sold it, it is in Sales History. Close this.';
+    if (lines.unweighedLine.value)
+        return `${weightMissingMessage(lines.unweighedLine.value)}. Close this to weigh it.`;
+    if (cartStore.subtotal > TICKET_AMOUNT_MAX)
+        return `A sale can't exceed ${formatCurrency(TICKET_AMOUNT_MAX)}. Close this and remove some items.`;
+    return discount.refusal.value;
+});
 
 // A toast stack that grows over a focused row: scroll it clear again.
 const toastRoom = useToastClearance(
