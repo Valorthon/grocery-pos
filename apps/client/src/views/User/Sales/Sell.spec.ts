@@ -4583,6 +4583,46 @@ describe('weighed items: one line per piece, weight first (#547)', () => {
             expect(names()).toEqual(['mints']);
         });
 
+        it('a scan after a click into a scanned miss is looked up alone', async () => {
+            serve(
+                () => Promise.resolve([]),
+                (EAN) =>
+                    EAN === MINTS.EAN
+                        ? Promise.resolve(PRODUCTS[EAN])
+                        : Promise.reject(new Error('boom')),
+            );
+            mount();
+            input().focus();
+            await wedge(MILK.EAN);
+            expect(input().value).toBe(MILK.EAN);
+            input().setSelectionRange(13, 13);
+            await wedge(MINTS.EAN);
+            expect(names()).toEqual(['mints']);
+        });
+
+        it('a scan typed during the previous lookup is looked up alone', async () => {
+            let answer = () => {};
+            serve(
+                () => Promise.resolve([]),
+                (EAN) =>
+                    EAN === MILK.EAN
+                        ? new Promise((resolve) => {
+                              answer = () => resolve(PRODUCTS[EAN]);
+                          })
+                        : Promise.resolve(PRODUCTS[EAN]),
+            );
+            mount();
+            input().focus();
+            await wedge(MILK.EAN);
+            await keys(MINTS.EAN, 10);
+            answer();
+            await flush();
+            await press('Enter');
+            await pressEnter();
+            await flush();
+            expect(names()).toEqual(['milk', 'mints']);
+        });
+
         it('a letter in the weight field replaces it', async () => {
             await refusedScan();
             await press('r');
