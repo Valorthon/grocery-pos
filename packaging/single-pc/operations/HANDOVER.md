@@ -47,8 +47,8 @@ GCash QR and the change.
 1. Plug in the screen. In Windows, right-click the desktop > **Display
    settings** > **Multiple displays** and choose **Extend these displays**,
    not Duplicate.
-2. Open the shift and go to the register. Press the screen button after **End
-   Shift** ("Open customer display").
+2. Open the shift and go to the register. Press the small screen button beside
+   **Shift Active** ("Open customer display").
 3. The first time, Chrome asks to manage windows on all your displays. Choose
    **Allow** and the display opens on the other screen. If it was blocked,
    drag the window there. If Chrome blocks the pop-up, allow pop-ups for this

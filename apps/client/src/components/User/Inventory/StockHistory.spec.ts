@@ -117,6 +117,17 @@ async function setDate(label: string, value: string) {
 const badge = () =>
     document.querySelector('[data-testid="ledger-badge"]')?.textContent?.trim();
 const tile = tileValue;
+it('gives EAN and the Ledger badge a row each on the narrowest phones (#710)', async () => {
+    await mount();
+    const tiles = document.querySelector(
+        '[data-testid="stock-history-tiles"]',
+    )!;
+    expect(
+        [...tiles.children].map((el) =>
+            el.classList.contains('max-[374px]:col-span-2'),
+        ),
+    ).toEqual([false, false, true, true]);
+});
 it('applies a date edit at once on page 1, retries applied filters and holds a reversed range', async () => {
     await mount();
     await click('Next');

@@ -6,7 +6,7 @@ import {
     formatCurrency,
     parsePesos,
 } from '@/utils/currency';
-import { fixedDiscountError, previewSale } from './checkout';
+import { appliedAmounts, fixedDiscountError, previewSale } from './checkout';
 
 /** A typed peso amount in centavos; 0 means not typed (or not valid) yet. */
 function typedCentavos(text: string): number {
@@ -98,6 +98,8 @@ export function useRegisterDiscount() {
     );
     /** For display and tendering only; the server computes the charge. */
     const preview = computed(() => previewSale(cart.subtotal, request.value));
+    /** What every total on screen shows, the customer's included. */
+    const amounts = computed(() => appliedAmounts(preview.value));
 
     /** Resets the discount's on-page state; the cart holds the discount. */
     function reset() {
@@ -147,6 +149,7 @@ export function useRegisterDiscount() {
         request,
         label,
         preview,
+        amounts,
         apply,
         reset,
     };

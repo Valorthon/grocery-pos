@@ -955,6 +955,30 @@ describe('the Open customer display button (#603)', () => {
         w.closed = true;
     });
 
+    it('takes no room from the action buttons or the title (#710)', async () => {
+        openRegister();
+        await flush();
+        const button = openButton()!;
+        // Beside the shift badge, not among the wrapping buttons; its 44px
+        // height is taken back by the margins.
+        expect(button.parentElement!.textContent).toContain('Shift Active');
+        expect(button.parentElement!.contains(byId('park-ticket'))).toBe(false);
+        expect([...button.classList]).toEqual(
+            expect.arrayContaining(['h-11', 'w-11', '-my-3']),
+        );
+        expect(
+            [...byId('park-ticket')!.parentElement!.children].map(
+                (el) => (el as HTMLElement).dataset.testid,
+            ),
+        ).toEqual([
+            'park-ticket',
+            'parked-tickets',
+            'cash-in',
+            'cash-drop',
+            'end-shift',
+        ]);
+    });
+
     it('says so when Chrome blocks it or refuses the window', async () => {
         const open = vi.spyOn(window, 'open').mockReturnValue(null);
         openRegister();
@@ -977,10 +1001,14 @@ describe('the Open customer display button (#603)', () => {
         openRegister();
         await click(byId('register-actions')!);
         expect(byId('park-ticket')).not.toBeNull();
-        expect(openButton()).toBeNull();
-        media.set(true);
-        await flush();
-        expect(openButton()).not.toBeNull();
+        // Not in the menu, and `hidden` below sm.
+        expect(document.querySelector('[role="menu"]')).not.toBeNull();
+        expect(
+            document.querySelector('[role="menu"]')!.contains(openButton()),
+        ).toBe(false);
+        expect([...openButton()!.classList]).toEqual(
+            expect.arrayContaining(['hidden', 'sm:inline-flex']),
+        );
         media.restore();
         registers.pop()!.unmount();
         vi.stubGlobal('BroadcastChannel', undefined);

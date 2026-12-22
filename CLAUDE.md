@@ -992,7 +992,9 @@ requestId}`. A 5xx never carries details or internals.
 - Dashboard recent activity is sorted on raw timestamps, then cut to 7.
   A row links where the viewer may open the target (#583): a sale to
   `SalesHistory?saleNumber=&details=1`, a restock to `Restocks?details=`,
-  an adjustment to `Adjustments?details=`.
+  an adjustment to `Adjustments?details=`. A count approval reads "Stock
+  count 1A2B3C4D" here and in the Adjustments list too (`stockCountLabel`,
+  display only, #710).
 - Row actions (#311, owner decision 2026-11-12): a row with a destination
   opens by BaseTable `row-click` / `@click:row` (PO/Stock counts → the
   order/count, Suppliers/Categories/Users → Edit, Catalogue → the product
@@ -1329,8 +1331,9 @@ requestId}`. A 5xx never carries details or internals.
 - The register (`useDisplayPublisher`) sends only while a display is open,
   after the render, and never throws into a sale. Every message is parsed
   first: one the display would refuse becomes the welcome screen plus one
-  console error, never a frozen ticket. A discount the register refuses is
-  not applied there. Nothing is sent after its `gone`, or the display would
+  console error, never a frozen ticket. A discount the register refuses
+  (over the subtotal, say) is not applied there, nor in any total on the
+  register (`appliedAmounts`, #710): both show the undiscounted subtotal. Nothing is sent after its `gone`, or the display would
   take the closed page up again.
 - The QR is read again on every GCash pick, shown only once that read
   succeeds, and sent once per pick (`qr`; states name its id): up to 550 KB
@@ -1352,7 +1355,9 @@ requestId}`. A 5xx never carries details or internals.
   count. A display opened by the button shares its register's process and
   crashes with it (reload, close it, press again); the pings serve one opened
   by hand or by another tab.
-- The screen button (`RegisterActions`, from `sm`, no Alt key) opens one named
+- The screen button (from `sm`, no Alt key) sits beside the shift badge and
+  takes no width or height of its own (#710), so it never costs the ticket a
+  row; it is not one of the register's `actions`. It opens one named
   window, on the other screen when Window Management is allowed. That spends
   the click, so a second press lends its own (`postMessage` with
   `delegate: 'fullscreen'`) and the display goes full screen; a click on the

@@ -25,19 +25,14 @@ function displayLine(item: CartItem): CustomerDisplayLine {
 }
 
 /**
- * The ticket. `active` is the index of the newest or last changed line. A
- * discount the register itself refuses (over the subtotal, say) is not
- * applied, so the customer sees the undiscounted total until it is valid.
+ * The ticket. `active` is the index of the newest or last changed line.
+ * `amounts` are the ones the register shows (`appliedAmounts`: a refused
+ * discount is not applied).
  */
 export function basketState(
     items: readonly CartItem[],
     active: number | null,
-    amounts: {
-        subtotal: number;
-        discountAmount: number;
-        total: number;
-        isChargeable: boolean;
-    },
+    amounts: { discountAmount: number; total: number },
 ): CustomerDisplayState {
     // Only the newest lines of an impossibly long ticket.
     const skipped = Math.max(0, items.length - CUSTOMER_DISPLAY_LINES_MAX);
@@ -45,8 +40,8 @@ export function basketState(
         screen: 'basket',
         lines: items.slice(skipped).map(displayLine),
         active: active !== null && active >= skipped ? active - skipped : null,
-        discount: amounts.isChargeable ? amounts.discountAmount : 0,
-        total: amounts.isChargeable ? amounts.total : amounts.subtotal,
+        discount: amounts.discountAmount,
+        total: amounts.total,
     };
 }
 

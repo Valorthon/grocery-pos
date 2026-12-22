@@ -66,7 +66,6 @@ const amounts = {
     subtotal: 27100,
     discountAmount: 0,
     total: 27100,
-    isChargeable: true,
 };
 
 /** Every key anywhere in `value`. */
@@ -97,19 +96,6 @@ describe('what the customer display is told (#603)', () => {
                 ' ',
             ),
         );
-    });
-
-    it('leaves out a discount the register refuses', () => {
-        const refused = {
-            subtotal: 8000,
-            discountAmount: 9000,
-            total: -1000,
-            isChargeable: false,
-        };
-        expect(basketState([milk], 0, refused)).toMatchObject({
-            discount: 0,
-            total: 8000,
-        });
     });
 
     it('sends exactly these fields of a sale', () => {

@@ -40,6 +40,33 @@
                             >
                                 {{ parkedLabel }}
                             </span>
+                            <!--
+                                The customer display (#603). It takes no
+                                room of its own, so it never costs the
+                                ticket a row (#710): a 44px target around a
+                                small icon, its extra height in negative
+                                margins, and no wider with the badge than
+                                the title below. None on a phone, which has
+                                no second screen.
+                            -->
+                            <button
+                                v-if="customerDisplaySupported()"
+                                type="button"
+                                class="hidden sm:inline-flex relative -my-3 -ml-2 h-11 w-11 items-center justify-center text-ink outline-none group"
+                                aria-label="Open customer display"
+                                title="Open customer display: show the sale to the customer on a second screen"
+                                data-testid="customer-display"
+                                @click="showCustomerDisplay"
+                            >
+                                <span
+                                    class="inline-flex h-7 w-7 items-center justify-center rounded-control border border-line-strong bg-surface transition-colors group-hover:bg-paper group-focus-visible:outline-2 group-focus-visible:outline-offset-2 group-focus-visible:outline-leaf-500"
+                                >
+                                    <MonitorUp
+                                        class="w-4 h-4"
+                                        aria-hidden="true"
+                                    />
+                                </span>
+                            </button>
                         </div>
                         <h1
                             class="font-display text-xl sm:text-2xl font-[800] text-ink tracking-tight sm:mt-1"
@@ -137,7 +164,7 @@
                         data-testid="footer-total"
                         class="font-display num text-2xl min-[360px]:text-3xl font-[800] text-ink tracking-tight truncate"
                     >
-                        {{ formatCurrency(preview.total) }}
+                        {{ formatCurrency(amounts.total) }}
                     </p>
                 </div>
                 <button
@@ -196,12 +223,12 @@
                         :discount-options="discountOptions"
                         :discount-choice="discount.choice.value"
                         :discount-label="discount.label.value"
-                        :discount-amount="preview.discountAmount"
+                        :discount-amount="amounts.discountAmount"
                         :fixed-error-shown="discount.fixedErrorShown.value"
                         :needs-reason="discount.needsReason.value"
                         :total-units="cartStore.totalUnits"
                         :subtotal="preview.subtotal"
-                        :total="preview.total"
+                        :total="amounts.total"
                         :can-checkout="
                             canCheckout || !!lines.unweighedLine.value
                         "
@@ -250,7 +277,7 @@
 
         <CheckoutModal
             v-model="isCheckoutOpen"
-            :total="preview.total"
+            :total="amounts.total"
             :initial-method="checkoutMethod"
             :cash-only="offline.offline || !offline.connected"
             :submit="checkout.submitSale"
@@ -394,7 +421,7 @@ const stock = useStockHints();
 const feedback = useScanFeedback();
 const discount = useRegisterDiscount();
 // For display and tendering only; the server computes the charge.
-const preview = discount.preview;
+const { preview, amounts } = discount;
 const lines = useTicketLines({ scanInput, stock, feedback });
 const scan = useRegisterScan({
     scanInput,
@@ -585,7 +612,6 @@ const actions = computed<RegisterAction[]>(() => [
         run: () => (parkedOpen.value = true),
     },
     ...(shiftStore.activeShift ? shiftActions : []),
-    ...(customerDisplaySupported() ? [displayAction] : []),
 ]);
 
 const shiftActions: RegisterAction[] = [
@@ -625,7 +651,7 @@ const gcashDue = ref<number | null>(null);
 const settings = useSettingsStore();
 const customerDisplay = useDisplayPublisher(() => ({
     items: cartStore.items,
-    amounts: preview.value,
+    amounts: amounts.value,
     receipt: checkout.receipt.value,
     // Never asked to pay again for a sale that may be recorded (#709).
     gcashDue: checkout.mayBeRecorded() ? null : gcashDue.value,
@@ -635,16 +661,6 @@ const customerDisplay = useDisplayPublisher(() => ({
             ? cartStore.owner
             : null,
 }));
-
-const displayAction: RegisterAction = {
-    id: 'customer-display',
-    label: 'Open customer display',
-    title: 'Open customer display: show the sale to the customer on a second screen',
-    icon: MonitorUp,
-    tone: 'plain',
-    iconOnly: true,
-    run: () => void showCustomerDisplay(),
-};
 
 let openingDisplay = false;
 async function showCustomerDisplay() {
