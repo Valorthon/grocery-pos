@@ -13,7 +13,7 @@ import {
     ShiftStatus,
     UnitOfMeasure,
 } from '@grocery-pos/contracts';
-import { useCartStore } from '@/stores/cart';
+import { type StoredAttempt, useCartStore } from '@/stores/cart';
 import { useOfflineStore } from '@/stores/offline';
 import { useShiftStore } from '@/stores/shift';
 import {
@@ -336,31 +336,49 @@ describe('Sell what an ended ticket leaves behind (#596)', () => {
         expect(byId('line-quantity-error')).not.toBeNull();
     });
 
-    it('a sale or a void closes the discount; the next ticket starts without it', async () => {
-        withTicket();
-        mount();
-        useCartStore().setDiscount({
-            type: DiscountType.FIXED,
-            value: 1550,
-            reason: 'dented',
-        });
-        await flush();
-        expect(
-            document.querySelector<HTMLInputElement>('#discount-amount')?.value,
-        ).toBe('15.50');
+    it.each(['void', 'sale'])(
+        'a %s closes the discount; the next ticket starts without it',
+        async (end) => {
+            withTicket();
+            post.mockResolvedValue({ data: RECEIPT });
+            mount();
+            useCartStore().setDiscount({
+                type: DiscountType.FIXED,
+                value: 1550,
+                reason: 'dented',
+            });
+            await flush();
+            expect(
+                document.querySelector<HTMLInputElement>('#discount-amount')
+                    ?.value,
+            ).toBe('15.50');
 
-        await click(byId('void-ticket')!);
-        await click(button('Void Ticket', dialog('Void this ticket')!));
-        await settle();
-        expect(document.querySelector('#discount-options')).toBeNull();
+            if (end === 'void') {
+                await click(byId('void-ticket')!);
+                await click(button('Void Ticket', dialog('Void this ticket')!));
+            } else {
+                await press('F9');
+                await payCash();
+                await click(button('Next Sale'));
+            }
+            await settle();
+            expect(names()).toEqual([]);
+            expect(document.querySelector('#discount-options')).toBeNull();
 
-        withTicket();
-        await press('F8');
-        await click(button('₱ Amount'));
-        expect(
-            document.querySelector<HTMLInputElement>('#discount-amount')?.value,
-        ).toBe('');
-    });
+            withTicket();
+            await press('F8');
+            await click(button('₱ Amount'));
+            expect(
+                document.querySelector<HTMLInputElement>('#discount-amount')
+                    ?.value,
+            ).toBe('');
+            expect(useCartStore().discount).toEqual({
+                type: DiscountType.FIXED,
+                value: 0,
+                reason: '',
+            });
+        },
+    );
 
     it('a resumed ticket shows its own fixed discount, open', async () => {
         withTicket();
@@ -467,6 +485,44 @@ describe('Sell late answers (#596)', () => {
         await flush();
         expect(names()).toEqual(['1x milk']);
     });
+
+    it.each(['void', 'park'])(
+        'a picked match answered after a %s never lands on the next ticket',
+        async (end) => {
+            let answer!: (product: unknown) => void;
+            serve(
+                () => new Promise((resolve) => (answer = resolve)),
+                () =>
+                    Promise.resolve([
+                        { product: 'p1', EAN: MILK.EAN, name: 'milk' },
+                    ]),
+            );
+            withTicket();
+            mount();
+            await enter('milk');
+            expect(get).toHaveBeenCalledWith(
+                `/products/${MILK.EAN}`,
+                expect.anything(),
+            );
+            if (end === 'void') {
+                await click(byId('void-ticket')!);
+                await click(button('Void Ticket', dialog('Void this ticket')!));
+                await settle();
+            } else await park();
+            useCartStore().add(
+                {
+                    product: MINTS._id,
+                    EAN: MINTS.EAN,
+                    name: MINTS.name,
+                    unitPrice: MINTS.price,
+                },
+                1,
+            );
+            answer(MILK);
+            await flush();
+            expect(names()).toEqual(['1x mints']);
+        },
+    );
 
     it('a lookup answered while the sale is being recorded is refused', async () => {
         const answer = slowLookup();
@@ -631,6 +687,54 @@ describe('Sell checkout outcomes (#596)', () => {
             'Prices have changed',
         );
         expect(names()).toEqual(['2x milk', '1x mints']);
+    });
+
+    it('recording a sale drops a pending Undo at once, and a refusal does not bring it back', async () => {
+        withTicket();
+        let refuse!: (error: unknown) => void;
+        post.mockImplementation(
+            () => new Promise((_resolve, reject) => (refuse = reject)),
+        );
+        mount();
+        await click(button('Remove mints'));
+        await press('F9');
+        expect(byId('undo-bar')).not.toBeNull();
+        await payCash();
+        expect(useCartStore().locked).toBe(true);
+        expect(byId('undo-bar')).toBeNull();
+
+        refuse(refusal(400, ErrorCode.VALIDATION_INVALID_INPUT));
+        await settle();
+        expect(useCartStore().locked).toBe(false);
+        expect(byId('undo-bar')).toBeNull();
+        expect(names()).toEqual(['2x milk']);
+    });
+
+    it('a refused sale keeps its key when another tab has sent it since', async () => {
+        withTicket();
+        let refuse!: (error: unknown) => void;
+        post.mockImplementation(
+            () => new Promise((_resolve, reject) => (refuse = reject)),
+        );
+        mount();
+        await press('F9');
+        await payCash();
+        const key = post.mock.calls[0][1].idempotencyKey;
+
+        // The other tab's send writes its own claim on the same key; this
+        // tab, mid-checkout, only sees it in storage.
+        const storageKey = 'grocery_pos_cart_v1:u-ana';
+        const saved = JSON.parse(localStorage.getItem(storageKey)!) as {
+            attempt: StoredAttempt;
+        };
+        expect(saved.attempt.idempotencyKey).toBe(key);
+        saved.attempt.claim = 'other-tab';
+        localStorage.setItem(storageKey, JSON.stringify(saved));
+
+        refuse(refusal(400, ErrorCode.VALIDATION_INVALID_INPUT));
+        await settle();
+        expect(byId('checkout-error')?.textContent).toContain('Refused');
+        expect(useCartStore().attempt?.idempotencyKey).toBe(key);
     });
 
     it('never turns an unresolved online attempt into an offline receipt', async () => {
