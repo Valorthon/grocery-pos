@@ -907,6 +907,31 @@ describe('Sell summary notice follows the send, not the connection (#688)', () =
         expect(dialog('Transaction Complete')).not.toBeNull();
     });
 
+    it('a refused offline send leaves nothing behind for the online retry', async () => {
+        withTicket();
+        post.mockResolvedValue({
+            data: { ...RECEIPT, subtotal: 22300, totalAmount: 22300 },
+        });
+        mount();
+        const offline = useOfflineStore();
+        offline.setConnection(false);
+        const queue = vi
+            .spyOn(offline, 'queue')
+            .mockRejectedValue(new Error('Offline cash is not prepared.'));
+        await press('F9');
+        await payCash();
+        expect(queue).toHaveBeenCalledOnce();
+        expect(byId('checkout-error')?.textContent).toContain('not prepared');
+
+        offline.setConnection(true);
+        await click(button('Retry'));
+        await settle();
+        expect(post).toHaveBeenCalledOnce();
+        expect(notice()).toBe(
+            'Prices changed since scanning; the sale summary shows the charged amounts.',
+        );
+    });
+
     it.each([true, false])(
         'a queued sale that synced before the summary opened shows none (connected: %s)',
         async (connected) => {

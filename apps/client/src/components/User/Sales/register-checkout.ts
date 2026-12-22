@@ -142,7 +142,7 @@ export function useRegisterCheckout(deps: {
         return sold.totalAmount !== previewTotal ? PRICES_CHANGED_NOTICE : null;
     }
 
-    /** `offline.queue` lists the sale as pending before it answers. */
+    /** `offline.queue` always lists the sale as pending before it answers. */
     function isQueued(receiptId: string): boolean {
         return offline.pending.some((p) => p.receipt._id === receiptId);
     }

@@ -333,10 +333,24 @@ export const useOfflineStore = defineStore('offline', () => {
                 unit: p.unit,
             }));
     }
+    /**
+     * Lists a sale found or just written in the outbox, without reading the
+     * whole outbox. Call it only right after a `generation` check, with no
+     * await between: the list belongs to the current cashier.
+     */
+    function listPending(entry: OfflinePendingSale) {
+        if (!pending.value.some((p) => p.receipt._id === entry.receipt._id))
+            pending.value = [...pending.value, entry];
+    }
     async function hasQueued(key: string): Promise<boolean> {
         const id = owner.value;
         return id !== null && !!(await queuedOffline(id, key));
     }
+    /**
+     * Saves the sale in the outbox and answers its receipt. The sale is
+     * listed in `pending` by then, also when an earlier try or another tab
+     * queued it (#688).
+     */
     async function queue(
         body: SaleRequest,
         items: readonly CartItem[],
@@ -350,6 +364,7 @@ export const useOfflineStore = defineStore('offline', () => {
                 throw new Error(
                     'The cashier changed; the original pending sale is kept.',
                 );
+            listPending(existing);
             return existing.receipt;
         }
         if (
@@ -449,7 +464,10 @@ export const useOfflineStore = defineStore('offline', () => {
             throw new Error(
                 'The cashier changed. The collected cash sale remains safely queued for its original cashier.',
             );
-        await refreshPending();
+        listPending(entry);
+        // The sale is durable and listed: a failed re-read must not tell the
+        // cashier that it failed. The next refresh corrects the list.
+        await refreshPending().catch(() => undefined);
         return entry.receipt;
     }
     async function sync(): Promise<void> {

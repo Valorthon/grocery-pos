@@ -556,6 +556,76 @@ it('replays a queued receipt through its compound key without a full outbox read
     expect(getAll).not.toHaveBeenCalled();
 });
 
+/** Makes the next full outbox read fail; catalogue reads still work. */
+function failNextOutboxRead() {
+    const getAll = IDBObjectStore.prototype.getAll;
+    let failed = false;
+    vi.spyOn(IDBObjectStore.prototype, 'getAll').mockImplementation(function (
+        this: IDBObjectStore,
+        ...args
+    ) {
+        if (this.name === 'outbox' && !failed) {
+            failed = true;
+            throw new Error('outbox unreadable');
+        }
+        return getAll.apply(this, args);
+    });
+    return () => failed;
+}
+
+/** The same cashier's register in another tab: its own stores, one outbox. */
+async function otherTab() {
+    const other = useOfflineStore(createPinia());
+    await other.restore(USER, [Role.Seller]);
+    return other;
+}
+
+it('a queued sale is listed and answered even when the outbox cannot be re-read (#688)', async () => {
+    const readFailed = failNextOutboxRead();
+    const receipt = await store.queue(body(), items());
+    expect(readFailed()).toBe(true);
+    expect(store.pending.map((p) => p.receipt)).toEqual([receipt]);
+    expect(await pendingOffline(USER)).toHaveLength(1);
+
+    await store.sync();
+    expect(store.pending).toEqual([]);
+});
+
+it('lists a sale another tab queued when its key is replayed, once, until it syncs (#688)', async () => {
+    const receipt = await (await otherTab()).queue(body(), items());
+    expect(store.pending).toEqual([]);
+    expect(await store.queue(body(), items())).toEqual(receipt);
+    expect(await store.queue(body(), items())).toEqual(receipt);
+    expect(store.pending.map((p) => p.receipt)).toEqual([receipt]);
+
+    await store.sync();
+    expect(store.pending).toEqual([]);
+});
+
+it('never lists a replayed sale after its cashier logged out (#688)', async () => {
+    await (await otherTab()).queue(body(), items());
+    const replay = store.queue(body(), items());
+    store.reset();
+    await expect(replay).rejects.toThrow('cashier changed');
+    expect(store.pending).toEqual([]);
+});
+
+it('a replay during a sync does not keep the synced sale listed (#688)', async () => {
+    await store.queue(body(), items());
+    let confirm!: () => void;
+    const held = new Promise<void>((resolve) => (confirm = resolve));
+    vi.mocked(api.post).mockImplementation(async (path, data) => {
+        await held;
+        return acknowledged(path, data);
+    });
+    const syncing = store.sync();
+    const replay = store.queue(body(), items());
+    confirm();
+    await Promise.all([syncing, replay]);
+    expect(await pendingOffline(USER)).toEqual([]);
+    expect(store.pending).toEqual([]);
+});
+
 it('does not look up a receipt under a placeholder owner after logout', async () => {
     store.reset();
     const get = vi.spyOn(IDBObjectStore.prototype, 'get');
