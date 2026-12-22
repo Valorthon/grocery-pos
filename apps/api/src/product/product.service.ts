@@ -253,6 +253,21 @@ export class ProductService {
         return new Map(found.map((item) => [item._id.toString(), item]));
     }
 
+    /**
+     * Locks one line's product for an uploaded offline sale and returns it,
+     * archived or not; null when it no longer exists. The same lock as
+     * `getMany`, but taken line by line: each line is checked against its
+     * signed price before the next one is touched.
+     */
+    async lockForOfflineLine(product: string, session: ClientSession) {
+        await this.model.updateOne(
+            { _id: product },
+            { $inc: { saleVersion: 1 } },
+            { session },
+        );
+        return this.model.findById(product).session(session).lean();
+    }
+
     async getAll(dto: GetAllDto): Promise<Paginated<ProductDoc>> {
         const { page, limit, name, EAN } = dto;
 

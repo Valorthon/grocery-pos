@@ -472,6 +472,40 @@ export class ShiftService {
     }
 
     /**
+     * Counts an uploaded offline cash sale into the shift that collected it
+     * (#37), so a concurrent close conflicts, as `chargeSale` does. The
+     * signed lease already names the shift, so it is matched by id and not
+     * by cashier and terminal. False when it is no longer open: the caller
+     * decides what that means for cash already collected.
+     */
+    async chargeOfflineSale(
+        shift: Types.ObjectId,
+        session: ClientSession,
+    ): Promise<boolean> {
+        const charged = await this.model.updateOne(
+            { _id: shift, status: ShiftStatus.OPEN },
+            { $inc: { saleCount: 1 } },
+            { session },
+        );
+        return charged.matchedCount === 1;
+    }
+
+    /**
+     * Marks a closed shift as having a late offline sale, reported as an
+     * addendum (`withOfflineAddendum`). Its stored Z-read never changes.
+     */
+    async countLateOfflineSale(
+        shift: Types.ObjectId,
+        session: ClientSession,
+    ): Promise<void> {
+        await this.model.updateOne(
+            { _id: shift },
+            { $inc: { lateOfflineCount: 1 } },
+            { session },
+        );
+    }
+
+    /**
      * Takes a void or refund's cash out of a drawer, inside the reversal's
      * transaction. Returns the shift charged, or null when there was no cash
      * to pay back (GCash only), in which case no drawer is touched.
