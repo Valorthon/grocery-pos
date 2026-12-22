@@ -98,7 +98,7 @@ export const CLIENT_OUTDATED_MESSAGE =
  * Requests that are not a client build's: the browser's own CSP reports
  * (sent without our headers). Health probes are exempt separately.
  */
-function isCspReport(req: Request): boolean {
+export function isCspReport(req: Request): boolean {
     return (
         req.method === 'POST' &&
         /^\/v1\/csp-report(\/|$|\?)/.test(req.originalUrl ?? req.url)

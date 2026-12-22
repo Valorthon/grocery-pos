@@ -40,6 +40,7 @@ import { CspReportModule } from './csp-report.module';
 const FRONTEND = 'https://pos.example.com';
 const CONFIG: Record<string, unknown> = {
     APP_ENV: 'test',
+    FRONTEND_URL: FRONTEND,
     COOKIE_SECRET: 'csp-report-cookie-secret-0123456789abc',
     JWT_SECRET: 'csp-report-jwt-secret-0123456789abcdef',
 };

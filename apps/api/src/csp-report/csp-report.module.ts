@@ -10,9 +10,8 @@ import { CspReportController } from './csp-report.controller';
 import { CspReportLog } from './csp-report.log';
 
 /**
- * CSP violation reports (#94). The app's global body parsers (Nest's
- * defaults: JSON and urlencoded) do not match the report media types, so
- * this module adds a text parser for exactly those two types on exactly
+ * CSP violation reports (#94). The app's global body parser (JSON)
+ * does not match the report media types, so this module adds a text parser for exactly those two types on exactly
  * this controller's route, capped at `CSP_REPORT_MAX_BYTES` (a larger
  * body is a 413 before the handler runs). Global parsing is unchanged.
  *

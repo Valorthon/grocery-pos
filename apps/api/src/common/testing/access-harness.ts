@@ -89,6 +89,7 @@ export async function bootAccessHarness(
 ): Promise<AccessHarness> {
     const values: Record<string, unknown> = {
         APP_ENV: 'test',
+        FRONTEND_URL: 'http://localhost:5173',
         COOKIE_SECRET,
         JWT_SECRET,
         STORE_TIMEZONE: 'Asia/Manila',

@@ -1,14 +1,10 @@
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
-import cookieParser from 'cookie-parser';
 import { TypedConfigService } from './common/typed-config/typed-config.service';
-import { Logger, VersioningType } from '@nestjs/common';
+import { Logger } from '@nestjs/common';
 import { NestExpressApplication } from '@nestjs/platform-express';
-import helmet from 'helmet';
-import { createValidationPipe } from './common/pipes/validation.pipe';
-import { corsFor } from './common/cors';
-import { applyTrustProxy, listenHost } from './common/http-topology';
-import { useBodyParsers } from './common/body-parsers';
+import { configureHttpApp } from './common/http-app';
+import { listenHost } from './common/http-topology';
 import { getConnectionToken } from '@nestjs/mongoose';
 import type { Connection } from 'mongoose';
 import { isSinglePcEnv } from './common/typed-config/app-env';
@@ -27,34 +23,13 @@ async function bootstrap() {
 
     const app = await NestFactory.create<NestExpressApplication>(AppModule, {
         bufferLogs: true,
-        // Installed below by useBodyParsers, so a parser's error never
+        // Installed below by configureHttpApp, so a parser's error never
         // carries the request's headers or body into a response or log.
         bodyParser: false,
     });
-    app.use(helmet());
-
     const config = app.get(TypedConfigService);
 
-    // Validation only: request text is stored as typed, trimmed per field by
-    // the DTOs (see createValidationPipe, issue #15).
-    app.useGlobalPipes(createValidationPipe());
-
-    app.use(cookieParser(config.get('COOKIE_SECRET')));
-    app.enableVersioning({
-        defaultVersion: '1',
-        type: VersioningType.URI,
-    });
-
-    app.enableCors(
-        corsFor(config.get('FRONTEND_URL'), config.get('LAN_ORIGIN')),
-    );
-    // After CORS, where Nest puts its own parsers: a refused body still
-    // gets the CORS headers, so the client can read the error.
-    useBodyParsers(app);
-
-    // prod/stage trust their one cloud proxy hop, single-pc its loopback
-    // Caddy (#395); dev and test trust none (see trustProxySetting).
-    applyTrustProxy(app, config.get('APP_ENV'));
+    configureHttpApp(app, config);
 
     app.enableShutdownHooks();
 
