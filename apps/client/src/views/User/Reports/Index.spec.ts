@@ -669,7 +669,14 @@ describe('event-date reports UI', () => {
         const notes = document.querySelector<HTMLDetailsElement>(
             '[data-testid="report-notes"]',
         )!;
-        expect(figures.className).toContain('grid-cols-2');
+        // Two to a row while both fit, else one each (#697).
+        expect(figures.classList).toContain('flex-wrap');
+        expect(figures.classList).toContain('sm:grid-cols-3');
+        expect(
+            [...figures.children].map((card) =>
+                card.classList.contains('grow'),
+            ),
+        ).toEqual([true, true, true]);
         expect(notes.open).toBe(false);
         expect(notes.querySelector('summary')?.textContent?.trim()).toBe(
             'About these numbers',

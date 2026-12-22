@@ -80,6 +80,11 @@
                 toast stack, and scroll padding of the same size stops a
                 row scrolled into view above it. Sell.vue measures the
                 stack (useToastClearance).
+
+                Below `sm` (#697) each line is a stacked block, so nothing
+                scrolls sideways: item and line total on top, quantity and
+                remove under them (Tab still follows the DOM order). The
+                explicit roles keep it a table for assistive tech.
             -->
             <div
                 v-else
@@ -87,21 +92,41 @@
                 class="overflow-x-auto"
                 :style="{ scrollPaddingBottom: `${bottomSpace}px` }"
             >
-                <table class="w-full text-left border-collapse">
-                    <thead>
+                <table
+                    role="table"
+                    class="w-full text-left border-collapse max-sm:block"
+                >
+                    <thead role="rowgroup" class="max-sm:sr-only">
                         <tr
+                            role="row"
                             class="border-b border-line text-muted text-xs font-bold uppercase tracking-wider"
                         >
-                            <th class="py-2.5 pl-5 pr-3">Item</th>
-                            <th class="py-2.5 px-3 text-center">Quantity</th>
-                            <th class="py-2.5 px-3 text-right">Line Total</th>
-                            <th class="py-2.5 pl-3 pr-4 w-14">
+                            <th role="columnheader" class="py-2.5 pl-5 pr-3">
+                                Item
+                            </th>
+                            <th
+                                role="columnheader"
+                                class="py-2.5 px-3 text-center"
+                            >
+                                Quantity
+                            </th>
+                            <th
+                                role="columnheader"
+                                class="py-2.5 px-3 text-right"
+                            >
+                                Line Total
+                            </th>
+                            <th
+                                role="columnheader"
+                                class="py-2.5 pl-3 pr-4 w-14"
+                            >
                                 <span class="sr-only">Remove</span>
                             </th>
                         </tr>
                     </thead>
                     <tbody
-                        class="divide-y divide-line text-ink text-xs sm:text-sm"
+                        role="rowgroup"
+                        class="divide-y divide-line text-ink text-xs sm:text-sm max-sm:block"
                     >
                         <!--
                             A line is selected by scanning it or
@@ -118,6 +143,7 @@
                                         el as HTMLElement | null,
                                     )
                             "
+                            role="row"
                             tabindex="-1"
                             data-ticket-line
                             :data-product="lineKey(item)"
@@ -127,7 +153,7 @@
                                     ? 'true'
                                     : undefined
                             "
-                            class="transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-leaf-500"
+                            class="transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-leaf-500 max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto_auto] max-sm:gap-x-3 max-sm:gap-y-1 max-sm:px-5 max-sm:py-2"
                             :class="
                                 /*
                                  * The selected line (#164): a leaf tint and
@@ -142,9 +168,13 @@
                             @keydown.up.self.prevent="emit('move', -1)"
                             @keydown.down.self.prevent="emit('move', 1)"
                         >
-                            <td class="py-3 pl-5 pr-3" data-testid="line-item">
+                            <td
+                                role="cell"
+                                class="py-3 pl-5 pr-3 max-sm:p-0"
+                                data-testid="line-item"
+                            >
                                 <div
-                                    class="font-bold text-ink text-sm leading-snug"
+                                    class="font-bold text-ink text-sm leading-snug max-sm:break-words"
                                 >
                                     {{ item.name }}
                                 </div>
@@ -176,7 +206,10 @@
                                     Enter weight
                                 </div>
                             </td>
-                            <td class="py-3 px-3 text-center">
+                            <td
+                                role="cell"
+                                class="py-3 px-3 text-center max-sm:col-span-2 max-sm:row-start-2 max-sm:p-0 max-sm:text-left"
+                            >
                                 <div
                                     class="inline-flex items-center bg-surface border border-line-strong rounded-control p-0.5"
                                 >
@@ -296,7 +329,8 @@
                                 </p>
                             </td>
                             <td
-                                class="num py-3 px-3 text-right font-bold text-ink text-sm whitespace-nowrap"
+                                role="cell"
+                                class="num py-3 px-3 text-right font-bold text-ink text-sm whitespace-nowrap max-sm:col-span-2 max-sm:col-start-2 max-sm:row-start-1 max-sm:p-0"
                                 data-testid="line-total"
                             >
                                 {{
@@ -309,7 +343,10 @@
                                     )
                                 }}
                             </td>
-                            <td class="py-3 pl-3 pr-4 text-center">
+                            <td
+                                role="cell"
+                                class="py-3 pl-3 pr-4 text-center max-sm:col-start-3 max-sm:row-start-2 max-sm:p-0 max-sm:pt-[3px]"
+                            >
                                 <button
                                     type="button"
                                     :disabled="locked"

@@ -127,23 +127,33 @@
                         {{ GROUP_LABELS[report.groupBy] }} ·
                         {{ report.timeZone }}
                     </p>
+                    <!--
+                        On a phone two figures share a row only while both
+                        fit; a wider one takes its own row (#697).
+                    -->
                     <div
                         data-testid="report-figures"
-                        class="grid grid-cols-2 gap-3 sm:grid-cols-3"
+                        class="flex flex-wrap gap-3 sm:grid sm:grid-cols-3"
                     >
-                        <div class="rounded-xl border border-slate-200 p-3">
+                        <div
+                            class="grow basis-2/5 rounded-xl border border-slate-200 p-3"
+                        >
                             <p class="text-sm">Net sales</p>
                             <p class="text-xl font-bold">
                                 {{ formatCurrency(report.totals.netSales) }}
                             </p>
                         </div>
-                        <div class="rounded-xl border border-slate-200 p-3">
+                        <div
+                            class="grow basis-2/5 rounded-xl border border-slate-200 p-3"
+                        >
                             <p class="text-sm">Known COGS · latest receipt</p>
                             <p class="text-xl font-bold">
                                 {{ formatCurrency(report.totals.knownCogs) }}
                             </p>
                         </div>
-                        <div class="rounded-xl border border-slate-200 p-3">
+                        <div
+                            class="grow basis-2/5 rounded-xl border border-slate-200 p-3"
+                        >
                             <p class="text-sm">Gross margin estimate</p>
                             <p class="text-xl font-bold">
                                 {{

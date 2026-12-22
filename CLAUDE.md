@@ -1241,6 +1241,10 @@ requestId}`. A 5xx never carries details or internals.
   or the sheet shows or hides, the ticket gains or loses its first line,
   the stack resizes or the window does (any stack size up to the cap of
   5), and a focused row is revealed again when it grows.
+- Below `sm` (#697) a ticket line is a stacked block (item and line total
+  on top, quantity and trash under them; explicit table roles, headers
+  `sr-only`), so nothing scrolls sideways. It can be taller than the
+  scroller, so a revealed line also brings its focused control into view.
 - Touch layout (#26): below `lg` (64rem, `useIsLarge`) the register has a
   sticky footer (total + Tender) that opens the tender panel as a sheet on
   the modal stack (`useTenderSheet`); the basket scrolls on its own. From

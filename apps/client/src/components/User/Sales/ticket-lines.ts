@@ -230,10 +230,17 @@ export function useTicketLines(deps: {
 
     /**
      * Keeps a focused line clear of the toasts (#559): the ticket's
-     * scroll-padding-bottom makes `nearest` stop above them.
+     * scroll-padding-bottom makes `nearest` stop above them. A stacked
+     * phone row can be taller than the ticket's scroller (#697), so the
+     * focused quantity or button in it is brought into view last.
      */
     function revealLine(product: string) {
-        lineEls.get(product)?.scrollIntoView?.({ block: 'nearest' });
+        const line = lineEls.get(product);
+        line?.scrollIntoView?.({ block: 'nearest' });
+        const active = document.activeElement;
+        if (active !== line && line?.contains(active)) {
+            active?.scrollIntoView?.({ block: 'nearest' });
+        }
     }
 
     function onLineClick(product: string, event: MouseEvent) {
