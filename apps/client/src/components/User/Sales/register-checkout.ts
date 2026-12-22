@@ -19,6 +19,7 @@ import { paymentLabel } from './checkout';
 import type { RegisterDiscount } from './register-discount';
 import {
     isRejectedSale,
+    type SaleOutcome,
     SaleNotSentError,
     saleErrorMessage,
     useSaleCheckout,
@@ -55,9 +56,17 @@ export function useRegisterCheckout(deps: {
 
     const { requestApproval, ...approval } = useManagerApproval();
 
+    /**
+     * Whether the last send queued the sale offline. The connection may
+     * change while a send is in flight, so its state afterwards says nothing
+     * about where the sale went (#688).
+     */
+    let sentToQueue = false;
+
     /** Online, a discount the server wants approved is retried with a token. */
     async function post(body: SaleRequest): Promise<Receipt> {
-        if (offline.offline) return offline.queue(body, cart.items);
+        sentToQueue = offline.offline;
+        if (sentToQueue) return offline.queue(body, cart.items);
         try {
             return (await api.post<Receipt>('/sales', body)).data;
         } catch (error) {
@@ -115,15 +124,27 @@ export function useRegisterCheckout(deps: {
             );
         const outcome = await checkout.submit(payment).catch(explainFailure);
         receipt.value = outcome.receipt;
-        receiptNotice.value = offline.offline
-            ? OFFLINE_RECEIPT_NOTICE
-            : outcome.alreadyRecorded
-              ? `This sale was already recorded with its original payment (${paymentLabel(outcome.receipt.paymentType)}). Settle change from this sale summary, not the amount just entered.`
-              : outcome.receipt.totalAmount !== previewTotal
-                ? PRICES_CHANGED_NOTICE
-                : null;
+        receiptNotice.value = noticeFor(outcome, previewTotal);
         onSold();
         isReceiptOpen.value = true;
+    }
+
+    /** What the summary says about how the sale was recorded, if anything. */
+    function noticeFor(
+        { receipt: sold, alreadyRecorded }: SaleOutcome,
+        previewTotal: number,
+    ): string | null {
+        // It may have synced already, before the summary opened.
+        if (sentToQueue)
+            return isQueued(sold._id) ? OFFLINE_RECEIPT_NOTICE : null;
+        if (alreadyRecorded)
+            return `This sale was already recorded with its original payment (${paymentLabel(sold.paymentType)}). Settle change from this sale summary, not the amount just entered.`;
+        return sold.totalAmount !== previewTotal ? PRICES_CHANGED_NOTICE : null;
+    }
+
+    /** `offline.queue` always lists the sale as pending before it answers. */
+    function isQueued(receiptId: string): boolean {
+        return offline.pending.some((p) => p.receipt._id === receiptId);
     }
 
     /** Rejects with the cashier-facing reason a sale failed. */
@@ -177,26 +198,15 @@ export function useRegisterCheckout(deps: {
         }
     }
 
-    // The offline notice goes once this sale, seen queued, is no longer
-    // queued: it synced (#641).
-    let seenQueued = false;
+    // The offline notice goes once this sale is no longer queued: it
+    // synced (#641).
     watch(
-        () => {
-            if (
-                receiptNotice.value !== OFFLINE_RECEIPT_NOTICE ||
-                !receipt.value
-            )
-                return null;
-            const id = receipt.value._id;
-            return offline.pending.some((p) => p.receipt._id === id);
-        },
-        (queued) => {
-            if (queued === null) seenQueued = false;
-            else if (queued) seenQueued = true;
-            else if (seenQueued) {
-                seenQueued = false;
-                receiptNotice.value = null;
-            }
+        () =>
+            receiptNotice.value === OFFLINE_RECEIPT_NOTICE &&
+            !!receipt.value &&
+            !isQueued(receipt.value._id),
+        (synced) => {
+            if (synced) receiptNotice.value = null;
         },
     );
 

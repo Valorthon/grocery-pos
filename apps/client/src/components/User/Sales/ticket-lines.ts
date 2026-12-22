@@ -237,6 +237,9 @@ export function useTicketLines(deps: {
     }
 
     function onLineClick(product: string, event: MouseEvent) {
+        // The trash and minus buttons may have just removed this line; their
+        // click still arrives here, and the next line stays selected (#689).
+        if (!lineOf(product)) return;
         selectedLine.value = product;
         // A click on the row itself (not its buttons or quantity) takes the
         // focus, so Delete removes it.

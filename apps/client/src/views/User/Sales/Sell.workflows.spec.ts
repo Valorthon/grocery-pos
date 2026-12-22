@@ -5,6 +5,7 @@ import { AxiosError, AxiosHeaders } from 'axios';
 import {
     DiscountType,
     ErrorCode,
+    type OfflinePendingSale,
     PaymentType,
     type ProductView,
     type Receipt,
@@ -628,6 +629,18 @@ describe('Sell lost connection while scanning (#596)', () => {
     });
 });
 
+/** `offline.queue` lists the sale as pending, then answers its receipt. */
+function queueOffline(beforeAnswer: () => void = () => undefined) {
+    const offline = useOfflineStore();
+    return vi.spyOn(offline, 'queue').mockImplementation(() => {
+        offline.pending = [
+            { owner: 'u-ana', receipt: RECEIPT },
+        ] as unknown as OfflinePendingSale[];
+        beforeAnswer();
+        return Promise.resolve(RECEIPT as unknown as Receipt);
+    });
+}
+
 describe('Sell checkout outcomes (#596)', () => {
     it('settles on the original payment when the ticket was already recorded', async () => {
         withTicket();
@@ -765,9 +778,7 @@ describe('Sell checkout outcomes (#596)', () => {
         mount();
         const offline = useOfflineStore();
         offline.setConnection(false);
-        const queue = vi
-            .spyOn(offline, 'queue')
-            .mockResolvedValue(RECEIPT as unknown as Receipt);
+        const queue = queueOffline();
         await press('F9');
         await payCash();
         expect(post).not.toHaveBeenCalled();
@@ -824,5 +835,221 @@ describe('Sell checkout outcomes (#596)', () => {
         expect(useCartStore().locked).toBe(false);
         expect(useCartStore().attempt).toBeNull();
         expect(names()).toEqual(['2x milk', '1x mints']);
+    });
+});
+
+describe('Sell summary notice follows the send, not the connection (#688)', () => {
+    const notice = () => byId('receipt-notice')?.textContent?.trim() ?? null;
+
+    /** Pays online; the connection is marked down before the answer. */
+    async function answeredWhileDown(answer: () => Promise<{ data: unknown }>) {
+        withTicket();
+        post.mockImplementation(() => {
+            useOfflineStore().setConnection(false);
+            return answer();
+        });
+        mount();
+        await press('F9');
+        await payCash();
+        expect(useOfflineStore().offline).toBe(true);
+        expect(dialog('Transaction Complete')).not.toBeNull();
+    }
+
+    async function payOffline() {
+        withTicket();
+        mount();
+        useOfflineStore().setConnection(false);
+        await press('F9');
+        await payCash();
+        expect(post).not.toHaveBeenCalled();
+        expect(dialog('Transaction Complete')).not.toBeNull();
+    }
+
+    it('a sale recorded online shows none', async () => {
+        await answeredWhileDown(() => Promise.resolve({ data: RECEIPT }));
+        expect(notice()).toBeNull();
+    });
+
+    it('a sale already recorded says to settle change from the summary', async () => {
+        await answeredWhileDown(() =>
+            Promise.reject(
+                refusal(409, ErrorCode.SALE_IDEMPOTENCY_MISMATCH, {
+                    receipt: { ...RECEIPT, paymentType: PaymentType.GCASH },
+                }),
+            ),
+        );
+        expect(notice()).toBe(
+            'This sale was already recorded with its original payment (GCash (QR)). Settle change from this sale summary, not the amount just entered.',
+        );
+    });
+
+    it('a sale charged at changed prices says so', async () => {
+        await answeredWhileDown(() =>
+            Promise.resolve({
+                data: { ...RECEIPT, subtotal: 22300, totalAmount: 22300 },
+            }),
+        );
+        expect(notice()).toBe(
+            'Prices changed since scanning; the sale summary shows the charged amounts.',
+        );
+    });
+
+    it('a queued sale says it is pending when the connection came back meanwhile, until it syncs', async () => {
+        const offline = useOfflineStore();
+        queueOffline(() => offline.setConnection(true));
+        await payOffline();
+        expect(offline.offline).toBe(false);
+        expect(notice()).toContain('pending server sync');
+
+        offline.pending = [];
+        await flush();
+        expect(notice()).toBeNull();
+        expect(dialog('Transaction Complete')).not.toBeNull();
+    });
+
+    it('a refused offline send leaves nothing behind for the online retry', async () => {
+        withTicket();
+        post.mockResolvedValue({
+            data: { ...RECEIPT, subtotal: 22300, totalAmount: 22300 },
+        });
+        mount();
+        const offline = useOfflineStore();
+        offline.setConnection(false);
+        const queue = vi
+            .spyOn(offline, 'queue')
+            .mockRejectedValue(new Error('Offline cash is not prepared.'));
+        await press('F9');
+        await payCash();
+        expect(queue).toHaveBeenCalledOnce();
+        expect(byId('checkout-error')?.textContent).toContain('not prepared');
+
+        offline.setConnection(true);
+        await click(button('Retry'));
+        await settle();
+        expect(post).toHaveBeenCalledOnce();
+        expect(notice()).toBe(
+            'Prices changed since scanning; the sale summary shows the charged amounts.',
+        );
+    });
+
+    it.each([true, false])(
+        'a queued sale that synced before the summary opened shows none (connected: %s)',
+        async (connected) => {
+            const offline = useOfflineStore();
+            queueOffline(() => {
+                offline.pending = [];
+                offline.setConnection(connected);
+            });
+            await payOffline();
+            expect(notice()).toBeNull();
+        },
+    );
+});
+
+describe('Sell highlight after a line is removed (#689)', () => {
+    const BREAD = {
+        _id: 'p4',
+        EAN: '2000000000046',
+        name: 'bread',
+        price: 6000,
+    };
+
+    /** One of each product on a mounted register. */
+    function withLines(products: (typeof MILK)[]) {
+        for (const p of products)
+            useCartStore().add(
+                {
+                    product: p._id,
+                    EAN: p.EAN,
+                    name: p.name,
+                    unitPrice: p.price,
+                },
+                1,
+            );
+        mount();
+    }
+
+    function highlighted() {
+        return [
+            ...document.querySelectorAll(
+                '[data-ticket-line][aria-current="true"] [data-testid="line-item"] .font-bold',
+            ),
+        ].map((el) => el.textContent?.trim());
+    }
+
+    const removals: [string, (name: string) => Promise<void>][] = [
+        ['the trash button', (name) => click(button(`Remove ${name}`))],
+        ['− at quantity 1', (name) => click(button(`One less ${name}`))],
+        [
+            'the Delete key',
+            async (name) => {
+                const at = useCartStore().items.findIndex(
+                    (i) => i.name === name,
+                );
+                quantities()[at].closest('tr')!.focus();
+                await press('Delete');
+            },
+        ],
+    ];
+
+    describe.each(removals)('%s', (_label, remove) => {
+        it.each([
+            ['first', 'milk', 'mints'],
+            ['middle', 'mints', 'bread'],
+            ['last', 'bread', 'mints'],
+        ])('the %s line: %s gone, %s highlighted', async (_at, gone, next) => {
+            withLines([MILK, MINTS, BREAD]);
+            await remove(gone);
+            expect(names()).not.toContain(`1x ${gone}`);
+            expect(highlighted()).toEqual([next]);
+        });
+
+        it('the only line: nothing left to highlight', async () => {
+            withLines([MILK]);
+            await remove('milk');
+            expect(names()).toEqual([]);
+            expect(highlighted()).toEqual([]);
+            expect(document.activeElement).toBe(box());
+
+            // The next ticket starts without a highlight.
+            withTicket();
+            await flush();
+            expect(highlighted()).toEqual([]);
+        });
+    });
+
+    it('− on a weighed line of at most one unit does the same', async () => {
+        useCartStore().addWeighed({
+            product: RICE._id,
+            EAN: RICE.EAN,
+            name: RICE.name,
+            unitPrice: RICE.price,
+            unit: RICE.unit,
+        });
+        withLines([MILK, MINTS]);
+        await click(button('One less rice'));
+        expect(names()).toEqual(['1x milk', '1x mints']);
+        expect(highlighted()).toEqual(['milk']);
+    });
+
+    it('Delete from the empty scan box then removes the neighbour, and Undo puts the line back', async () => {
+        withLines([MILK, MINTS, BREAD]);
+        await click(button('Remove milk'));
+        expect(document.activeElement).toBe(box());
+        await press('Delete');
+        expect(names()).toEqual(['1x bread']);
+
+        await click(byId('undo-button')!);
+        expect(names()).toEqual(['1x mints', '1x bread']);
+        expect(highlighted()).toEqual(['mints']);
+        expect(document.activeElement).toBe(box());
+    });
+
+    it('− above quantity 1 keeps the clicked line highlighted', async () => {
+        withLines([MILK, MINTS]);
+        await click(button('One more milk'));
+        await click(button('One less milk'));
+        expect(names()).toEqual(['1x milk', '1x mints']);
+        expect(highlighted()).toEqual(['milk']);
     });
 });
