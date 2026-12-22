@@ -4583,6 +4583,71 @@ describe('weighed items: one line per piece, weight first (#547)', () => {
             expect(names()).toEqual(['mints']);
         });
 
+        /** The rice waits for its weight; the scan box is focused, empty. */
+        async function riceWaits() {
+            serveWeighed();
+            mount();
+            input().focus();
+            await wedge(MILK.EAN);
+            await press('Escape');
+        }
+
+        it('a refused code whose burst a pause hid does not glue either', async () => {
+            await riceWaits();
+            serve(() => Promise.resolve([]));
+            await keys(MINTS.EAN.slice(0, 7), 10);
+            await vi.advanceTimersByTimeAsync(230);
+            await wedge(MINTS.EAN.slice(7));
+            expect(text('scan-alert')).toContain('Enter the weight');
+            expect(input().value).toBe(MINTS.EAN);
+            await weigh();
+            await wedge(MINTS.EAN);
+            expect(names()).toEqual(['RICE', 'mints']);
+        });
+
+        /** The whole barcode typed by hand, refused, then the weight. */
+        async function typedRefused() {
+            await riceWaits();
+            serve(() => Promise.resolve([]));
+            await keys(MINTS.EAN, 230);
+            await pressEnter();
+            expect(input().value).toBe(MINTS.EAN);
+            await weigh();
+        }
+
+        it('a scan after a refused barcode typed by hand is looked up alone', async () => {
+            await typedRefused();
+            await wedge(MINTS.EAN);
+            expect(names()).toEqual(['RICE', 'mints']);
+        });
+
+        it('digits typed by hand into a refused typed barcode are no scan', async () => {
+            await typedRefused();
+            await keys('12', 230);
+            await pressEnter();
+            await flush();
+            expect(input().value).toBe(`${MINTS.EAN}12`);
+            expect(names()).toEqual(['RICE']);
+        });
+
+        it.each([
+            ['a refused scan', 10, false],
+            ['refused typed text', 210, true],
+        ])(
+            '%s: its live search opens the matches: %s ms',
+            async (_, gap, opens) => {
+                await riceWaits();
+                await keys(MINTS.EAN, gap);
+                await press('Enter');
+                await pressEnter();
+                // Back in the box before the matches' pause is over.
+                input().focus();
+                await vi.advanceTimersByTimeAsync(400);
+                await flush();
+                expect(matchesField() !== null).toBe(opens);
+            },
+        );
+
         it('a scan after a click into a scanned miss is looked up alone', async () => {
             serve(
                 () => Promise.resolve([]),

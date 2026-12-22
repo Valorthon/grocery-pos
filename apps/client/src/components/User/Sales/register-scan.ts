@@ -103,7 +103,10 @@ export function useRegisterScan(deps: {
         matchesGateTimer = undefined;
     }
 
-    /** The last scanned text submitted, until the box is emptied (#694). */
+    /**
+     * The last scanned text or whole barcode submitted, until the box is
+     * emptied (#694).
+     */
     let scannedText: string | null = null;
     /** What was around the caret when something was typed into that text. */
     let around: { head: string; tail: string } | null = null;
@@ -303,8 +306,7 @@ export function useRegisterScan(deps: {
      */
     function onScanBoxSubmit(scanned: boolean, code: string | null) {
         const typed = typedIntoScanned();
-        const next =
-            code ?? (scanned || isScannedCode(typed) ? typed || null : null);
+        const next = code ?? (scanned || isScannedCode(typed) ? typed : '');
         if (next && term.value !== next) {
             cancelPendingSearch();
             query.value = next;
@@ -337,7 +339,7 @@ export function useRegisterScan(deps: {
      */
     async function onQtyLeave(line: string, key: string) {
         lines.discardQuantity(line);
-        // A refused scan's code is selected there: the key replaces it (#694).
+        // A scanned code left there is done with: the key replaces it (#694).
         if (query.value === scannedText) emptyBox();
         query.value += key;
         const box = scanInput.value;
@@ -379,9 +381,14 @@ export function useRegisterScan(deps: {
         const wanted = submitted.trim();
         if (!wanted) return;
         around = null;
-        if (scanned) scannedText = submitted;
+        // A whole barcode too: a wedge's pause can hide its burst.
+        if (scanned || isScannedCode(wanted)) scannedText = submitted;
         if (lines.refuseWhileUnweighed()) {
-            if (scanned) void selectRefusedScan(submitted);
+            if (scanned) {
+                // Its live search must not open the matches dialog later.
+                cancelPendingSearch();
+                void selectRefusedScan(submitted);
+            }
             return;
         }
         clearMessages();

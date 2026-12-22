@@ -1130,9 +1130,11 @@ requestId}`. A 5xx never carries details or internals.
   then moves to the scan box. A burst that is a valid barcode (check
   digit, `isScannedCode`) after typed text in the box drops that text and
   scans just the code (#576); an invalid one stays a scanned miss. A
-  scan typed into an earlier scan's code still in the box (refused,
-  missed or being looked up) replaces it even when a click dropped the
-  selection, wherever the caret was (#694, `beforeinput`). A
+  scan typed into an earlier scan's text or a whole valid barcode still in
+  the box unedited (refused, missed or being looked up) replaces it even
+  when a click dropped the selection, wherever the caret was (#694,
+  `beforeinput`); once that text is edited by hand, the next scan may miss.
+  A letter typed in a quantity field replaces it too. A
   typed miss keeps its text unselected; a
   scanned fragment with matches says "N items match…" and opens no
   matches dialog (#572).
