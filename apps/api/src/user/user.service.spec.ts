@@ -680,6 +680,162 @@ describe('UserService.checkCredentials (no enumeration, #12)', () => {
     });
 });
 
+describe('UserService.update password hashing (#373)', () => {
+    const hash = jest.mocked(argon.hash);
+    let model: FakeUserModel;
+    let admin: FakeUserRow;
+    let manager: FakeUserRow;
+    let cashier: FakeUserRow;
+    /** How often each transaction runs its callback, as driver retries do. */
+    let attempts: number;
+    let service: UserService;
+
+    beforeEach(async () => {
+        attempts = 1;
+        model = new FakeUserModel();
+        admin = model.seed({ name: 'admin', roles: [Role.Admin] });
+        manager = model.seed({ name: 'manager', roles: [Role.UserManager] });
+        cashier = model.seed({ name: 'cashier', roles: [Role.Seller] });
+        const connection = {
+            startSession: () =>
+                Promise.resolve({
+                    withTransaction: async (
+                        fn: (s: mongoose.ClientSession) => Promise<unknown>,
+                    ) => {
+                        for (let i = 0; i < attempts; i++)
+                            await fn({} as mongoose.ClientSession);
+                    },
+                    endSession: () => Promise.resolve(),
+                }),
+        };
+        const moduleRef = await Test.createTestingModule({
+            providers: [
+                { provide: AuditService, useValue: { record: jest.fn() } },
+                UserService,
+                { provide: StepUpService, useValue: stepUp },
+                { provide: getConnectionToken(), useValue: connection },
+                { provide: getModelToken(User.name), useValue: model },
+            ],
+        }).compile();
+        service = moduleRef.get(UserService);
+        hash.mockClear();
+    });
+
+    const reset = (actor: FakeUserRow, ...ids: string[]) =>
+        service.update(as(actor), {
+            updates: ids.map((user) => ({
+                user,
+                update: { password: `new-pw-${user}` },
+            })),
+        });
+
+    it('hashes nothing for a reset the policy refuses', async () => {
+        // Only an ADMIN may reset another user's password.
+        await expect(
+            rejection(reset(manager, cashier._id.toString())),
+        ).resolves.toMatchObject({ status: 403 });
+        expect(hash).not.toHaveBeenCalled();
+    });
+
+    it('hashes nothing when a target does not exist', async () => {
+        await expect(
+            rejection(
+                reset(
+                    admin,
+                    cashier._id.toString(),
+                    new mongoose.Types.ObjectId().toString(),
+                ),
+            ),
+        ).resolves.toMatchObject({ status: 404 });
+        expect(hash).not.toHaveBeenCalled();
+    });
+
+    it('hashes nothing without a step-up', async () => {
+        stepUp.assertLive.mockRejectedValueOnce(
+            new ForbiddenError(ErrorCode.USER_REAUTH_REQUIRED, 'x'),
+        );
+        await expect(
+            rejection(reset(admin, cashier._id.toString())),
+        ).resolves.toMatchObject({ code: ErrorCode.USER_REAUTH_REQUIRED });
+        expect(hash).not.toHaveBeenCalled();
+    });
+
+    it('hashes each password once however often the transaction retries', async () => {
+        attempts = 3;
+        const ids = [cashier, manager].map((row) => row._id.toString());
+        await reset(admin, ...ids);
+
+        expect(hash.mock.calls).toEqual(ids.map((id) => [`new-pw-${id}`]));
+        for (const id of ids)
+            await expect(
+                argon.verify(model.byId(id)!.passwordHash, `new-pw-${id}`),
+            ).resolves.toBe(true);
+    });
+});
+
+describe('UserService.lockVerifiedUser (#373)', () => {
+    let service: UserService;
+    let model: FakeUserModel;
+    let cashier: FakeUserRow;
+    const session = {} as mongoose.ClientSession;
+
+    beforeEach(async () => {
+        model = new FakeUserModel();
+        cashier = model.seed({
+            name: 'cashier',
+            roles: [Role.Seller],
+            passwordHash: 'verified-hash',
+        });
+        const moduleRef = await Test.createTestingModule({
+            providers: [
+                { provide: AuditService, useValue: { record: jest.fn() } },
+                UserService,
+                { provide: StepUpService, useValue: stepUp },
+                {
+                    provide: getConnectionToken(),
+                    useValue: fakeConnection(model),
+                },
+                { provide: getModelToken(User.name), useValue: model },
+            ],
+        }).compile();
+        service = moduleRef.get(UserService);
+    });
+
+    const lock = () =>
+        service.lockVerifiedUser(
+            { _id: cashier._id, passwordHash: 'verified-hash' },
+            session,
+        );
+
+    it('writes the row in the session and returns its current state, not the verified one', async () => {
+        const row = model.byId(cashier._id)!;
+        row.roles = [Role.Restocker];
+        Object.assign(row, { mustChangePassword: true });
+
+        await expect(lock()).resolves.toEqual({
+            _id: cashier._id,
+            name: 'cashier',
+            roles: [Role.Restocker],
+            isActive: true,
+            mustChangePassword: true,
+        });
+        expect(model.writes).toEqual([
+            expect.objectContaining({
+                op: 'findOneAndUpdate',
+                options: { session, timestamps: false },
+            }),
+        ]);
+    });
+
+    it.each([
+        ['the password was replaced', { passwordHash: 'new-hash' }],
+        ['the account was deactivated', { isActive: false }],
+    ])('refuses once %s', async (_, change) => {
+        Object.assign(model.byId(cashier._id)!, change);
+        await expect(lock()).resolves.toBeNull();
+    });
+});
+
 describe('UserService argon2 parameters (#109)', () => {
     const hash = jest.mocked(argon.hash);
 

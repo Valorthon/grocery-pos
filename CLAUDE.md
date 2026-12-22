@@ -624,6 +624,14 @@ requestId}`. A 5xx never carries details or internals.
   force-close. The DB suite's `bootDbApp` skips the check for callers without
   a user row or with the default `sid` unless `{ realSessions: true }`. Login is rate-limited, and all login failures
   return one generic 401. Passwords are at least 8 characters.
+- Login issues its session in one transaction (#373): `lockVerifiedUser`
+  writes the user row (`overrideApprovalLock`) only while it is active and
+  still has the verified `passwordHash`, then the refresh token and the
+  `AUTH_LOGIN` entry are stored. A password change or deactivation committed
+  first makes the login the generic 401 (a role change gives it the new
+  roles); one committed after revokes the new session. A transaction
+  retry never repeats argon2 work: logins and own changes hash outside it, a
+  reset hashes once inside, only after its authorization checks.
 - An ADMIN's reset of another user's password is temporary (#361, owner
   decision 2026-11-14): it sets `mustChangePassword`, so that user gets
   the same restriction and required change dialog at next login as the

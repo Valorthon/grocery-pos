@@ -189,6 +189,8 @@ describe('Auth session flow (e2e)', () => {
     let jwt: JwtService;
     let throttles: ThrottlerStorageService;
     const checkCredentials = jest.fn();
+    /** The locked re-read of the verified user (#373): unchanged by default. */
+    const lockVerifiedUser = jest.fn();
     const verifyOwnPassword = jest.fn();
     let stepUps: FakeStepUpModel;
     let audit: { record: jest.Mock };
@@ -277,7 +279,11 @@ describe('Auth session flow (e2e)', () => {
                 },
                 {
                     provide: UserService,
-                    useValue: { checkCredentials, verifyOwnPassword },
+                    useValue: {
+                        checkCredentials,
+                        lockVerifiedUser,
+                        verifyOwnPassword,
+                    },
                 },
                 {
                     provide: TypedConfigService,
@@ -317,6 +323,8 @@ describe('Auth session flow (e2e)', () => {
         SELLER.isActive = true;
         model.failNext = null;
         checkCredentials.mockReset();
+        lockVerifiedUser.mockReset();
+        lockVerifiedUser.mockImplementation((user) => Promise.resolve(user));
         verifyOwnPassword.mockReset();
         stepUps.rows = [];
         audit.record.mockClear();
@@ -758,6 +766,25 @@ describe('Auth session flow (e2e)', () => {
                 message: INVALID_CREDENTIALS_MESSAGE,
             });
             expect(model.rows.size).toBe(0);
+        });
+
+        it('answers a credential replaced during the login exactly like a wrong password (#373)', async () => {
+            const wrong = await loginBody(null);
+            audit.record.mockClear();
+            lockVerifiedUser.mockResolvedValue(null);
+            const replaced = await loginBody(SELLER);
+
+            expect(replaced).toEqual(wrong);
+            expect(model.rows.size).toBe(0);
+            // One failed-login entry, and none of a success.
+            expect(audit.record.mock.calls).toEqual([
+                [
+                    expect.objectContaining({
+                        actor: null,
+                        action: AuditAction.AUTH_LOGIN_FAILED,
+                    }),
+                ],
+            ]);
         });
     });
 
