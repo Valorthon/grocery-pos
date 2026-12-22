@@ -8,15 +8,17 @@
  * (attacker.test) or same-site siblings (other.pos.shop.test). Each attack
  * starts from a cashier who signed in through the login page, submits a real
  * form or no-cors fetch from the hostile page, goes back to the app and asks
- * who is signed in.
+ * who is signed in. It also deletes a category and a supplier with the
+ * app's own buttons, which needs CORS to allow DELETE (#685), and tries the
+ * same DELETE from the hostile pages.
  *
  *   pnpm --filter @grocery-pos/contracts build
  *   pnpm --filter grocery-pos-api build
  *   MONGO_URI_TEST='mongodb://127.0.0.1:27017/?directConnection=true' \
  *     node scripts/cross-site-login.mjs
  *
- * Exits 1 when an attack works or the app itself can't sign in, refresh or
- * sign out. Not part of any gate: CI downloads no browser (Chromium comes
+ * Exits 1 when an attack works or the app itself can't sign in, refresh,
+ * sign out or delete. Not part of any gate: CI downloads no browser (Chromium comes
  * from the local Playwright cache). It needs openssl and a MongoDB replica
  * set, uses one throwaway gpos_browser_* database and drops it.
  * `--api <dir>` runs another build (a folder with dist/ and node_modules/),
@@ -65,6 +67,8 @@ const work = await mkdtemp(join(tmpdir(), 'gpos-cross-site-'));
 const dbUri = new URL(mongoUri);
 dbUri.pathname = `/gpos_browser_${randomBytes(4).toString('hex')}`;
 const cleanups = [() => rm(work, { recursive: true, force: true })];
+/** The throwaway database, once seeded. */
+let db;
 
 const freePort = () =>
     new Promise((done, fail) => {
@@ -81,12 +85,17 @@ async function seed() {
         await connection.dropDatabase();
         await connection.close();
     });
+    db = connection;
     const passwordHash = await argon.hash(PASSWORD);
     const now = new Date();
     await connection.collection('users').insertMany(
-        ['cashier', 'attacker'].map((name) => ({
+        [
+            ['cashier', 'SELLER'],
+            ['attacker', 'SELLER'],
+            ['owner', 'ADMIN'],
+        ].map(([name, role]) => ({
             name,
-            roles: ['SELLER'],
+            roles: [role],
             passwordHash,
             isActive: true,
             createdAt: now,
@@ -263,9 +272,9 @@ async function startSites(apiPort, client) {
 }
 
 /** Signs in through the app's own login page. */
-async function signIn(page) {
+async function signIn(page, username = 'cashier') {
     await page.goto(`${APP}/login`);
-    await page.fill('#login-username', 'cashier');
+    await page.fill('#login-username', username);
     await page.fill('#login-password', PASSWORD);
     const [answer] = await Promise.all([
         page.waitForResponse((res) => res.url() === `${API}/auth/login`),
@@ -379,6 +388,55 @@ const ATTACKS = [
     ['sibling subdomain refresh form', SIBLING, submitForm('/auth/refresh')],
 ];
 
+/** The screens with a Delete button, and what makes one of their rows used. */
+const DELETABLE = [
+    {
+        noun: 'category',
+        screen: '/admin/products/categories',
+        api: '/categories',
+        rows: 'categories',
+        field: 'Category name',
+        use: (id) => db.collection('products').insertOne({ category: id }),
+    },
+    {
+        noun: 'supplier',
+        screen: '/admin/purchasing/suppliers',
+        api: '/suppliers',
+        rows: 'suppliers',
+        field: 'Supplier name',
+        use: (id) => db.collection('restocks').insertOne({ supplier: id }),
+    },
+];
+
+/** Adds a row on its screen, as the owner does, and returns its id. */
+async function addRow(page, { noun, screen, rows, field }, name) {
+    await page.goto(`${APP}${screen}`);
+    await page.getByRole('button', { name: `Add ${noun}` }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel(field, { exact: true }).fill(name);
+    await dialog.getByRole('button', { name: 'Save' }).click();
+    await page.getByRole('button', { name: `Actions for ${name}` }).waitFor();
+    return (await db.collection(rows).findOne({ name }))._id;
+}
+
+/** Deletes a row through its menu; the API's answer, or why none came. */
+async function deleteRow(page, name) {
+    await page.getByRole('button', { name: `Actions for ${name}` }).click();
+    await page.getByRole('menuitem', { name: 'Delete' }).click();
+    const answer = Promise.race(
+        ['requestfinished', 'requestfailed'].map((event) =>
+            page.waitForEvent(event, (req) => req.method() === 'DELETE'),
+        ),
+    );
+    await page
+        .getByRole('dialog')
+        .getByRole('button', { name: 'Delete' })
+        .click();
+    const req = await answer;
+    const failure = req.failure();
+    return failure ? failure.errorText : (await req.response()).status();
+}
+
 let failures = 0;
 function report(ok, name, detail) {
     if (!ok) failures++;
@@ -446,6 +504,65 @@ async function main() {
             `logout ${out}, signed in as ${after.who}`,
         );
     });
+
+    for (const target of DELETABLE)
+        await inProfile(async (page) => {
+            const { noun, api, rows, use } = target;
+            const left = (_id) => db.collection(rows).countDocuments({ _id });
+            await signIn(page, 'owner');
+
+            const used = await addRow(page, target, `Used ${noun}`);
+            await use(used);
+            const refused = await deleteRow(page, `Used ${noun}`);
+            const toast = page.locator('[data-testid=toast][role=alert]');
+            await toast.waitFor();
+            const text = (await toast.innerText()).trim();
+            report(
+                refused === 400 && (await left(used)) === 1,
+                `the app keeps a used ${noun}`,
+                `DELETE ${refused}, toast "${text}"`,
+            );
+
+            const unused = await addRow(page, target, `Unused ${noun}`);
+            const url = `${API}${api}/${unused}`;
+            for (const origin of [FOREIGN, SIBLING]) {
+                const hostile = await page.context().newPage();
+                await hostile.goto(`${origin}/`);
+                const outcome = await hostile.evaluate(
+                    (url) =>
+                        fetch(url, {
+                            method: 'DELETE',
+                            credentials: 'include',
+                        }).then(
+                            (res) => `answered ${res.status}`,
+                            () => 'blocked by the browser',
+                        ),
+                    url,
+                );
+                await hostile.close();
+                report(
+                    (await left(unused)) === 1,
+                    `${origin} cannot delete a ${noun}`,
+                    outcome,
+                );
+            }
+
+            const status = await deleteRow(page, `Unused ${noun}`);
+            const gone = await page
+                .getByRole('button', { name: `Actions for Unused ${noun}` })
+                .waitFor({ state: 'detached', timeout: 10_000 })
+                .then(
+                    () => true,
+                    () => false,
+                );
+            const count = await left(unused);
+            const errors = (await toast.allInnerTexts()).join().trim();
+            report(
+                status === 200 && gone && count === 0 && !errors,
+                `the app deletes an unused ${noun}`,
+                `DELETE ${status}, row ${gone ? 'gone' : 'still listed'}, ${count} left in the database, error toast "${errors}"`,
+            );
+        });
 
     for (const [name, origin, attack] of ATTACKS)
         await inProfile(async (page) => {

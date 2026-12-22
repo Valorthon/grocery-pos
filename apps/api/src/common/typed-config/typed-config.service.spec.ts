@@ -73,6 +73,28 @@ describe('TypedConfigService', () => {
         expect(config.get('DOMAIN')).toBe('localhost');
     });
 
+    it.each(
+        ['DOMAIN', 'HOST', 'LAN_ORIGIN'].flatMap((key) => [
+            [key, ''],
+            [key, ' '],
+        ]),
+    )('reads an exported %s=%j as unset (#685)', (key, blank) => {
+        const saved = process.env[key];
+        process.env[key] = blank;
+        try {
+            const config = validatedConfig({
+                ...DEV_ENV_WITHOUT_DOMAIN,
+                [key]: blank,
+            });
+            expect(
+                config.get(key as 'DOMAIN' | 'HOST' | 'LAN_ORIGIN'),
+            ).toBeUndefined();
+        } finally {
+            if (saved === undefined) delete process.env[key];
+            else process.env[key] = saved;
+        }
+    });
+
     it('returns schema defaults for unset keys that have one', () => {
         const config = validatedConfig(DEV_ENV_WITHOUT_DOMAIN);
 
