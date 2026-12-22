@@ -5191,6 +5191,50 @@ describe('Sell Alt + letter shortcuts (#556)', () => {
             expect(document.activeElement).toBe(el('register-actions'));
         });
 
+        /** Taps the disabled Park Ticket: the browser drops the focus. */
+        async function tapDisabledPark() {
+            expect(el('park-ticket')!.disabled).toBe(true);
+            (document.activeElement as HTMLElement).blur();
+            await flush();
+            expect(document.activeElement).toBe(document.body);
+            expect(isOpen()).toBe(true);
+        }
+        /** Safari: the tapped button gets no focus, the scan box keeps it. */
+        async function tapWithoutFocus() {
+            await vi.advanceTimersByTimeAsync(10);
+            input().focus();
+            el('register-actions')!.dispatchEvent(
+                new MouseEvent('click', { bubbles: true, detail: 1 }),
+            );
+            await flush();
+            expect(isOpen()).toBe(true);
+        }
+
+        it.each(['a disabled item tapped', 'the focus in the scan box'])(
+            'a scan and Escape close it with %s',
+            async (how) => {
+                openShift();
+                mount();
+                const start = how.startsWith('a disabled')
+                    ? async () => {
+                          await tapOpen();
+                          await tapDisabledPark();
+                      }
+                    : tapWithoutFocus;
+                await start();
+                await press('4');
+                expect(isOpen()).toBe(false);
+                expect(document.activeElement).toBe(input());
+
+                input().value = 'mil';
+                input().dispatchEvent(new Event('input'));
+                await start();
+                expect((await press('Escape')).defaultPrevented).toBe(true);
+                expect(isOpen()).toBe(false);
+                expect(input().value).toBe('mil');
+            },
+        );
+
         it('an item runs its action; the dialog closed, the scan box has the focus', async () => {
             openShift();
             withTicket();

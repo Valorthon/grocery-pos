@@ -76,7 +76,7 @@
  * item puts the focus on the trigger before the action runs, so a dialog
  * it opens has somewhere to give the focus back to.
  */
-import { ref, useTemplateRef, watch } from 'vue';
+import { onBeforeUnmount, ref, useTemplateRef, watch } from 'vue';
 import { ChevronDown } from '@lucide/vue';
 import BaseDropdown from '@/components/ui/BaseDropdown.vue';
 import KeyHint from '@/components/ui/KeyHint.vue';
@@ -109,6 +109,52 @@ const triggerRef = useTemplateRef<HTMLButtonElement>('triggerRef');
 // Never left open under a dialog an Alt key opened, nor when the window
 // grows past `sm` and back.
 watch([anyModalOpen, wide], () => (open.value = false));
+
+/*
+ * The menu closes itself when the focus leaves it, but the focus can be on
+ * neither: a tap on a disabled item or the panel's edge drops it to
+ * <body>, and Safari gives a tapped button none. So the trigger takes the
+ * focus on opening, and while it is open any focus elsewhere (a scan going
+ * to the scan box) closes it, and Escape closes it from anywhere.
+ */
+function inMenu(node: EventTarget | null): boolean {
+    const trigger = triggerRef.value;
+    if (!trigger || !(node instanceof Node)) return false;
+    const panel = document.getElementById(
+        trigger.getAttribute('aria-controls') ?? '',
+    );
+    return trigger.contains(node) || !!panel?.contains(node);
+}
+
+function onFocusIn(event: FocusEvent) {
+    if (!inMenu(event.target)) open.value = false;
+}
+
+/** On capture, so Escape does nothing else (e.g. clear the scan box). */
+function onEscape(event: KeyboardEvent) {
+    if (event.key !== 'Escape' || event.isComposing) return;
+    event.preventDefault();
+    event.stopPropagation();
+    open.value = false;
+    triggerRef.value?.focus();
+}
+
+function listen(on: boolean) {
+    const change = on ? 'addEventListener' : 'removeEventListener';
+    document[change]('focusin', onFocusIn as EventListener);
+    document[change]('keydown', onEscape as EventListener, true);
+}
+
+watch(
+    open,
+    (isOpen) => {
+        listen(isOpen);
+        if (isOpen && !inMenu(document.activeElement))
+            triggerRef.value?.focus();
+    },
+    { flush: 'post' },
+);
+onBeforeUnmount(() => listen(false));
 
 function choose(action: RegisterAction) {
     open.value = false;

@@ -25,7 +25,8 @@ const FIXED: Record<Exclude<ToastPlacement, 'register'>, Placement> = {
 /**
  * The register's bottom offsets (#85). Below lg the sticky Tender footer
  * is about 77px tall and the Undo bar above it reaches about 157px; from
- * lg there is no footer and the Undo bar reaches about 80px.
+ * lg there is no footer and the Undo bar reaches about 80px. Below sm
+ * both are lower (#702: about 69px and 142px), so the same offsets clear them.
  */
 export const REGISTER_BOTTOM = {
     plain: 'bottom-24 max-h-[calc(100vh-7rem)] lg:bottom-4 lg:max-h-[calc(100vh-2rem)]',

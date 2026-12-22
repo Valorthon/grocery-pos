@@ -1258,8 +1258,9 @@ requestId}`. A 5xx never carries details or internals.
   and handler for buttons, items and Alt keys. A key typed with the menu
   open (a scan) goes to the scan box, never to an item. The strip, header,
   scan box, ticket, Undo bar and footer have tighter spacing there, so a
-  whole line shows at 360x640 and 375x667, Undo bar included, and the
-  footer's Amount Due fits ₱9,999,999.99 at 320px.
+  whole line normally shows at 360x640 and 375x667, Undo bar included (not
+  with e.g. a two-line name plus the stock warning), and the footer's
+  Amount Due fits ₱9,999,999.99 at 320px.
 - Crossing `lg` with the focus in the tender panel keeps it on the same
   control: shrinking opens the sheet, growing closes it without returning
   the focus to its opener.
