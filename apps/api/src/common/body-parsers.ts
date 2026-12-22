@@ -1,8 +1,9 @@
 import type { INestApplication } from '@nestjs/common';
-import { json, urlencoded } from 'body-parser';
+import { json } from 'body-parser';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { useCspReportLimit } from '../csp-report/csp-report.throttle';
 import { useLocalAccess } from './local-access/local-access';
+import { useRequestOrigin } from './request-origin';
 
 /**
  * The shape GlobalFilter reads off a body-parser failure: its status,
@@ -67,18 +68,20 @@ export function withSafeErrors(parser: RequestHandler): RequestHandler {
 }
 
 /**
- * The app's global body parsers: Nest's defaults (JSON, and urlencoded with
- * `extended: true`, body-parser's 100kb limit), installed by hand so their
- * errors go through `withSafeErrors`. Create the app with
- * `bodyParser: false`, then call this before `listen`/`init`.
+ * The app's global body parser: JSON only (body-parser's 100kb limit),
+ * installed by hand so its errors go through `withSafeErrors`. There is no
+ * urlencoded parser: only an HTML form sends that and no route takes one
+ * (#375); such a body is left unread, so its fields fail validation. Create
+ * the app with `bodyParser: false`, then call this before `listen`/`init`.
  *
  * First, anything that must see a request before its body is read: the
- * single-pc Host/Origin check (#358), so a refused request's body is never
- * parsed, then the CSP report route's per-IP rate limit, so a refused body
- * counts (#108).
+ * single-pc Host/Origin check (#358) or, in the other stages, the Origin
+ * check on writes (#375), so a refused request's body is never parsed, then
+ * the CSP report route's per-IP rate limit, so a refused body counts (#108).
  */
 export function useBodyParsers(app: INestApplication): void {
     useLocalAccess(app);
+    useRequestOrigin(app);
     useCspReportLimit(app);
     // Signed price proofs make the existing 200-line sale cap larger than 100kb.
     // Scope the bounded exception to offline uploads; all other routes keep Nest defaults.
@@ -87,5 +90,4 @@ export function useBodyParsers(app: INestApplication): void {
         withSafeErrors(json({ limit: '256kb' })),
     );
     app.use(withSafeErrors(json()));
-    app.use(withSafeErrors(urlencoded({ extended: true })));
 }

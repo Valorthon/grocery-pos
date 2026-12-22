@@ -736,6 +736,19 @@ requestId}`. A 5xx never carries details or internals.
 - A session lasts `REFRESH_EXPIRY_S` (7 days in `.env.example`) from login,
   fixed; refresh-token rotation keeps that expiry. The refresh and marker cookies expire with the session, and
   the access token is capped at the session end.
+- Cross-site requests (#375): `useRequestOrigin`
+  (`common/request-origin.ts`, first in `useBodyParsers`, before parsers,
+  guards and rate limits; every APP_ENV but single-pc, where
+  `useLocalAccess` does it) guards every method but GET/HEAD/OPTIONS, so a
+  GET must never change business or session state (`GET /offline/catalog`
+  only appends cost evidence). An `Origin` must equal FRONTEND_URL's
+  exactly (sibling subdomains and `null` are refused); without one, a
+  `Sec-Fetch-Site` other than `same-origin` is refused; with neither it is
+  a non-browser client and allowed. Refusal: 403 `FORBIDDEN`, no cookies,
+  no audit entry, no login attempt spent. Only `POST /v1/csp-report` is
+  exempt. The API parses JSON only (no urlencoded parser). main.ts and the
+  DB suite share `configureHttpApp` (`common/http-app.ts`). Browser
+  regression, not a gate: `scripts/cross-site-login.mjs`.
 - The axios refresh accepts any 2xx, has a timeout, and marks queued
   requests `_retry`. Only a 401 from refresh logs out; a timeout or 5xx
   doesn't.

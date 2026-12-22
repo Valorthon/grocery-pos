@@ -98,7 +98,7 @@ each.
 | `APP_ENV`                                           | `prod` or `stage` (see [APP_ENV and NODE_ENV](#app_env-and-node_env))                                           |
 | `NODE_ENV`                                          | **Do not set.** The image sets `production`.                                                                    |
 | `PORT`                                              | Set by Railway.                                                                                                 |
-| `FRONTEND_URL`                                      | The client's origin, e.g. `https://pos.example.com` (CORS).                                                     |
+| `FRONTEND_URL`                                      | The client's exact origin, e.g. `https://pos.example.com` (CORS, and the only origin that may change anything). |
 | `DOMAIN`                                            | The shared parent, e.g. `example.com` (no leading dot; the same value as the client's `VITE_DOMAIN`). Required. |
 | `DATABASE_URL`                                      | `mongodb+srv://…` of a replica set.                                                                             |
 | `JWT_SECRET`, `COOKIE_SECRET`                       | Two different values from `openssl rand -base64 48`. Placeholders and equal values are refused.                 |
@@ -111,6 +111,22 @@ each.
 Deployed (`prod`/`stage`), the API trusts one proxy hop (Railway's) for the
 client IP, and its cookies are `Secure`, `SameSite=Lax` and scoped to
 `DOMAIN`.
+
+The API refuses (403 `FORBIDDEN`, "This request did not come from the Grocery
+POS app.") any `POST`, `PATCH` or `DELETE` whose `Origin` is not exactly
+`FRONTEND_URL`'s origin, other subdomains of `DOMAIN` included, so another
+site can't sign a cashier in as someone else or sign them out (#375). So:
+
+- Serve the client from one origin, the one in `FRONTEND_URL`. A second
+  hostname for it (`www.`, a Railway default domain) can't sign in; redirect
+  it instead.
+- Proxies in front of the API must pass `Origin` and `Sec-Fetch-Site` through
+  unchanged.
+- Scripts and monitors that send neither header still work, with JSON bodies
+  only. `GET` health checks and CSP reports are not affected.
+
+`scripts/cross-site-login.mjs` checks this in a real browser against a local
+production-like setup; its header says how to run it.
 
 ### Client service
 
