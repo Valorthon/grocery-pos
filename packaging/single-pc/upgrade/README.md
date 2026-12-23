@@ -182,7 +182,10 @@ refusing another data version. Services are simulated by processes and
 pid files (`fixture.test.mjs`); measured on Linux the whole upgrade of the
 small test database took about 5 s (switch 3.4 s, backup 1 s).
 
-### Windows-only proof (not yet done, #357/#366)
+### Windows-only proof
+
+Not provable on Linux. #615 has what ran on Windows 11; #366 and #677 list what
+is still owed.
 
 `Install.ps1 -Mode upgrade|upgrade-rollback|upgrade-status` parse and run;
 `sc config start= demand|auto` and the real service stop/start order;

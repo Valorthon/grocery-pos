@@ -7,7 +7,10 @@ depend on the installer: #362 schedules `create` daily and installs shortcuts;
 #364 takes a backup before an upgrade; #365 reads the status interface.
 
 **Status:** exercised on Linux with real MongoDB 7.0.50 and Database Tools
-100.20.1 (below). No Windows 10/11 execution yet; see "Windows-only proof".
+100.20.1 (below). On Windows 11 the test rounds made and verified backups
+(#615). Never run on a real PC: the export to a USB drive and a restore onto a
+replacement PC (#366), and anything on Windows 10 (#493); see "Windows-only
+proof".
 
 Owner decisions applied (#357/#363): daily automatic local backups kept 30
 days; guided export to an external drive with no recovery password, weekly
@@ -283,7 +286,10 @@ backup older than 30 days restored without being pruned, and a
 replacement-PC restore onto an empty root with identical domain data and an
 ADMIN login.
 
-### Windows-only proof (not yet done)
+### Windows-only proof
+
+Not provable on Linux. #615 has what ran on Windows 11; #366 and #677 list what
+is still owed.
 
 The release's `mongodump.exe`/`mongorestore.exe` (components.json
 `mongodbTools`), Task Scheduler execution as SYSTEM (#362), ACLs on

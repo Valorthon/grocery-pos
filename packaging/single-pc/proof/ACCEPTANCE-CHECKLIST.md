@@ -6,7 +6,7 @@ The checklist is now one executable runbook:
 The numbering is kept: **A1–A6** (#357 platform proof) and **B1–B17** (#366
 package checks) have the same ids, steps and expected results there, now with
 exact commands, evidence fields and the issue each closes. The runbook adds
-**R1** (release bundle verified before install), **B18**, **C1–C9**
+**R1** (release bundle verified before install), **B18**, **C1–C10**
 (Windows-only items) and **D1–D13** (LAN terminals), plus the read-only acceptance harness
 [../acceptance/acceptance.mjs](../acceptance/acceptance.mjs).
 

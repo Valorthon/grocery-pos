@@ -1597,7 +1597,7 @@ IPv4>` (install/repair; repair and upgrade keep it, `none` turns it off)
   never an app failure), fail when it is missing. Real-Caddy test:
   `GPOS_TEST_CADDY=<caddy> pnpm test:single-pc-caddy` (not in CI; skipped
   without the variable, and with it fails on a machine without a private
-  IPv4 address, #718). Windows execution pending (#401); UDP 123 is #398.
+  IPv4 address, #718). Ran on Windows 11 in round 9 (#615); UDP 123 is #398.
 - LAN terminal join (#397): "Make terminal package" (common Start menu,
   elevated, `installer/terminal.mjs package`; refused without a LAN IP)
   writes the public Caddy root, `terminal.json` (URL, root SHA-256 + SHA-1
@@ -1881,7 +1881,8 @@ remaining testing.
   `releases\`; older, `*.damaged-*` and `*.partial` copies are deleted.
   Uninstall removes services, tasks, the LAN firewall rule, shortcuts and releases only; data root,
   secrets, TLS, backups, handover, CA trust (unless `-RemoveCaTrust`) and
-  Chrome profiles stay. Windows execution is unproven until #357/#366.
+  Chrome profiles stay. Ran on Windows 11 (rounds 1–9); Windows 10 and the
+  rest of #366 are still owed.
 - Icons (#610, owner decisions 2026-12-07): original SVG artwork in
   `packaging/single-pc/installer/icons/` (no icon sets), one family; each
   shortcut has its own `.ico` (`SHORTCUT_ICONS` in `plan.mjs`, 16–256 px,

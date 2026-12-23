@@ -1106,7 +1106,7 @@ export async function proxyReady({ url, trusted, ca, exec, node }) {
     };
 }
 
-/** The real Windows context. Unproven until the #357/#366 Windows run. */
+/** The real Windows context. The Linux tests use a recording one. */
 export function windowsContext(env = process.env, out) {
     const loc = locations(env);
     const serviceState = async (name) => {

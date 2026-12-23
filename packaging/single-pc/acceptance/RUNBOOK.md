@@ -5,7 +5,7 @@ It replaces [../proof/ACCEPTANCE-CHECKLIST.md](../proof/ACCEPTANCE-CHECKLIST.md)
 and keeps that file's numbering: **A1–A6 and B1–B17 are unchanged**. **B18**
 adds the customer display with the GCash QR (#603, #705). **C1–C8** collect
 the Windows-only items that #358–#365 left open, **C9** adds the run lock
-(#679), and **R1** is the release check done before anything is installed.
+(#679), **C10** the certificate renewal (#607), and **R1** is the release check done before anything is installed.
 **D1–D13** accept LAN terminals on two-PC hardware (#401, epic #402): a main
 PC plus at least one Windows terminal joined to it.
 
@@ -66,6 +66,7 @@ are already closed: a failure in one of their rows gets a new issue.
 | C7  | Upgrade modes and the 30-minute window              | #364                  | partly  |
 | C8  | Preflight refusals and stop timing                  | #362                  | no      |
 | C9  | Run lock: two installers or backups at once         | #679, #622            | no      |
+| C10 | Renew local certificate                             | #607, #605            | no      |
 | D1  | LAN site service, firewall and shared root          | #401, #396            | partly  |
 | D2  | Join, rejoin and leave a Windows terminal           | #401, #397            | no      |
 | D3  | Concurrent sales on two terminals                   | #401, #395            | no      |
@@ -763,6 +764,35 @@ succeeds. 4: no lock error. 5: the repair succeeds, and after the uninstall
 `%ProgramFiles%\Valorthon\GroceryPOS` is gone.
 
 Evidence: outputs `____`, screenshots `____`. Result (PASS/FAIL): `____`
+
+### C10. Renew local certificate (#607, #605)
+
+Steps (start with **Local certificate authority** OK in "Check Grocery POS"):
+
+1. Open a shift on a LAN terminal (without one, on the main PC) and wait for
+   "Offline cash ready". Main PC: Start menu > "Renew local certificate",
+   answer Yes.
+2. With every shift closed and every terminal synchronized, run it again and
+   answer No.
+3. Run it again and answer Yes. Compare the certificate in certlm.msc (Trusted
+   Root) before and after, and open "Grocery POS" on the main PC.
+4. With LAN terminals, make a new terminal package and rejoin every one
+   ([LAN-TERMINALS.md](../operations/LAN-TERMINALS.md) section 4).
+5. Decline the administrator prompt once.
+
+Expected: 1: the question comes first; after Yes, "The local certificate was
+not renewed." with a reason naming the open shift and the terminal with the
+offline lease; the certificate is unchanged and the app keeps working. 2: the
+question names the expiry date and that every terminal must rejoin; No changes nothing.
+3: next steps are shown, only our old root is gone, Chrome opens the app
+without a warning and the check says OK. 4: each terminal opens the app without
+a warning. 5: "Renewing the local certificate
+needs administrator permission. Nothing was changed." The warning within 90
+days of expiry can't be shown on a new installation: it is covered by the
+diagnostics tests only.
+
+Evidence: thumbprints before/after `____`, screenshots `____`. Result
+(PASS/FAIL): `____`
 
 ## Part D: LAN terminals on two-PC hardware (#401)
 
