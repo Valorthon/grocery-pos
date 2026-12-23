@@ -17,9 +17,9 @@ Fix this guide where it differs from what you see
    UPS. 4 GB RAM is the target being qualified, not a proven minimum.
 2. Build the bundle from the release commit on the vendor build machine,
    using Node 22.13 or later in the Node 22 series (prefer the version pinned in
-   `components.json`)
-   and pnpm 10.33.0. Run from the repository root; the complete supported Node
-   range is in the [setup guide](../../../README.md#setup).
+   `components.json`) and pnpm 10.33.0. Run from the repository root; the
+   complete supported Node range is in the
+   [setup guide](../../../README.md#setup).
 
     ```bash
     pnpm install --frozen-lockfile

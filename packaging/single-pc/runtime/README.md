@@ -202,7 +202,10 @@ two concurrent fresh runs and a stale-lock race (portable, in
 `layout.test.mjs`), refusal of lost secrets, another installation's identity and a foreign
 mongod on the port, and a SIGKILLed fresh run resuming.
 
-### Windows-only proof (not yet done)
+### Windows-only proof
+
+Not provable on Linux. #615 has what ran on Windows 11; #366 and #677 list what
+is still owed.
 
 `icacls` result and per-identity ACLs, service registration/start order,
 boot before login, graceful stop and restart policy, mongod Windows service

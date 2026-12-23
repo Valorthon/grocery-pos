@@ -360,8 +360,9 @@ rollback by #364); older releases and every `*.damaged-*` and
   `-Mode join -Pause`, so after copying a new package over the folder
   the rejoin is one click; rejoin refreshes it. Leave deletes only the
   recorded root, the three shortcuts and the help copy; Windows
-  time keeps its setting. Ran on Windows 11 in round 9 (#615); the rows still
-  owed are in #401.
+  time keeps its setting. The round 9 version ran on Windows 11 (#615). The later
+  changes have not: the one-step join and its launcher, the stale-package check
+  (#636) and the help copy (#637); see #677 and #401.
   The shortcut runs Chrome with `--profile-directory=Default --new-window`
   (never `--guest` or `--incognito`); `README.txt` tells the terminal to
   always use that shortcut and never clear the POS address's site data,
@@ -421,7 +422,10 @@ Manually on Linux (2026-11-14): a real bundle from the pinned archives
 (all six SHA-256 matched, 13,303 files, about 325 MB), `sha256sum -c
 SHA256SUMS` passing and `readBundle` verifying it.
 
-### Windows-only proof (not yet done)
+### Windows-only proof
+
+Not provable on Linux. #615 has what ran on Windows 11; #366 and #677 list what
+is still owed.
 
 On an eligible Windows 10 or Windows 11 x64 PC (#357/#366): `Install.ps1`
 parse and run;

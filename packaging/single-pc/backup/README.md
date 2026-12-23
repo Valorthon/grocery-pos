@@ -286,7 +286,10 @@ backup older than 30 days restored without being pruned, and a
 replacement-PC restore onto an empty root with identical domain data and an
 ADMIN login.
 
-### Windows-only proof (not yet done)
+### Windows-only proof
+
+Not provable on Linux. #615 has what ran on Windows 11; #366 and #677 list what
+is still owed.
 
 The release's `mongodump.exe`/`mongorestore.exe` (components.json
 `mongodbTools`), Task Scheduler execution as SYSTEM (#362), ACLs on

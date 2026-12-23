@@ -769,20 +769,24 @@ Evidence: outputs `____`, screenshots `____`. Result (PASS/FAIL): `____`
 
 Steps (start with **Local certificate authority** OK in "Check Grocery POS"):
 
-1. Open a shift. Start menu > "Renew local certificate", answer Yes. Close the
-   shift, then try again while a terminal still holds an offline lease.
+1. Open a shift on a LAN terminal (without one, on the main PC) and wait for
+   "Offline cash ready". Main PC: Start menu > "Renew local certificate",
+   answer Yes.
 2. With every shift closed and every terminal synchronized, run it again and
    answer No.
 3. Run it again and answer Yes. Compare the certificate in certlm.msc (Trusted
    Root) before and after, and open "Grocery POS" on the main PC.
-4. With LAN terminals, rejoin every one (D2 step 5).
+4. With LAN terminals, make a new terminal package and rejoin every one
+   ([LAN-TERMINALS.md](../operations/LAN-TERMINALS.md) section 4).
 5. Decline the administrator prompt once.
 
-Expected: 1: "The local certificate was not renewed." with the reason both
-times; the certificate is unchanged and the app keeps working. 2: the question
-names the expiry date and that every terminal must rejoin; No changes nothing.
+Expected: 1: the question comes first; after Yes, "The local certificate was
+not renewed." with a reason naming the open shift and the terminal with the
+offline lease; the certificate is unchanged and the app keeps working. 2: the
+question names the expiry date and that every terminal must rejoin; No changes nothing.
 3: next steps are shown, only our old root is gone, Chrome opens the app
-without a warning and the check says OK. 5: "Renewing the local certificate
+without a warning and the check says OK. 4: each terminal opens the app without
+a warning. 5: "Renewing the local certificate
 needs administrator permission. Nothing was changed." The warning within 90
 days of expiry can't be shown on a new installation: it is covered by the
 diagnostics tests only.

@@ -1,7 +1,7 @@
 # Single-PC architecture (#357)
 
-Status: engineering architecture selected; **Windows 10/11 proof pending**. This
-document does not certify a release or close #357. The owner authorized full epic
+Status: engineering architecture selected; run on Windows 11 in test rounds 1 to
+9, never on Windows 10 (#493). This document does not certify a release. The owner authorized full epic
 implementation after its original planning-only creation. No customer installation,
 deployment or data migration is authorized by that request.
 
@@ -208,8 +208,8 @@ store, takes Windows time from the main PC, creates the Chrome shortcut and
 checks TLS with a plain GET of `/`; join replaces another recorded root
 (rejoin is an alias since #636, which also refuses a stale package) and
 leave deletes our root by recorded thumbprint only ([installer/README.md](installer/README.md)).
-Join, rejoin and leave ran on Windows 11 in round 9 (#615); the rows still owed
-are in #401.
+The round 9 version ran on Windows 11 (#615); the changes of #636 and #637 have
+not (#677, #401).
 
 ## Persistent installation and lifecycle interfaces (#360–#365)
 
@@ -249,7 +249,8 @@ Implemented (#360): [runtime/](runtime/README.md) defines the data-root layout,
 generated secrets and `secrets\api.env`, ports, mongod configuration, service
 definitions/WinSW XML and the idempotent `provision.mjs`; in `APP_ENV=single-pc`
 the API listens only after the DB is a writable primary with its indexes built.
-Verified on Linux with a real mongod; Windows service/ACL execution is pending.
+Verified on Linux with a real mongod; the services ran on Windows 11 in the test
+rounds (#615), never on Windows 10 (#493).
 
 Implemented (#363): [backup/](backup/README.md) `backup.mjs` (create with
 `mongodump --oplog` and a test restore, verify, export, prune, status) and the
@@ -264,8 +265,8 @@ side by side, journaled idempotent migrations with a data-version marker the
 single-pc API enforces at startup, switch through the installer's repair,
 diagnostics readiness; automatic binary rollback before data changes, explicit
 `--restore-backup` after. Stale tabs get 409 `CLIENT_OUTDATED` (wire version).
-Verified on Linux with real MongoDB; normal upgrades ran on Windows 11 (rounds 1
-to 9), an interrupted one and a rollback not yet (#366).
+Verified on Linux with real MongoDB; normal upgrades ran on Windows 11 in the test
+rounds, an interrupted one and a rollback not yet (#366).
 
 Release manifest interface: schema/version, Git commit, platform/architecture,
 exact component pins/checksums/notices, client/API/contracts compatibility,
