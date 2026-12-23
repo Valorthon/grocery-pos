@@ -112,8 +112,9 @@ Signs: "Back up to USB drive" shows no drive or fails; the check shows the
 USB reminder.
 
 1. Plug in the USB drive or SD card and wait until Windows shows it.
-2. Only removable drives are accepted. An external hard disk that Windows
-   reports as a fixed disk, or a second internal disk, is refused on purpose.
+2. USB sticks, external USB hard disks and SSDs, and SD cards are accepted. A
+   second internal disk is refused on purpose, and so is the disk that holds
+   Windows or Grocery POS.
 3. If the drive is full, copy older `GroceryPOS-backup-…` folders elsewhere
    or use a larger drive (the tool never deletes anything on the drive).
 4. Try another USB port or drive. Keep at least one recent copy off the

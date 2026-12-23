@@ -53,7 +53,7 @@ release metadata on 2026-12-23. The proof verifies them before extraction and
 compares its executing Node binary with the verified archive. #362 pinned the
 Caddy archive (matched to upstream SHA-512) and WinSW (no upstream checksum;
 hash recorded from the release asset) and bundles their notices; these
-pins do not mean those executables have passed Windows execution tests.
+pins do not mean those exact versions have passed Windows execution tests.
 [Node checksums](https://nodejs.org/dist/v22.24.0/SHASUMS256.txt),
 [Mongo release metadata](https://downloads.mongodb.org/current.json),
 [Caddy release](https://github.com/caddyserver/caddy/releases/tag/v2.11.9),
@@ -197,7 +197,8 @@ service, LAN IP, local subnet, Private profile; removed on uninstall),
 diagnostics (a LAN-IP listener only while the LAN service runs; a separate
 "LAN terminals" check that warns, never an app failure) and backups of the Caddy root pair restored onto an empty data root.
 Proven on Linux with a real Caddy (`pnpm test:single-pc-caddy`) and
-MongoDB; Windows firewall/netsh/adapter execution is pending (#401).
+MongoDB; the firewall, adapter and LAN service ran on Windows 11 in round 9
+(#615).
 
 Implemented (#397): the main PC's "Make terminal package" shortcut writes
 the terminal package (public root, its SHA-256 and thumbprint, server URL,
@@ -207,7 +208,8 @@ store, takes Windows time from the main PC, creates the Chrome shortcut and
 checks TLS with a plain GET of `/`; join replaces another recorded root
 (rejoin is an alias since #636, which also refuses a stale package) and
 leave deletes our root by recorded thumbprint only ([installer/README.md](installer/README.md)).
-Windows execution is pending (#401).
+Join, rejoin and leave ran on Windows 11 in round 9 (#615); the rows still owed
+are in #401.
 
 ## Persistent installation and lifecycle interfaces (#360–#365)
 
@@ -262,7 +264,8 @@ side by side, journaled idempotent migrations with a data-version marker the
 single-pc API enforces at startup, switch through the installer's repair,
 diagnostics readiness; automatic binary rollback before data changes, explicit
 `--restore-backup` after. Stale tabs get 409 `CLIENT_OUTDATED` (wire version).
-Verified on Linux with real MongoDB; Windows execution is pending.
+Verified on Linux with real MongoDB; normal upgrades ran on Windows 11 (rounds 1
+to 9), an interrupted one and a rollback not yet (#366).
 
 Release manifest interface: schema/version, Git commit, platform/architecture,
 exact component pins/checksums/notices, client/API/contracts compatibility,
@@ -299,21 +302,18 @@ anonymous refusal and login/profile through the compiled API. It does **not**
 run `dist/main.js`'s current all-interface listener, install services, implement
 #358, or count as browser/package acceptance.
 
-No actual Windows 10 or Windows 11 execution has been performed from this Fedora session.
-The harness and mocked policy checks are preparation, not positive platform proof.
-The owner authorized merging #376 (squash b673486) before target proof as a
-specific exception. #357 and its epic checkbox stay open until actual Windows 10/11
-x64 proof and hardware qualification are recorded, using the operator runbook
-and evidence template in
+The harness and mocked policy checks are preparation, not positive platform
+proof. The owner closed #357 on 2026-12-04 against the Windows 11 test rounds;
+Windows 10 has never been run (#493). What is still owed on a real PC is in
+#366, #401 and #677, using the operator runbook and evidence template in
 [acceptance/RUNBOOK.md](acceptance/RUNBOOK.md).
 
 Obtain a licensed clean Windows 10 22H2 or Windows 11 x64 PC/VM on the approved build, plus replacement
 restore target and another LAN peer. For a VM use 4 GB, at least two vCPUs and
 Windows-required security settings; the exact hardware test must also cover the
-expected low-end PC. No Windows license/image/VM access is currently available
-to this session. Hosted x64 Windows CI uses Server images, so it can supplement
+expected low-end PC. Hosted x64 Windows CI uses Server images, so it can supplement
 native smoke checks but cannot substitute for Windows 10/11 proof; its Windows 11
-hosted ARM option is not this target. No external provisioning was performed.
+hosted ARM option is not this target.
 [GitHub runner specifications](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
 
 Record real artifact/OS/Chrome versions, hardware, full workload and limitations.

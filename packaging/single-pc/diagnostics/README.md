@@ -4,8 +4,9 @@ A local, read-only check of the installation ([diagnose.mjs](diagnose.mjs))
 with plain recovery steps for every failure, plus a database log rotation
 command. Recovery steps in full: [RECOVERY.md](RECOVERY.md).
 
-**Status:** exercised on Linux with a real MongoDB 7.0.50 (below). No Windows
-11 execution yet; see "Windows-only proof".
+**Status:** exercised on Linux with a real MongoDB 7.0.50 (below), and on
+Windows 11 in the test rounds, LAN checks included (#615). Never on Windows 10
+(#493); see "Windows-only proof".
 
 Owner decisions applied (#357/#365): the store owner may view basic
 diagnostics (service status, disk space, last verified backup); restore stays

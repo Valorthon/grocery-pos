@@ -145,6 +145,11 @@ export const MANUAL = Object.freeze([
         closes: ['#679', '#622'],
         what: 'run lock: two installers or backups at once, killed runs',
     },
+    {
+        id: 'C10',
+        closes: ['#607', '#605'],
+        what: 'Renew local certificate: refusals, No, Yes',
+    },
     // #401: two-PC LAN terminal rows (Android rows come with #400).
     {
         id: 'D1',

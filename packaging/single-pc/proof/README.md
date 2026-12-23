@@ -3,7 +3,9 @@
 This is the bounded #357 platform experiment, not an installer or customer
 bootstrap. It only creates a uniquely named temporary directory and database
 with generated throwaway credentials. It accepts no existing DB URL or credentials.
-Do not run it against a customer installation. No platform proof has yet passed.
+Do not run it against a customer installation. #357 was
+closed on the Windows 11 test rounds; no report of this harness is recorded, and
+Windows 10 has never been run (#493).
 
 ## Prepare on the Windows build machine
 

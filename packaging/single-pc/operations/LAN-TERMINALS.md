@@ -66,7 +66,8 @@ On the **terminal** (Windows with Google Chrome):
    be **exactly the same** as the one the main PC showed. If it differs,
    stop and make a new package.
 4. The script also sets the terminal's clock to follow the main PC and
-   creates two shortcuts: **Grocery POS** and **Rejoin Grocery POS**.
+   creates three shortcuts: **Grocery POS**, **Grocery POS help** and
+   **Rejoin Grocery POS**.
 5. Open the **Grocery POS** shortcut. Always use it: it opens Chrome's
    normal profile. **Never** use a Guest or Incognito window and never clear
    the browsing or site data for the POS address: the terminal would lose
@@ -109,7 +110,8 @@ On the terminal, in an administrator window in the package folder:
 powershell -ExecutionPolicy Bypass -File .\JoinTerminal.ps1 -Mode leave
 ```
 
-It removes the store's certificate and both shortcuts from that PC. Close
+It removes the store's certificate, the three shortcuts and the copy of the
+help from that PC. Close
 its shifts and let its offline cash sync first. The clock setting stays.
 Run it from the package this terminal joined with (or a newer one): an
 older package's script leaves the "Grocery POS help" shortcut and its copy.

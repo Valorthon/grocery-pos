@@ -10,8 +10,9 @@ or the first ADMIN: those are #362 and #361.
 The dev `docker-compose.yml`/`mongo-init.sh` (no authentication) are never
 used here. Cloud/staging defaults are unchanged.
 
-**Status:** exercised on Linux with a real MongoDB 7 `mongod` (below). No
-Windows 10/11 execution yet; see "Windows-only proof".
+**Status:** exercised on Linux with a real MongoDB 7 `mongod` (below), and in
+the installed app on Windows 11 (test rounds 1 to 9, #615). Never on Windows 10
+(#493); see "Windows-only proof".
 
 ## Layout
 

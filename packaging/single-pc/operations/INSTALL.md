@@ -5,9 +5,9 @@ vendor installs, the store owner keeps the credentials). The details of
 each step are in [the installer README](../installer/README.md); this guide
 is the order to do them in.
 
-**Status:** not yet performed on Windows 10 or 11. The first run is RUNBOOK B1
-([the acceptance runbook](../acceptance/RUNBOOK.md)); fix this guide where
-it differs from what you see (B15).
+**Status:** installed in the test rounds on Windows 11; not yet on Windows 10.
+Fix this guide where it differs from what you see
+([the acceptance runbook](../acceptance/RUNBOOK.md), B15).
 
 ## Before the visit
 
@@ -16,7 +16,8 @@ it differs from what you see (B15).
    AVX, Google Chrome installed, at least 5 GB free on the data drive, ideally a
    UPS. 4 GB RAM is the target being qualified, not a proven minimum.
 2. Build the bundle from the release commit on the vendor build machine,
-   using Node 22.13 or later in the Node 22 series (prefer the pinned 22.23.5)
+   using Node 22.13 or later in the Node 22 series (prefer the version pinned in
+   `components.json`)
    and pnpm 10.33.0. Run from the repository root; the complete supported Node
    range is in the [setup guide](../../../README.md#setup).
 

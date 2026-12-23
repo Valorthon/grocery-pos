@@ -6,8 +6,10 @@ automatic updates; all shifts closed and pending receipts synchronized
 first; a 30-minute maintenance window target). Tool details:
 [the upgrade README](../upgrade/README.md).
 
-**Status:** not yet performed on Windows 10 or 11 (RUNBOOK B8–B10, C7). The
-30-minute target has not been measured on a realistic database.
+**Status:** normal upgrades ran in the test rounds on Windows 11. An
+interrupted upgrade and a rollback have not been run on a real PC, nothing has
+on Windows 10, and the 30-minute target has not been measured on a realistic
+database (RUNBOOK B8–B10, C7).
 
 ## Daily startup and shutdown (owner)
 

@@ -8,10 +8,11 @@ does not reimplement them.
 
 **Status:** the bundle builder runs on Linux (a real bundle was built from the
 pinned components) and the installer's orchestration is tested against a
-recording context. **No Windows 10/11 execution yet.** Service registration,
-virtual accounts, ACLs, Task Scheduler, certutil trust in Chrome, shortcuts,
-reboot, crash recovery and LAN checks are unproven until the #357/#366 run
-(see "Windows-only proof").
+recording context. On Windows 11, test rounds 1 to 9 installed, upgraded,
+repaired, uninstalled and reinstalled it, with a LAN terminal (#615). Still
+never run on a real PC: the USB backup, a replacement-PC restore, an
+interrupted upgrade, a rollback, and anything on Windows 10 (#366, #493, #677;
+see "Windows-only proof").
 
 ## Why PowerShell + Node, not MSI or Inno Setup
 
@@ -31,8 +32,8 @@ reboot, crash recovery and LAN checks are unproven until the #357/#366 run
 
 ## Building a bundle (vendor build machine, online)
 
-Use Node 22.13 or later in the Node 22 series (prefer the bundle's pinned
-22.23.5). Use pnpm 10.33.0, pinned in the root `package.json`. The complete
+Use Node 22.13 or later in the Node 22 series (prefer the version
+pinned in `components.json`). Use pnpm 10.33.0, pinned in the root `package.json`. The complete
 supported Node range is in the [setup guide](../../../README.md#setup).
 Run these commands from the repository root at the intended release commit:
 
@@ -358,8 +359,9 @@ rollback by #364); older releases and every `*.damaged-*` and
   administrator) that runs this script from its package folder with
   `-Mode join -Pause`, so after copying a new package over the folder
   the rejoin is one click; rejoin refreshes it. Leave deletes only the
-  recorded root and both shortcuts; Windows
-  time keeps its setting. Windows execution is pending (#401).
+  recorded root, the three shortcuts and the help copy; Windows
+  time keeps its setting. Ran on Windows 11 in round 9 (#615); the rows still
+  owed are in #401.
   The shortcut runs Chrome with `--profile-directory=Default --new-window`
   (never `--guest` or `--incognito`); `README.txt` tells the terminal to
   always use that shortcut and never clear the POS address's site data,
@@ -379,8 +381,8 @@ rollback by #364); older releases and every `*.damaged-*` and
   than `MaxPosPhaseCorrection`/`MaxNegPhaseCorrection` (standalone default
   54000 s, 15 hours): a terminal off by more must have its date and time
   set by hand first, then `JoinTerminal.ps1 -Mode rejoin`.
-- Upgrade does not apply the time-server or firewall steps: after upgrading
-  a LAN-enabled site from a release before #398, run `repair` once.
+- An upgrade applies the time-server and firewall steps too: its `switch`
+  stage runs the new release's `repair` with the kept LAN IP.
 - `uninstall` stops and deletes our services (and the LAN proxy), deletes our tasks,
   the LAN firewall rules (`GroceryPOS-LAN-HTTPS`, `GroceryPOS-LAN-NTP`), shortcuts, releases, wrappers and task XML. It **keeps** the data root
   (database, secrets, TLS state, backups, logs, installer state), the
