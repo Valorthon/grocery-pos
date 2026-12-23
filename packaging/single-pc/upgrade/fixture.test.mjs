@@ -6,6 +6,7 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdirSync } from 'node:fs';
 import { connect } from 'node:net';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -197,6 +198,8 @@ export function posixContext(dir, { mongod, tools, migrations, fault } = {}) {
         ProgramData: join(dir, 'pd'),
         PUBLIC: join(dir, 'public'),
     });
+    // ProgramData itself always exists (#726).
+    mkdirSync(join(dir, 'pd'), { recursive: true });
     const paths = layout(where.dataRoot);
     const svc = join(dir, 'svc');
     const pidFile = (name) => join(svc, `${name}.pid`);

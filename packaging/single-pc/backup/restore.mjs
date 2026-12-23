@@ -268,7 +268,7 @@ export { ADMIN_SIDS, aclProblems, secureFolderSteps } from './acl.mjs';
 /**
  * Creates (or takes) the fresh data root and its secrets folder and makes
  * both admin-only before secrets are copied (#366): the parent must be
- * admin-owned (or is created and secured here), an existing root must be an
+ * admin-owned (or is created here) and is secured, an existing root must be an
  * admin-owned plain folder, neither may be a junction or link, and the root
  * must hold only the secrets folder this run created. Any non-admin entry
  * left after restricting refuses the restore.
@@ -276,7 +276,7 @@ export { ADMIN_SIDS, aclProblems, secureFolderSteps } from './acl.mjs';
 export async function secureFreshRoot(paths, ctx = {}) {
     await secureFolder(paths.root, ctx);
     await assertOnly(paths.root, ['secrets']);
-    await secureFolder(paths.dirs.secrets, ctx);
+    await secureFolder(paths.dirs.secrets, ctx, { nested: true });
     for (const path of [paths.root, paths.dirs.secrets])
         await assertAdminOnly(path, ctx);
     await assertOnly(paths.root, ['secrets']);
@@ -316,7 +316,7 @@ async function seedFreshRoot(paths, dir) {
         if (await exists(join(dir, 'files', ...rel.split('/'))))
             caRoot.push(rel);
     if (caRoot.length === CA_ROOT_FILES.length) {
-        await secureFolder(paths.dirs.tls);
+        await secureFolder(paths.dirs.tls, {}, { nested: true });
         for (const rel of caRoot) {
             const target = join(paths.root, ...rel.split('/'));
             await mkdir(dirname(target), { recursive: true, mode: 0o700 });

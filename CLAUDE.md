@@ -1860,6 +1860,13 @@ remaining testing.
   revokes sessions and rotates `cookie-secret` (JWT secret kept for offline
   evidence), and writes `SYSTEM.DATABASE_RESTORED`. Kept offline leases have
   no session, so their queued cash needs ADMIN reconciliation (#37).
+- `ProgramData\Valorthon` (#726, `acl.mjs`): SYSTEM/Administrators full, Users
+  read (the terminal's help and icons), not inherited; created or tightened by
+  install/repair/upgrade and a fresh restore/`restore-verify`. A link or an
+  owner other than SYSTEM/Administrators is refused by restore (any entry in
+  it) and by install (it, the data root, the handover folder); repair and
+  upgrade warn. The handover folder must be admin-only before a password is
+  written or reused.
 - Backups also carry the Caddy root pair (`CA_ROOT_FILES`, `root.crt` and
   `root.key` under `tls\data\caddy\pki\authorities\local`, both or
   neither), never other `tls\` files (#396, owner decision 2026-11-20). A

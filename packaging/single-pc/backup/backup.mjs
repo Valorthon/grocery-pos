@@ -55,7 +55,7 @@ import {
 } from '../runtime/provision.mjs';
 import { renameBusy, retryBusy, rmBusy } from '../runtime/retry.mjs';
 import { destinationMedia } from './removable.mjs';
-import { assertAdminOnly, secureFolder } from './acl.mjs';
+import { assertAdminOnly, assertAdminOwned, secureFolder } from './acl.mjs';
 import { readDataVersion } from '../upgrade/migrations.mjs';
 
 export { RefusedError };
@@ -1455,6 +1455,9 @@ export async function verifyBackup(options, log = () => {}) {
     // folder that is removed afterwards.
     if (options.from && !(await stat(paths.install).catch(() => undefined)))
         return verifyExportWithoutInstallation(paths, options, log);
+    // The export's copy is test-restored inside this data root: never in one
+    // a standard user prepared to look like an installation (#726).
+    if (options.from) await assertAdminOwned(paths.root);
     return withLock(paths, async () => {
         const dir =
             options.from ??
@@ -1517,7 +1520,7 @@ export async function reserveVerifyWork(work, ctx = {}) {
     } catch (error) {
         if (
             error instanceof RefusedError &&
-            /already exists/.test(error.message)
+            error.message === `${work} already exists.`
         )
             throw new RefusedError(
                 `${work} already exists (a verification is running or stopped). Do not delete it while a check is running. Restart the PC, then as an administrator delete ${work} and verify again.`,

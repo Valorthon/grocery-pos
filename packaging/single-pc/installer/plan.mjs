@@ -470,24 +470,6 @@ export function aclSteps(paths, release, { lanIp = null } = {}) {
     ];
 }
 
-/** Handover folder: inheritance removed, SYSTEM and Administrators only. */
-export function handoverAclSteps(handoverDir) {
-    return [
-        {
-            kind: 'exec',
-            file: 'icacls.exe',
-            args: [
-                handoverDir,
-                '/inheritance:r',
-                '/grant:r',
-                '*S-1-5-18:(OI)(CI)F',
-                '/grant:r',
-                '*S-1-5-32-544:(OI)(CI)F',
-            ],
-        },
-    ];
-}
-
 /** Caddy's internal root under the proxy's XDG_DATA_HOME (tls\data). */
 export function caddyRootCertificate(paths) {
     return join(
