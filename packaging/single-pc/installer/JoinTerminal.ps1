@@ -393,7 +393,19 @@ if ($hasHelp) {
     if (Test-Path -LiteralPath $helpDir) {
         Stop-Failed "Could not replace the old help in $helpDir (a file in it may be open). Close the help window, then run this again."
     }
-    Rename-Item -LiteralPath $helpPartial -NewName 'help'
+    # A virus scanner may still hold a file that was just copied.
+    for ($attempt = 1; ; $attempt++) {
+        try {
+            Rename-Item -LiteralPath $helpPartial -NewName 'help' -ErrorAction Stop
+            break
+        }
+        catch {
+            if ($attempt -ge 10) {
+                Stop-Failed "Could not put the new help in $helpDir ($($_.Exception.Message)). Run this again."
+            }
+            Start-Sleep -Milliseconds 500
+        }
+    }
     $packageHelpIcon = Join-Path $here 'grocery-pos-help.ico'
     if (Test-Path -LiteralPath $packageHelpIcon) { Copy-Item -LiteralPath $packageHelpIcon -Destination $helpIcon -Force }
     $helpUri = ([System.Uri](Join-Path $helpDir 'index.html')).AbsoluteUri

@@ -63,6 +63,8 @@ export const REQUIRED_RELEASE_FILES = Object.freeze([
     'client/index.html',
     'tools/runtime/layout.mjs',
     'tools/runtime/provision.mjs',
+    // Imported by every tool that writes files (#719).
+    'tools/runtime/retry.mjs',
     'tools/backup/backup.mjs',
     'tools/installer/install.mjs',
     'tools/installer/Launch.ps1',

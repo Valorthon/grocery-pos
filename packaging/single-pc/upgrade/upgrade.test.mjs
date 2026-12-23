@@ -34,6 +34,7 @@ import {
     recoveryPlan,
     releaseData,
     readJournal,
+    runRollback,
     runUpgrade,
 } from './upgrade.mjs';
 import {
@@ -619,6 +620,15 @@ test('upgrade preflight refuses a CPU without AVX before anything else (#489)', 
         };
         const paths = layout(ctx.locations.dataRoot);
         await mkdir(paths.dirs.state, { recursive: true });
+        // A lock that cannot be read is not "another run" (#719).
+        const lock = join(paths.dirs.state, 'upgrade.lock');
+        await mkdir(lock);
+        for (const run of [runUpgrade, runRollback])
+            await assert.rejects(
+                run(b, ctx),
+                (e) => e.name !== 'RefusedError' && !/Another/.test(e.message),
+            );
+        await rm(lock, { recursive: true });
         await assert.rejects(
             runUpgrade(b, ctx),
             (e) => e.name === 'RefusedError' && e.message === AVX_REFUSAL,

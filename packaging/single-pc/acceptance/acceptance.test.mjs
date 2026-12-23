@@ -2,7 +2,10 @@
 // Windows command output is recorded, not real: nothing here proves the
 // harness on Windows.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdtemp, readFile, rm, writeFile, cp, mkdir } from 'node:fs/promises';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -18,6 +21,7 @@ import {
     evaluateUpgradeJournal,
     evidence,
     jsonList,
+    listenersScript,
     main,
     parseArgs,
     redact,
@@ -86,6 +90,39 @@ test('listeners: loopback only and every port present', () => {
     const missing = evaluateListeners(GOOD_LISTENERS.slice(1));
     assert.deepEqual(missing.missing, [27018]);
 });
+
+test(
+    'the real listener query leaves out a port nobody listens on (#719)',
+    { skip: process.platform !== 'win32' && 'only on Windows' },
+    async () => {
+        const servers = [0, 0].map(() => createServer().listen(0, '127.0.0.1'));
+        await Promise.all(servers.map((s) => once(s, 'listening')));
+        const [used, unused] = servers.map((s) => s.address().port);
+        servers[1].close();
+        await once(servers[1], 'close');
+        const query = (ports) => {
+            const r = spawnSync(
+                'powershell.exe',
+                [
+                    '-NoProfile',
+                    '-NonInteractive',
+                    '-Command',
+                    listenersScript(ports),
+                ],
+                { encoding: 'utf8' },
+            );
+            assert.equal(r.status, 0, r.stderr);
+            return jsonList(r.stdout).map((x) => [x.LocalAddress, x.LocalPort]);
+        };
+        try {
+            // Unused first: it must not hide the one after it.
+            assert.deepEqual(query([unused, used]), [['127.0.0.1', used]]);
+            assert.deepEqual(query([unused]), []);
+        } finally {
+            servers[0].close();
+        }
+    },
+);
 
 test('listeners: Caddy on the configured LAN IP only while GroceryPOS-ProxyLan owns it (#396)', () => {
     const lan = { LocalAddress: '192.168.1.10', LocalPort: 1443 };

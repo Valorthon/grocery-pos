@@ -718,6 +718,11 @@ test('the package carries the help; join copies it and makes "Grocery POS help" 
     assert.ok(copyAt > 0);
     assert.ok(copyAt < script.lastIndexOf('Invoke-WebRequest'));
     assert.match(script, /Could not replace the old help/);
+    // The rename waits out a scanner, a few times (#719).
+    assert.match(
+        script,
+        /Rename-Item -LiteralPath \$helpPartial -NewName 'help' -ErrorAction Stop\s+break[\s\S]{0,120}-ge 10[\s\S]{0,160}Start-Sleep -Milliseconds 500/,
+    );
     assert.match(
         script,
         /if \(-not \(Test-Path -LiteralPath \$helpIcon\)\) \{ \$complete = \$false \}/,

@@ -483,8 +483,10 @@ export async function runUpgrade(options, ctx, log = () => {}) {
     let token;
     try {
         token = await acquireLock(lockPath(paths));
-    } catch {
-        throw new RefusedError('Another upgrade run is active.');
+    } catch (error) {
+        if (isRefusal(error))
+            throw new RefusedError('Another upgrade run is active.');
+        throw error;
     }
     try {
         let journal = await readJournal(paths);
@@ -883,8 +885,10 @@ export async function runRollback(options, ctx, log = () => {}) {
     let token;
     try {
         token = await acquireLock(lockPath(paths));
-    } catch {
-        throw new RefusedError('Another upgrade run is active.');
+    } catch (error) {
+        if (isRefusal(error))
+            throw new RefusedError('Another upgrade run is active.');
+        throw error;
     }
     try {
         let journal = await readJournal(paths);

@@ -4,12 +4,18 @@ name: Single-PC on Windows
 # 5.1 (#719), with the pinned Windows binaries. The runner is Windows Server,
 # which the installer refuses, so an installation itself is still proven only
 # on real PCs (packaging/single-pc/acceptance/RUNBOOK.md).
+#
+# apps/api is left out of the paths although some suites start the built API:
+# nearly every PR touches it, these suites test the packaging around it, and
+# the API has its own jobs in ci.yml.
 on:
     workflow_dispatch:
     pull_request:
         paths:
             - 'packaging/single-pc/**'
             - 'packages/contracts/src/release.ts'
+            - 'package.json'
+            - 'pnpm-lock.yaml'
             - '.github/workflows/single-pc-windows.yml'
 
 permissions:

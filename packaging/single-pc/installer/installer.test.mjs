@@ -2,10 +2,13 @@
 // Windows execution (services, ACLs, Task Scheduler, certutil, shortcuts)
 // is not exercised here; the orchestration runs against a recording
 // context. See README.md "Verification".
-import { execFile, execFileSync, spawnSync } from 'node:child_process';
+import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import assert from 'node:assert/strict';
 import {
+    chmod,
+    copyFile,
     mkdir,
     mkdtemp,
     readFile,
@@ -55,6 +58,7 @@ import {
     parseArgs,
     parseLanAddress,
     runInstaller,
+    runSteps,
     utf16,
     AVX_TIMEOUT_MS,
     execCapture,
@@ -345,6 +349,27 @@ async function makeBundle(dir) {
     });
     return out;
 }
+
+test('a copy step replaces a program that is just ending (#719)', async () => {
+    const dir = await scratch();
+    const program = join(dir, 'service.exe');
+    await copyFile(process.execPath, program);
+    await chmod(program, 0o755);
+    await writeFile(join(dir, 'new.exe'), 'new');
+    const child = spawn(
+        program,
+        ['-e', "console.log('up'); setTimeout(() => {}, 400)"],
+        { stdio: ['ignore', 'pipe', 'inherit'] },
+    );
+    const ended = once(child, 'exit');
+    await once(child.stdout, 'data');
+    await runSteps(
+        [{ kind: 'copy', from: join(dir, 'new.exe'), to: program }],
+        {},
+    );
+    assert.equal(await readFile(program, 'utf8'), 'new');
+    await ended;
+});
 
 test('the bundle has the full release layout and a manifest of every file', async () => {
     const dir = await scratch();
@@ -908,6 +933,15 @@ test('install, repair, uninstall and reinstall keep data, secrets and the releas
 
     // Uninstall: services, tasks, shortcuts and binaries go; data stays.
     const secretsBefore = await readFile(layout(where.dataRoot).apiEnv, 'utf8');
+    ctx.log.length = 0;
+    // A lock that cannot be read is not "another run" (#719).
+    await mkdir(where.lock);
+    for (const mode of ['uninstall', 'repair'])
+        await assert.rejects(
+            runInstaller({ mode, ...pinned }, ctx),
+            (e) => e.name !== 'RefusedError' && !/Another/.test(e.message),
+        );
+    await rm(where.lock, { recursive: true });
     ctx.log.length = 0;
     const removed = await runInstaller({ mode: 'uninstall' }, ctx);
     assert.deepEqual(removed.kept, [where.dataRoot, where.handoverDir]);

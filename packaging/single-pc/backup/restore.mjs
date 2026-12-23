@@ -16,7 +16,6 @@ import {
     mkdir,
     readdir,
     readFile,
-    rm,
     stat,
     writeFile,
 } from 'node:fs/promises';
@@ -33,6 +32,7 @@ import {
     layout,
 } from '../runtime/layout.mjs';
 import { provision } from '../runtime/provision.mjs';
+import { rmBusy } from '../runtime/retry.mjs';
 import { ensureConstrainedRoot } from '../installer/root-ca.mjs';
 import { assertAdminOnly, assertOnly, secureFolder } from './acl.mjs';
 import {
@@ -602,7 +602,7 @@ export async function restore(options, log = () => {}) {
                 if (result.code === 0)
                     result = await mongorestore(['--oplogReplay', '--drop']);
             } finally {
-                await rm(configPath, { force: true });
+                await rmBusy(configPath, { force: true });
             }
             if (result.code !== 0)
                 throw new BackupError(

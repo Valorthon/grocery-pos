@@ -22,7 +22,6 @@ import {
     mkdir,
     readFile,
     readdir,
-    rm,
     rmdir,
     stat,
     statfs,
@@ -45,7 +44,7 @@ import {
     releaseLock,
     removeLockLeftovers,
 } from '../runtime/provision.mjs';
-import { renameBusy } from '../runtime/retry.mjs';
+import { renameBusy, retryBusy, rmBusy } from '../runtime/retry.mjs';
 import {
     APP_DATABASE,
     LAN_SERVICE,
@@ -283,12 +282,12 @@ export async function placeRelease(bundle, releasesDir, log, now = new Date()) {
         await renameBusy(target, aside);
     }
     const partial = `${target}.partial`;
-    await rm(partial, { recursive: true, force: true });
+    await rmBusy(partial, { recursive: true, force: true });
     await mkdir(releasesDir, { recursive: true });
     await cp(join(bundle.dir, 'release'), partial, { recursive: true });
     const problems = await verifyTree(partial, files, 'release/');
     if (problems.length) {
-        await rm(partial, { recursive: true, force: true });
+        await rmBusy(partial, { recursive: true, force: true });
         throw new RefusedError(
             `The release changed while it was copied (${problems[0]}); nothing was installed.`,
         );
@@ -380,12 +379,13 @@ export async function runSteps(steps, ctx) {
                 );
             }
         } else if (step.kind === 'copy') {
-            await cp(step.from, step.to);
+            // The program of a service that just stopped may still be open.
+            await retryBusy(() => cp(step.from, step.to));
         } else if (step.kind === 'write') {
             await mkdir(dirname(step.path), { recursive: true });
             await writeFile(step.path, step.text);
         } else if (step.kind === 'remove') {
-            await rm(step.path, { force: true });
+            await rmBusy(step.path, { force: true });
         } else if (step.kind === 'stop') {
             await ctx.stopService(step.name);
         } else if (step.kind === 'gone') {
@@ -480,9 +480,7 @@ async function installOrRepair(options, ctx, log) {
     try {
         token = await acquireLock(loc.lock);
     } catch (error) {
-        throw new RefusedError(
-            `Another installer run is active (${error.message})`,
-        );
+        throw lockRefusal(error);
     }
     try {
         const paths = layout(loc.dataRoot);
@@ -655,7 +653,7 @@ async function installOrRepair(options, ctx, log) {
         // Without LAN terminals the LAN proxy's wrapper goes too (#396).
         if (!lanIp)
             for (const ext of ['exe', 'xml'])
-                await rm(
+                await rmBusy(
                     join(loc.programDir, 'services', `${LAN_SERVICE}.${ext}`),
                     { force: true },
                 );
@@ -806,7 +804,7 @@ async function installOrRepair(options, ctx, log) {
         await ctx.createShortcuts(loc.helpShortcuts, helpShortcutSpec(release));
         // The owner guide shortcut of older releases (#614).
         for (const path of loc.obsoleteShortcuts)
-            await rm(path, { force: true });
+            await rmBusy(path, { force: true });
         await done('shortcut');
 
         // Disk use stays bounded: keep this release and the newest other.
@@ -816,11 +814,11 @@ async function installOrRepair(options, ctx, log) {
             entries.push({ name, mtimeMs: info.mtimeMs });
         }
         for (const name of releasesToPrune(entries, bundle.manifest.version)) {
-            await rm(join(loc.releasesDir, name), {
+            await rmBusy(join(loc.releasesDir, name), {
                 recursive: true,
                 force: true,
             });
-            await rm(releaseRecordPath(layout(loc.dataRoot), name), {
+            await rmBusy(releaseRecordPath(layout(loc.dataRoot), name), {
                 force: true,
             });
             log(`release: removed old ${name}`);
@@ -849,6 +847,13 @@ async function installOrRepair(options, ctx, log) {
     }
 }
 
+/** Only a held lock means another run; any other error is itself. */
+function lockRefusal(error) {
+    return error?.name === 'RefusedError'
+        ? new RefusedError(`Another installer run is active (${error.message})`)
+        : error;
+}
+
 async function uninstall(options, ctx, log) {
     const loc = ctx.locations;
     const facts = await ctx.facts({ loc, dataState: 'unknown' });
@@ -856,9 +861,7 @@ async function uninstall(options, ctx, log) {
     if (refusals.length) throw new RefusedError(refusals.join(' '));
     await mkdir(loc.programDir, { recursive: true });
     const token = await acquireLock(loc.lock).catch((error) => {
-        throw new RefusedError(
-            `Another installer run is active (${error.message})`,
-        );
+        throw lockRefusal(error);
     });
     try {
         await runSteps(
@@ -878,12 +881,12 @@ async function uninstall(options, ctx, log) {
             }
         }
         // Only our binaries: releases, service wrappers, task files.
-        await rm(loc.releasesDir, { recursive: true, force: true });
-        await rm(join(loc.programDir, 'tasks'), {
+        await rmBusy(loc.releasesDir, { recursive: true, force: true });
+        await rmBusy(join(loc.programDir, 'tasks'), {
             recursive: true,
             force: true,
         });
-        await rm(join(loc.programDir, 'services'), {
+        await rmBusy(join(loc.programDir, 'services'), {
             recursive: true,
             force: true,
         });
@@ -921,7 +924,7 @@ async function handoverDone(ctx, log) {
             `The handover folder holds other files (${unexpected.join(', ')}); nothing was deleted.`,
         );
     }
-    await rm(dir, { recursive: true });
+    await rmBusy(dir, { recursive: true });
     log('handover: temporary password file deleted');
     return { mode: 'handover-done', deleted: true };
 }

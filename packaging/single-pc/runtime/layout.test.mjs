@@ -39,7 +39,7 @@ import {
     releaseLock,
     removeLockLeftovers,
 } from './provision.mjs';
-import { renameBusy, retryBusy } from './retry.mjs';
+import { renameBusy, retryBusy, rmBusy } from './retry.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { open, readFile } from 'node:fs/promises';
@@ -511,6 +511,31 @@ test('a file held open for a moment on Windows is retried, a lasting refusal is 
     } finally {
         await reader?.close().catch(() => {});
         await rm(dir, { recursive: true, force: true });
+    }
+});
+
+test('a folder a process still uses is deleted once it ends, any other failure counts (#719)', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'gpos-busy-'));
+    let child;
+    try {
+        const folder = join(dir, 'release');
+        await mkdir(join(folder, 'bin'), { recursive: true });
+        await writeFile(join(folder, 'bin', 'file'), 'x');
+        // Windows refuses to delete a running process's working folder.
+        child = spawn(
+            process.execPath,
+            ['-e', "console.log('up'); setTimeout(() => {}, 400)"],
+            { cwd: join(folder, 'bin'), stdio: ['ignore', 'pipe', 'inherit'] },
+        );
+        await once(child.stdout, 'data');
+        await rmBusy(folder, { recursive: true });
+        assert.deepEqual(await readdir(dir), []);
+        await assert.rejects(rmBusy(folder, { recursive: true }), {
+            code: 'ENOENT',
+        });
+    } finally {
+        child?.kill();
+        await rmBusy(dir, { recursive: true, force: true });
     }
 });
 

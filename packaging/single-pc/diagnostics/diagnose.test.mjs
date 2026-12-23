@@ -1,7 +1,7 @@
 // Portable diagnostics checks (#365) with a fake context: every failure
 // maps to plain steps, redaction holds, backups come from status.json.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
 import {
@@ -35,6 +35,7 @@ import {
     diagnose,
     isAccessDenied,
     errorLines,
+    absentIsEmpty,
     firewallProbeScript,
     lanAddressProbeScript,
     listenerProbeScript,
@@ -820,6 +821,7 @@ describe('diagnose', () => {
             /'ObjectNotFound'\) \{ 'NotFound' \} else \{ exit 2 \}/,
         );
         assert.doesNotMatch(script, /SilentlyContinue/);
+        assert.match(script, /CommandNotFoundException\] \{ exit 2 \} catch/);
         assert.deepEqual(parseLanAddress(''), {
             lanIpPresent: false,
             lanProfile: null,
@@ -896,6 +898,19 @@ describe('diagnose', () => {
             withManifest(lan, async () => ['127.0.0.1', '::1']),
         );
         assert.equal(byId(deaf, 'lanProxy').status, 'warn');
+        // Unreadable listeners say nothing about the terminals (#719), but
+        // a service known to be stopped still does.
+        const unread = async (state) =>
+            byId(
+                await diagnose(
+                    { dataRoot: root },
+                    withManifest(lan, async () => null, state),
+                ),
+                'lanProxy',
+            );
+        assert.equal((await unread('RUNNING')).status, 'unknown');
+        assert.match((await unread('RUNNING')).summary, /could not be read/);
+        assert.equal((await unread('STOPPED')).status, 'warn');
         const missing = await diagnose(
             { dataRoot: root },
             withManifest(lan, async () => ['127.0.0.1', '::1'], 'absent'),
@@ -1479,6 +1494,11 @@ describe('diagnose', () => {
             listenerProbeScript(13000),
             lanAddressProbeScript('192.168.1.10'),
         ]) {
+            // A cmdlet that cannot be loaded is ObjectNotFound too.
+            assert.match(
+                script,
+                /catch \[System\.Management\.Automation\.CommandNotFoundException\] \{ exit 2 \} catch/,
+            );
             // SilentlyContinue would still leave a nonzero exit.
             assert.match(script, /^try \{ .*-ErrorAction Stop/);
             assert.match(
@@ -1513,6 +1533,27 @@ describe('diagnose', () => {
                 (await ctx.lanAddress('127.0.0.1')).lanIpPresent,
                 true,
             );
+            // A cmdlet that cannot be found or loaded is unreadable, though
+            // its error has the category of a missing object.
+            const exitCode = (script) =>
+                spawnSync('powershell.exe', [
+                    '-NoProfile',
+                    '-NonInteractive',
+                    '-Command',
+                    script,
+                ]).status;
+            assert.equal(
+                exitCode(
+                    "try { Get-GposNoSuchCmdlet } catch { if ($_.CategoryInfo.Category -eq 'ObjectNotFound') { exit 7 } }",
+                ),
+                7,
+            );
+            assert.equal(exitCode(absentIsEmpty('Get-GposNoSuchCmdlet')), 2);
+            assert.equal(
+                exitCode(firewallProbeScript('Get-GposNoSuchCmdlet')),
+                2,
+            );
+            assert.equal(exitCode(firewallProbeScript()), 0);
         },
     );
 
