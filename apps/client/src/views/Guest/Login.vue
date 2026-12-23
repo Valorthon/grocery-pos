@@ -80,12 +80,15 @@
                 <router-link
                     to="/"
                     class="inline-flex mb-8 rounded-control focus-ring"
+                    aria-label="Grocery POS home"
+                    data-testid="login-logo"
                 >
-                    <img
-                        :src="logo"
-                        alt="Grocery POS home"
-                        class="h-14 w-auto"
-                    />
+                    <!-- The admin app bar's mark, larger (#728). -->
+                    <span
+                        class="flex h-14 w-14 items-center justify-center rounded-control border border-leaf-600/20 bg-leaf-600/10 text-leaf-600"
+                    >
+                        <Store class="h-8 w-8" aria-hidden="true" />
+                    </span>
                 </router-link>
 
                 <div class="mb-8">
@@ -201,7 +204,14 @@
 import { onBeforeUnmount, ref, reactive, watch } from 'vue';
 import { useIsLarge } from '@/composables/useMediaQuery';
 import { useRouter } from 'vue-router';
-import { ArrowRight, Eye, EyeOff, Lock, User as UserIcon } from '@lucide/vue';
+import {
+    ArrowRight,
+    Eye,
+    EyeOff,
+    Lock,
+    Store,
+    User as UserIcon,
+} from '@lucide/vue';
 import BaseButton from '@/components/ui/BaseButton.vue';
 import {
     FIELD_BASE,
@@ -212,7 +222,6 @@ import {
 import { useAuthStore } from '@/stores/auth';
 import { homeRouteFor } from '@/router/access';
 import { LOGIN_HERO_URL } from '@/constant';
-import logo from '@/assets/logo-icon.svg';
 import { loginErrorMessage } from './login-error';
 import ChangePasswordDialog from '@/components/User/Account/ChangePasswordDialog.vue';
 

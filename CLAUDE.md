@@ -774,7 +774,8 @@ requestId}`. A 5xx never carries details or internals.
 - Login errors are chosen by status only (`login-error.ts`): 400/401 the
   generic message, 429 "try again in…", network/5xx "can't reach the
   server". The login page has no Remember me, Privacy or Terms; a forgotten
-  password is "ask an admin to reset it".
+  password is "ask an admin to reset it". Its logo is the app header's
+  storefront (lucide `Store`, #728).
 - Change password (#88) is in the profile menu of both layouts
   (`UserProfileMenu`, `ChangePasswordDialog`). A wrong current password
   (`USER_WRONG_PASSWORD`, a 403) is inline; a success logs out through
@@ -896,6 +897,11 @@ requestId}`. A 5xx never carries details or internals.
   order (`PurchaseOrders?new=1`); New count (`StockCounts?new=1`, focuses
   the start form), Adjust stock. Tab pages don't repeat them. Labels:
   "Receipts", "Receive stock", "Adjustments", "Products", "Add products".
+- Phones (#729, owner decision 2026-12-23): below `sm` the title has its own
+  line and the header's buttons sit under it, two equal ones to a row and a
+  lone or odd last one full width; a label wider than its half wraps the
+  pair to full-width rows. One rule, `HEADER_ROW`/`HEADER_ACTIONS`
+  (`page-primitives.ts`), for sections and tab pages; never per page.
 - Old addresses (`/admin/inventories`, `/admin/restocks`, `/admin/users`,
   …, the old sales list `/admin/sales` → `/admin/sales/history`) redirect
   with their query strings (`router.spec.ts`).

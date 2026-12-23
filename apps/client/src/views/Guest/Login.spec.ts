@@ -384,8 +384,10 @@ describe('Market-themed Login (#168)', () => {
         expect(host.querySelectorAll('h1')).toHaveLength(1);
         const art = host.querySelector('[data-testid="login-hero-art"]');
         expect(art?.getAttribute('aria-hidden')).toBe('true');
-        const logo = host.querySelector('img[alt="Grocery POS home"]');
+        const logo = host.querySelector('a[aria-label="Grocery POS home"]');
         expect(logo).not.toBeNull();
+        // The app header's storefront (#728).
+        expect(logo!.querySelector('svg.lucide-store')).not.toBeNull();
         expect(logo!.closest('form')).toBeNull();
         expect(logo!.closest('[data-testid="login-hero"]')).toBeNull();
     });

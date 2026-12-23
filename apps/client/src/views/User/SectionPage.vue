@@ -1,6 +1,6 @@
 <template>
     <div class="mx-auto w-full max-w-7xl" data-testid="section-page">
-        <header class="mb-4 flex flex-wrap items-end justify-between gap-3">
+        <header :class="[HEADER_ROW, 'mb-4']">
             <h1
                 class="font-display text-2xl font-extrabold text-ink leading-tight"
             >
@@ -8,7 +8,7 @@
             </h1>
             <div
                 v-if="actions.length"
-                class="flex flex-wrap items-center gap-2"
+                :class="HEADER_ACTIONS"
                 data-testid="section-actions"
             >
                 <RouterLink
@@ -76,7 +76,11 @@ import { useAuthStore } from '@/stores/auth';
 import { canOpenRoute, type RouteAccessMeta } from '@/router/access';
 import { sectionByKey } from '@/router/sections';
 import { buttonClass } from '@/components/ui/button-class';
-import { IN_SECTION } from '@/components/ui/page-primitives';
+import {
+    HEADER_ACTIONS,
+    HEADER_ROW,
+    IN_SECTION,
+} from '@/components/ui/page-primitives';
 
 /**
  * An admin section (#580): its h1, its header actions, a bar of the tabs
