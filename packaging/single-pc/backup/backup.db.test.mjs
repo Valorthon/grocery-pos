@@ -1316,6 +1316,10 @@ describe(
                         USERS,
                     ]);
 
+                    // Open again, as if no check had run first: the restore
+                    // tightens it by itself.
+                    icacls(parent, '/reset');
+                    assert.ok(canCreate(usersRights(parent)));
                     const result = await restoreRun(
                         target.root,
                         exported,
