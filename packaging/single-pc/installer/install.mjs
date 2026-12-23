@@ -62,7 +62,14 @@ import {
     mongoDriver,
     readRootPassword,
 } from '../backup/backup.mjs';
-import { secureParentOrWarn } from '../backup/acl.mjs';
+import {
+    assertAdminOnly,
+    assertOnly,
+    preparedFolders,
+    secureFolder,
+    secureHandover,
+    secureParentOrWarn,
+} from '../backup/acl.mjs';
 import { sha256, verifyTree } from './bundle.mjs';
 import { readStoredLanIp } from './terminal.mjs';
 import {
@@ -83,7 +90,6 @@ import {
     evaluatePreflight,
     firewallSteps,
     timeServerSteps,
-    handoverAclSteps,
     locations,
     parseTime,
     reminderTaskXml,
@@ -446,6 +452,22 @@ async function installOrRepair(options, ctx, log) {
             manifest: options.manifest,
             manifestSha256: options.manifestSha256,
         }));
+    // A new installation is never built on folders somebody else prepared
+    // (#726): their owner would keep control of the store's secrets. Repair
+    // and upgrade only warn, as the store must keep running.
+    const vendorDir = dirname(loc.dataRoot);
+    const refusePrepared = async (when) => {
+        const problem = await preparedFolders(
+            [vendorDir, loc.dataRoot, loc.handoverDir],
+            ctx.folders,
+            when,
+        );
+        if (problem)
+            throw new RefusedError(
+                `Grocery POS cannot be installed here: ${problem}`,
+            );
+    };
+    if (options.mode === 'install') await refusePrepared();
     const dataState = await classifyDataRoot(loc.dataRoot);
     // LAN terminals (#396): the stored IP (installer state, else the runtime
     // manifest a restore brought) unless --lan-ip names another or `none`.
@@ -551,6 +573,27 @@ async function installOrRepair(options, ctx, log) {
             }
         }
 
+        // ProgramData\Valorthon (#726): created secured, or an older
+        // installation's tightened. What isn't ours to change is only named.
+        for (const warning of await secureParentOrWarn(
+            vendorDir,
+            ctx.folders,
+        )) {
+            warnings.push(warning);
+            log(`warning: ${warning}`);
+        }
+        if (options.mode === 'install') {
+            // Again, now that nobody else can add or replace anything.
+            await refusePrepared({ closed: true });
+            if (dataState === 'new') {
+                // Made here, not by provisioning: this checks the folder
+                // above once more after creating it.
+                await secureFolder(loc.dataRoot, ctx.folders, { nested: true });
+                await assertAdminOnly(loc.dataRoot, ctx.folders);
+                await assertOnly(loc.dataRoot, []);
+            }
+        }
+
         // Replace binaries and re-register only with everything stopped.
         for (const name of stopOrder()) {
             if (facts.servicesInstalled.includes(name))
@@ -587,15 +630,6 @@ async function installOrRepair(options, ctx, log) {
                 complete: false,
             });
         };
-
-        // ProgramData\Valorthon (#726): created secured, or an older
-        // installation's tightened. What isn't ours to change is only named.
-        for (const warning of await (ctx.secureParent ?? secureParentOrWarn)(
-            dirname(loc.dataRoot),
-        )) {
-            warnings.push(warning);
-            log(`warning: ${warning}`);
-        }
 
         log('provision: database, secrets and configuration');
         await ctx.provision({
@@ -708,19 +742,35 @@ async function installOrRepair(options, ctx, log) {
         await done('trust');
 
         log('admin: first administrator');
-        await mkdir(loc.handoverDir, { recursive: true });
-        await runSteps(handoverAclSteps(loc.handoverDir), ctx);
         const handover = join(loc.handoverDir, HANDOVER_FILE);
-        const haveFile = await exists(handover);
-        const { code } = await ctx.exec(bin.node, [
-            `--env-file=${paths.apiEnv}`,
-            bin.initialAdmin,
-            '--username',
-            adminUsername,
-            // An earlier interrupted run's file is reused, never replaced.
-            haveFile ? '--password-file' : '--generate-password-file',
-            handover,
-        ]);
+        let unsafe;
+        try {
+            await secureHandover(loc.handoverDir, ctx.folders);
+        } catch (error) {
+            // Nothing is written there or read from there. That only matters
+            // while the database has no user yet.
+            if (error?.name !== 'RefusedError') throw error;
+            unsafe = error.message;
+            if (!(await ctx.hasUsers(paths, bin.api)))
+                throw new Error(
+                    `The first administrator was not created: ${unsafe}`,
+                );
+            warnings.push(unsafe);
+            log(`warning: ${unsafe}`);
+        }
+        const createAdmin = async () => {
+            const haveFile = await exists(handover);
+            return ctx.exec(bin.node, [
+                `--env-file=${paths.apiEnv}`,
+                bin.initialAdmin,
+                '--username',
+                adminUsername,
+                // An earlier interrupted run's file is reused, never replaced.
+                haveFile ? '--password-file' : '--generate-password-file',
+                handover,
+            ]);
+        };
+        const { code } = unsafe ? { code: 3 } : await createAdmin();
         if (code === 0) {
             await writeFile(
                 join(loc.handoverDir, HANDOVER_NOTE),
@@ -1227,6 +1277,19 @@ export function windowsContext(env = process.env, out) {
         },
         // Open shifts and active offline leases block a LAN IP change (#396).
         // Also before renewing the local root (#607), with its own wording.
+        /** Whether the running database already has a user (#726). */
+        async hasUsers(paths, api) {
+            const root = await connectRoot(
+                mongoDriver(api),
+                await readRootPassword(paths),
+            );
+            try {
+                const db = root.db(APP_DATABASE);
+                return (await db.collection('users').countDocuments()) > 0;
+            } finally {
+                await root.close().catch(() => {});
+            }
+        },
         async lanChangeBlockers(
             paths,
             release,

@@ -309,17 +309,35 @@ closed to Users and keep the services' own grants.
 
 - **restore / verify --from onto an empty data root** create it, or tighten an
   existing one (#726: installations before that left it with ProgramData's
-  rights). They refuse, changing nothing, when it is a link or its owner is
-  not SYSTEM or Administrators, or when any entry in it is a link or has
-  another owner: a standard user could have put it there while the folder was
-  open, and an owner keeps control whatever the parent allows. The entries
-  are checked again after tightening, when nobody else can add one. An
-  administrator's own account as owner is refused too, because programs that
-  account runs without elevation control the folder. `verify --from` also
-  refuses an existing data root with another owner.
-- **install, repair and upgrade** do the same but only warn about what they
-  leave alone (`secureParentOrWarn`), and tighten the folder even when an
-  entry in it has another owner.
+  rights). They refuse when it is a link or its owner is not SYSTEM or
+  Administrators, or when an entry in it is a link or has another owner: a
+  standard user could have put it there while the folder was open, and an owner
+  keeps control whatever the parent allows. This is checked before anything is
+  changed, and again after tightening, when nobody else can add an entry; one
+  that appeared in between is refused with the folder already tightened, but
+  before any secret is copied. An administrator's own account as owner is
+  refused too, because programs that account runs without elevation control the
+  folder. `verify --from` also refuses an existing data root with another
+  owner.
+- **a new install** refuses when the folder, `GroceryPOS` or
+  `GroceryPOS-Handover` is a link, has another owner or can't be read, before
+  changing anything and again before provisioning.
+- **repair and upgrade** only warn (`secureParentOrWarn`). They leave a link or
+  another owner's folder alone, and tighten ours even when an entry in it has
+  another owner.
+- **every mode** writes or reads the first administrator's password only in a
+  `GroceryPOS-Handover` that is admin-only, as is every file in it. Otherwise
+  the run fails while the database has no user, and warns once it has one.
+
+Only the folder's direct entries are checked, not what is deeper in them. Only
+a folder named `Valorthon` is ever tightened: with another data root an
+existing parent that others can change is refused and left as it is, as it may
+be a whole drive. After creating a folder in the parent, the parent is checked
+once more, because a handle opened earlier could turn an empty folder into a
+junction.
+
+`JoinTerminal.ps1` still creates `C:\ProgramData\Valorthon` with ProgramData's
+rights on a terminal. It is tightened if that PC later becomes the main PC.
 
 ### Interrupted export verification
 

@@ -13,7 +13,7 @@ import fsPromises, {
 import { existsSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, join, parse } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { layout, releaseLayout } from '../runtime/layout.mjs';
@@ -791,7 +791,7 @@ test('a fresh restore makes the root and secrets admin-only before copying secre
                 return JSON.stringify({
                     Children: children(
                         calls.some((c) => c.includes('SetAccessControl')),
-                    ),
+                    ).map(encoded),
                 });
             const path = Object.keys(acl).find((k) =>
                 args.at(-1).replaceAll('\\', '/').includes(`/${k}'`),
@@ -897,7 +897,10 @@ test('a fresh restore makes the root and secrets admin-only before copying secre
                 { Name: 'x', Link: true, Owner: 'S-1-5-32-544' },
                 /x is a link or junction/,
             ],
-            [{ Name: 'x', Link: false, Owner: null }, /owned by unknown/],
+            [
+                { Name: 'x', Link: false, Owner: null },
+                /x already exists and is owned by unknown/,
+            ],
         ]) {
             const planted = await run({
                 prepare: ({ parent }) => mkdir(parent),
@@ -1119,6 +1122,160 @@ test('a raced parent is inspected before any ACL operation (#366)', async () => 
     }
 });
 
+// As the children query prints them (#726).
+const encoded = (child) => ({
+    ...child,
+    Name: Buffer.from(child.Name).toString('base64'),
+});
+
+test('only our own vendor folder is tightened: another open parent, a volume root included, is refused as it is (#726)', async () => {
+    const { secureFolder } = await import('./acl.mjs');
+    const dir = await mkdtemp(join(tmpdir(), 'gpos-parent-other-'));
+    try {
+        const shared = join(dir, 'Shared');
+        await mkdir(shared);
+        for (const parent of [shared, parse(dir).root]) {
+            const calls = [];
+            const made = [];
+            const ctx = {
+                platform: 'win32',
+                mkdir: async (path) => {
+                    if (path !== parent) made.push(path);
+                    throw Object.assign(new Error('there'), { code: 'EEXIST' });
+                },
+                exec: (file, args) => {
+                    calls.push([file, ...args].join(' '));
+                    return JSON.stringify({
+                        Owner: 'S-1-5-32-544',
+                        Sids: ['S-1-5-11'],
+                        Rules: [
+                            {
+                                Sid: 'S-1-5-11',
+                                Allow: true,
+                                Rights: 0x4,
+                                InheritOnly: false,
+                            },
+                        ],
+                    });
+                },
+            };
+            await assert.rejects(
+                secureFolder(join(parent, 'GroceryPOS'), ctx),
+                /can be changed by Authenticated Users \(S-1-5-11\)/,
+            );
+            assert.deepEqual(made, []);
+            assert.ok(calls.every((c) => c.includes('Get-Acl')));
+            assert.ok(calls.every((c) => !c.includes('SetAccessControl')));
+        }
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});
+
+test('a parent swapped for a junction while the folder is created is refused before anything is written (#726)', async () => {
+    const { secureFreshRoot } = await import('./restore.mjs');
+    const { symlink, rename } = await import('node:fs/promises');
+    const dir = await mkdtemp(join(tmpdir(), 'gpos-parent-swap-'));
+    try {
+        for (const existed of [true, false]) {
+            const parent = join(dir, `case-${existed}`, 'Valorthon');
+            await mkdir(existed ? parent : join(parent, '..'), {
+                recursive: true,
+            });
+            const loot = join(dir, `loot-${existed}`);
+            await mkdir(loot);
+            const paths = layout(join(parent, 'GroceryPOS'));
+            const calls = [];
+            await assert.rejects(
+                secureFreshRoot(paths, {
+                    platform: 'win32',
+                    mkdir: async (path, options) => {
+                        // A handle opened earlier turns the still empty
+                        // parent into a junction at the last moment.
+                        if (path === paths.root) {
+                            await rename(parent, `${parent}-was`);
+                            await symlink(loot, parent, 'junction');
+                        }
+                        return mkdir(path, options);
+                    },
+                    exec: (file, args) => {
+                        calls.push([file, ...args].join(' '));
+                        return args.at(-1).includes('Get-ChildItem')
+                            ? '{"Children":[]}'
+                            : JSON.stringify({
+                                  Owner: 'S-1-5-32-544',
+                                  Sids: [],
+                                  Rules: [],
+                              });
+                    },
+                }),
+                /Valorthon is a link or junction/,
+            );
+            // Only the empty folder: no secrets folder, no permissions set.
+            assert.deepEqual(await readdir(loot), ['GroceryPOS']);
+            assert.deepEqual(await readdir(join(loot, 'GroceryPOS')), []);
+            assert.ok(
+                !calls.some((c) => c.startsWith(`icacls ${paths.root} `)),
+            );
+        }
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});
+
+test('a permission check that fails, times out or answers oddly refuses the restore and says what to do (#726)', async () => {
+    const { secureParent } = await import('./acl.mjs');
+    const dir = await mkdtemp(join(tmpdir(), 'gpos-probe-'));
+    const parent = join(dir, 'Valorthon');
+    const facts = JSON.stringify({
+        Owner: 'S-1-5-32-544',
+        Sids: ['S-1-5-32-545'],
+    });
+    const failing = (code) => () => {
+        throw Object.assign(new Error('Command failed: secret'), { code });
+    };
+    try {
+        await mkdir(parent);
+        for (const [when, answer, reason] of [
+            ['Get-ChildItem', failing('ETIMEDOUT'), 'read \\(ETIMEDOUT'],
+            ['Get-ChildItem', () => '', 'read \\(SyntaxError'],
+            ['Get-ChildItem', () => '{}', 'read \\(unexpected answer'],
+            [
+                'Get-ChildItem',
+                () => '{"Children":{"Name":"eA==","Owner":"S-1-5-18"}}',
+                'read \\(unexpected answer',
+            ],
+            ['$rules', () => '{"Owner":null}', 'read \\(unexpected answer'],
+            ['SetAccessControl', failing(undefined), 'changed \\(Error'],
+        ]) {
+            await assert.rejects(
+                secureParent(parent, {
+                    platform: 'win32',
+                    exec: (file, args) => {
+                        const command = args.at(-1);
+                        if (command.includes(when)) return answer();
+                        return command.includes('Get-ChildItem')
+                            ? '{"Children":[]}'
+                            : facts;
+                    },
+                }),
+                (error) => {
+                    assert.equal(error.name, 'RefusedError');
+                    assert.match(
+                        error.message,
+                        new RegExp(`Valorthon could not be ${reason}`),
+                    );
+                    assert.match(error.message, /run the same command again/);
+                    assert.doesNotMatch(error.message, /secret/);
+                    return true;
+                },
+            );
+        }
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});
+
 test('the installer creates or tightens the parent, and only warns about the rest (#726)', async () => {
     const { secureParentOrWarn, parentAclStep } = await import('./acl.mjs');
     const { symlink } = await import('node:fs/promises');
@@ -1140,7 +1297,8 @@ test('the installer creates or tightens the parent, and only warns about the res
         children = [],
         fail,
     } = {}) => {
-        const parent = join(dir, `case-${n++}`);
+        const parent = join(dir, `case-${n++}`, 'Valorthon');
+        await mkdir(join(parent, '..'));
         await prepare(parent);
         const calls = [];
         const exec = (file, args) => {
@@ -1149,7 +1307,7 @@ test('the installer creates or tightens the parent, and only warns about the res
             if (fail?.(call)) throw new Error(`Command failed: ${call}`);
             if (call.includes('SetAccessControl')) rules = [];
             if (call.includes('Get-ChildItem'))
-                return JSON.stringify({ Children: children });
+                return JSON.stringify({ Children: children.map(encoded) });
             return JSON.stringify({ Owner: owner, Sids: [], Rules: rules });
         };
         const warnings = await secureParentOrWarn(parent, {
@@ -1213,7 +1371,30 @@ test('the installer creates or tightens the parent, and only warns about the res
             fail: (call) => call.includes('SetAccessControl'),
         });
         assert.equal(failing.warnings.length, 1);
-        assert.match(failing.warnings[0], /could not be secured \(Error\)/);
+        assert.match(
+            failing.warnings[0],
+            /was not secured: .* could not be changed \(Error\)/,
+        );
+        // Never "left as it is" once the permissions were replaced.
+        let replaced = false;
+        const late = await run({
+            fail: (call) => {
+                if (call.includes('SetAccessControl')) {
+                    replaced = true;
+                    return false;
+                }
+                return replaced && call.includes('Get-ChildItem');
+            },
+        });
+        assert.match(
+            late.warnings[0],
+            /were replaced, but not everything could be checked/,
+        );
+        for (const { warnings } of [planted, link, failing, late])
+            for (const w of warnings) {
+                assert.doesNotMatch(w, /left as it is/);
+                assert.match(w, /Delete nothing; ask your vendor\.$/);
+            }
     } finally {
         await rm(dir, { recursive: true, force: true });
     }

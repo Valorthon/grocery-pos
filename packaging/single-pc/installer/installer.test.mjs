@@ -15,9 +15,10 @@ import {
     readdir,
     rm,
     stat,
+    symlink,
     writeFile,
 } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -765,10 +766,10 @@ function recordingContext(dir, { failProvisionOnce = false } = {}) {
             }
             return { code: 0 };
         },
-        parentWarnings: [],
-        async secureParent(parent) {
-            log.push(['secure-parent', parent]);
-            return ctx.parentWarnings;
+        // Which system's folder checks run (#726); fakeAcls() for Windows.
+        folders: { platform: 'linux' },
+        async hasUsers() {
+            return adminCreated;
         },
         async provision(options) {
             log.push(['provision', options.dataRoot]);
@@ -848,11 +849,6 @@ test('install, repair, uninstall and reinstall keep data, secrets and the releas
     ]);
     const flat = ctx.log.map((e) => e.join(' '));
     const at = (pattern) => flat.findIndex((line) => pattern.test(line));
-    // ProgramData\Valorthon is secured before anything is created in it (#726).
-    assert.equal(
-        flat[at(/^provision /) - 1],
-        `secure-parent ${join(where.dataRoot, '..')}`,
-    );
     assert.ok(
         at(/^icacls\.exe .*NT SERVICE/) > at(/ install$/),
         'ACLs after registration',
@@ -906,12 +902,7 @@ test('install, repair, uninstall and reinstall keep data, secrets and the releas
     // An older release's owner guide shortcut is deleted by repair (#614);
     // upgrade's switch runs the same repair.
     await writeFile(where.obsoleteShortcuts[0], 'lnk');
-    // A parent it can't secure is named and never fails the repair (#726).
-    ctx.parentWarnings = ['the parent was left as it is'];
-    const repaired = await runInstaller({ mode: 'repair', ...pinned }, ctx);
-    assert.ok(repaired.warnings.includes('the parent was left as it is'));
-    assert.ok(ctx.log.some((e) => e[0] === 'secure-parent'));
-    ctx.parentWarnings = [];
+    await runInstaller({ mode: 'repair', ...pinned }, ctx);
     assert.equal(existsSync(where.obsoleteShortcuts[0]), false);
     assert.deepEqual(
         ctx.log.filter((e) => e[0] === 'stop').map((e) => e[1]),
@@ -995,6 +986,266 @@ test('install, repair, uninstall and reinstall keep data, secrets and the releas
         deleted: true,
     });
     await rm(dir, { recursive: true });
+});
+
+/** Windows' answers for acl.mjs (#726): every folder is owned by the
+ *  Administrators and closed, but for `owners`, `open` and `unreadable`. */
+function fakeAcls({
+    owners = {},
+    open = [],
+    unreadable = [],
+    grants = {},
+} = {}) {
+    const calls = [];
+    const state = { owners, open: new Set(open), calls };
+    const owner = (path) => state.owners[path] ?? 'S-1-5-32-544';
+    return {
+        ...state,
+        platform: 'win32',
+        exec(file, args) {
+            calls.push([file, ...args].join(' '));
+            if (file === 'icacls') {
+                if (args[1] === '/setowner') delete state.owners[args[0]];
+                return '';
+            }
+            const command = args.at(-1);
+            const [, path] =
+                /(?:-LiteralPath |SetAccessControl\()'([^']*)'/.exec(command);
+            if (unreadable.includes(path)) throw new Error('denied');
+            if (command.includes('SetAccessControl')) {
+                state.open.delete(path);
+                return '';
+            }
+            if (command.includes('Get-ChildItem'))
+                return JSON.stringify({
+                    Children: readdirSync(path).map((name) => ({
+                        Name: Buffer.from(name).toString('base64'),
+                        Link: lstatSync(join(path, name)).isSymbolicLink(),
+                        Owner: owner(join(path, name)),
+                    })),
+                });
+            const rules = state.open.has(path)
+                ? [
+                      {
+                          Sid: 'S-1-5-32-545',
+                          Allow: true,
+                          Rights: 0x116,
+                          InheritOnly: false,
+                      },
+                  ]
+                : [];
+            return JSON.stringify({
+                Owner: owner(path),
+                Sids: ['S-1-5-18', 'S-1-5-32-544', ...(grants[path] ?? [])],
+                Rules: rules,
+            });
+        },
+    };
+}
+
+const USER = 'S-1-5-21-1-2-3-1001';
+
+test('a new installation refuses folders a standard user prepared, changing nothing (#726)', async () => {
+    const dir = await scratch();
+    try {
+        const pinned = await pin(await makeBundle(dir));
+        const install = { mode: 'install', ...pinned, adminUsername: 'owner' };
+        const where = recordingContext(dir).locations;
+        const vendor = join(where.dataRoot, '..');
+        const pd = join(vendor, '..');
+        const plain = (path) => mkdir(path, { recursive: true });
+        for (const [path, prepare, acl, message] of [
+            ...[vendor, where.dataRoot, where.handoverDir].flatMap((path) => [
+                [
+                    path,
+                    plain,
+                    { owners: { [path]: USER } },
+                    /owned by S-1-5-21/,
+                ],
+                [path, plain, { unreadable: [path] }, /could not be read/],
+                [
+                    path,
+                    async () => {
+                        await mkdir(join(path, '..'), { recursive: true });
+                        await mkdir(join(dir, 'loot'), { recursive: true });
+                        await symlink(join(dir, 'loot'), path, 'junction');
+                    },
+                    {},
+                    /is a link or junction/,
+                ],
+            ]),
+            // The store's data, moved by an administrator with their own
+            // account: never told to delete it.
+            [
+                where.dataRoot,
+                async (path) => {
+                    await mkdir(join(path, 'state'), { recursive: true });
+                    await writeFile(layout(path).install, '{}');
+                },
+                { owners: { [where.dataRoot]: USER } },
+                /may hold store data .* Delete nothing; ask your vendor/,
+            ],
+        ]) {
+            await prepare(path);
+            const ctx = recordingContext(dir);
+            ctx.folders = fakeAcls(acl);
+            const before = await readdir(pd, { recursive: true });
+            await assert.rejects(runInstaller(install, ctx), (error) => {
+                assert.equal(error.name, 'RefusedError');
+                assert.match(error.message, message);
+                assert.ok(error.message.includes(path));
+                assert.match(error.message, /Delete nothing; ask your vendor/);
+                assert.doesNotMatch(error.message, /delete it/);
+                return true;
+            });
+            assert.deepEqual(await readdir(pd, { recursive: true }), before);
+            assert.ok(ctx.folders.calls.every((c) => c.includes('Get-Acl')));
+            assert.deepEqual(ctx.log, []);
+            assert.ok(!existsSync(where.programDir));
+            await rm(pd, { recursive: true, force: true });
+        }
+
+        // Prepared between the first check and the tightening: refused
+        // before provisioning or placing the release.
+        await mkdir(vendor, { recursive: true });
+        const late = recordingContext(dir);
+        late.folders = fakeAcls({ open: [vendor] });
+        const { exec } = late.folders;
+        late.folders.exec = (file, args) => {
+            if (args.at(-1).includes('SetAccessControl')) {
+                mkdirSync(where.handoverDir);
+                late.folders.owners[where.handoverDir] = USER;
+            }
+            return exec(file, args);
+        };
+        await assert.rejects(
+            runInstaller(install, late),
+            /GroceryPOS-Handover already exists and is owned by S-1-5-21/,
+        );
+        assert.ok(!late.log.some((e) => e[0] === 'provision'));
+        assert.ok(!existsSync(where.releasesDir));
+        assert.ok(!existsSync(where.dataRoot));
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});
+
+test('Windows folder checks: a clean install, a reinstall over kept data, and repair only warning (#726)', async () => {
+    const dir = await scratch();
+    try {
+        const pinned = await pin(await makeBundle(dir));
+        const ctx = recordingContext(dir);
+        const where = ctx.locations;
+        const vendor = join(where.dataRoot, '..');
+        // An earlier installation's folder: open to Users.
+        await mkdir(vendor, { recursive: true });
+        ctx.folders = fakeAcls({ open: [vendor] });
+        await runInstaller(
+            { mode: 'install', ...pinned, adminUsername: 'owner' },
+            ctx,
+        );
+        assert.ok(!ctx.folders.open.has(vendor));
+        for (const path of [where.dataRoot, where.handoverDir])
+            assert.ok(
+                ctx.folders.calls.includes(
+                    `icacls ${path} /setowner *S-1-5-32-544`,
+                ),
+            );
+        await runInstaller({ mode: 'uninstall' }, ctx);
+        // Reinstall over the kept data, left open as older releases did.
+        ctx.folders = fakeAcls({ open: [vendor] });
+        const again = await runInstaller({ mode: 'install', ...pinned }, ctx);
+        assert.deepEqual(again.warnings, []);
+
+        // Repair: the parent, the data root and the handover folder belong
+        // to somebody else. All warnings, as the first admin exists; the
+        // password file is neither read nor written.
+        ctx.folders = fakeAcls({
+            owners: {
+                [vendor]: USER,
+                [where.dataRoot]: USER,
+                [where.handoverDir]: USER,
+            },
+        });
+        ctx.log.length = 0;
+        const repaired = await runInstaller({ mode: 'repair', ...pinned }, ctx);
+        assert.ok(
+            repaired.warnings.some((w) =>
+                /Valorthon already exists and is owned by .* were not changed/.test(
+                    w,
+                ),
+            ),
+        );
+        assert.ok(!ctx.log.some((e) => e.join().includes('initial-admin')));
+        ctx.folders = fakeAcls({ owners: { [where.dataRoot]: USER } });
+        const named = await runInstaller({ mode: 'repair', ...pinned }, ctx);
+        assert.match(named.warnings.join(), /GroceryPOS already exists/);
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});
+
+test('the first password is never written to or read from an unsafe handover folder (#726)', async () => {
+    const dir = await scratch();
+    try {
+        const pinned = await pin(await makeBundle(dir));
+        const probe = recordingContext(dir).locations;
+        const password = join(probe.handoverDir, HANDOVER_FILE);
+        for (const [acl, message] of [
+            [{ owners: { [probe.handoverDir]: USER } }, /owned by S-1-5-21/],
+            // An older grant that icacls /grant:r does not remove.
+            [
+                { grants: { [probe.handoverDir]: ['S-1-1-0'] } },
+                /not admin-only \(grants S-1-1-0\)/,
+            ],
+            // A planted, well-formed password file.
+            [{ owners: { [password]: USER } }, /owned by S-1-5-21/],
+            [
+                { grants: { [password]: [USER] } },
+                /not admin-only \(grants S-1-5-21/,
+            ],
+        ]) {
+            const ctx = recordingContext(dir, { failProvisionOnce: true });
+            await assert.rejects(
+                runInstaller(
+                    { mode: 'install', ...pinned, adminUsername: 'owner' },
+                    ctx,
+                ),
+                /power cut/,
+            );
+            await ctx.provision({ dataRoot: probe.dataRoot });
+            await mkdir(probe.handoverDir);
+            await writeFile(password, 'chosen-by-somebody-else\n');
+            ctx.folders = fakeAcls(acl);
+            ctx.log.length = 0;
+            // Interrupted before the first admin: fails, resumable.
+            await assert.rejects(
+                runInstaller(
+                    { mode: 'repair', ...pinned, adminUsername: 'owner' },
+                    ctx,
+                ),
+                (error) => {
+                    assert.notEqual(error.name, 'RefusedError');
+                    assert.match(
+                        error.message,
+                        /first administrator was not created/,
+                    );
+                    assert.match(error.message, message);
+                    assert.match(error.message, /ask your vendor/);
+                    return true;
+                },
+            );
+            assert.ok(!ctx.log.some((e) => e.join().includes('initial-admin')));
+            assert.equal(
+                await readFile(password, 'utf8'),
+                'chosen-by-somebody-else\n',
+            );
+            await rm(join(probe.dataRoot, '..'), { recursive: true });
+            await rm(probe.programDir, { recursive: true });
+        }
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
 });
 
 test('a modified bundle and a foreign data folder are refused before any change', async () => {

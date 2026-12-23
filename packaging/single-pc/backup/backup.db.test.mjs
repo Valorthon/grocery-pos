@@ -26,7 +26,7 @@ import { request } from 'node:http';
 import { connect } from 'node:net';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join, parse } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, describe, test } from 'node:test';
 import {
@@ -37,9 +37,11 @@ import {
 import { boundedWait } from '../proof/policy.mjs';
 import { rmBusy } from '../runtime/retry.mjs';
 import {
+    ADMIN_SIDS,
     aclProblems,
     aclQuery,
     realExec,
+    secureFolder,
     secureFolderSteps,
     secureParentOrWarn,
 } from './acl.mjs';
@@ -1465,9 +1467,95 @@ describe(
                     }
                 });
 
+                test('an elevated administrator’s folders belong to SYSTEM or Administrators without setting an owner', async (t) => {
+                    // What the owner rule rests on: the folders as the
+                    // installer, provisioning and JoinTerminal.ps1 make them.
+                    const base = join(dir, 'owners');
+                    const byNode = join(base, 'node');
+                    await mkdir(byNode, { recursive: true });
+                    const byPowerShell = join(base, 'powershell');
+                    realExec('powershell.exe', [
+                        '-NoProfile',
+                        '-NonInteractive',
+                        '-Command',
+                        `New-Item -ItemType Directory -Force -Path '${byPowerShell}' | Out-Null`,
+                    ]);
+                    const file = join(byNode, 'file');
+                    await writeFile(file, '');
+                    const found = [
+                        base,
+                        byNode,
+                        byPowerShell,
+                        file,
+                        paths.root,
+                    ].map((path) => [path, aclOf(path).Owner]);
+                    for (const [path, owner] of found)
+                        t.diagnostic(`owner of ${basename(path)}: ${owner}`);
+                    for (const [path, owner] of found)
+                        assert.ok(
+                            ADMIN_SIDS.includes(owner),
+                            `${path}: ${owner}`,
+                        );
+                });
+
+                test('a planted child is seen whatever its name', async () => {
+                    for (const name of [
+                        'x\uff02,\uff02Owner\uff02\uff1a\uff02S-1-5-18\uff02',
+                        'it\u2019s \u201cx\u201d',
+                        '\u30ec\u30b8',
+                    ]) {
+                        const { parent, target } = await programData();
+                        const child = join(parent, name);
+                        await mkdir(child);
+                        icacls(child, '/setowner', `*${USERS}`);
+                        const was = aclOf(parent);
+                        await assert.rejects(secureFolder(target.root), (e) => {
+                            assert.equal(e.name, 'RefusedError');
+                            assert.ok(
+                                e.message.includes(`${child} already exists`),
+                                e.message,
+                            );
+                            return true;
+                        });
+                        assert.deepEqual(aclOf(parent), was);
+                        // And as part of the path itself.
+                        assert.equal(aclOf(child).Owner, USERS);
+                    }
+                });
+
+                test('another data root’s parent, a whole drive included, keeps its permissions', async () => {
+                    const { parent } = await programData();
+                    const shared = join(dirname(parent), 'Shared');
+                    await rename(parent, shared);
+                    const root = parse(dir).root;
+                    // Reads only, whatever the code under test does.
+                    const exec = (file, args) => {
+                        assert.match(args.at(-1), /Get-Acl/);
+                        return realExec(file, args);
+                    };
+                    for (const folder of [shared, root]) {
+                        const was = aclOf(folder);
+                        await assert.rejects(
+                            secureFolder(join(folder, 'GroceryPOS-none'), {
+                                exec,
+                                mkdir: async (path, options) => {
+                                    if (path === folder)
+                                        throw Object.assign(new Error(), {
+                                            code: 'EEXIST',
+                                        });
+                                    return mkdir(path, options);
+                                },
+                            }),
+                            /can be changed by|is owned by/,
+                        );
+                        assert.deepEqual(aclOf(folder), was);
+                        assert.ok(!existsSync(join(folder, 'GroceryPOS-none')));
+                    }
+                });
+
                 test('a new installation creates the parent secured', async () => {
-                    const base = dirname((await programData()).parent);
-                    const parent = join(base, 'New');
+                    const { parent } = await programData();
+                    await rm(parent, { recursive: true });
                     assert.deepEqual(await secureParentOrWarn(parent), []);
                     const made = aclOf(parent);
                     assert.equal(made.Owner, 'S-1-5-32-544');

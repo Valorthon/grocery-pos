@@ -365,14 +365,22 @@ drive"); on a second clean PC follow
 `release\mongodb\bin\mongorestore.exe`, and separately add an extra file
 under `release\api\`; run `-Mode restore` from each copy. Also try
 `-Mode restore` without `-Confirm` and with a relative `-From`. Hostile
-folders, one at a time, each removed by an administrator afterwards:
+folders, one at a time, each removed by an administrator afterwards. They
+delete what is in `C:\ProgramData\Valorthon`, so only on a test PC with
+nothing worth keeping there. Before each of (a), (b) and (d), as an
+administrator, create `C:\ProgramData\Valorthon` if it does not exist and give
+it back the rights older releases left (`icacls C:\ProgramData\Valorthon
+/reset`): `restore-verify` and an earlier attempt secure it, and a standard
+user can then create nothing in it. Before (c), delete
+`C:\ProgramData\Valorthon` itself.
 (a) as a **standard user**, create an empty
 `C:\ProgramData\Valorthon\GroceryPOS`; (b) as an administrator, create it
 and grant `Everyone` full control (`icacls <path> /grant *S-1-1-0:(OI)(CI)F`);
-(c) as a standard user, create `C:\ProgramData\Valorthon` itself (on a PC
-where it does not exist yet); (d) as an administrator, make
+(c) as a standard user, create `C:\ProgramData\Valorthon` itself; (d) as an administrator, make
 `C:\ProgramData\Valorthon\GroceryPOS` a junction to another folder
-(`mklink /J`). Then, for a PC that had Grocery POS before: as an
+(`mklink /J`). Repeat (a), (c) and (d) with `-Mode install` instead of
+`-Mode restore`, and (a) once more with `GroceryPOS-Handover` as the folder.
+Then, for a PC that had Grocery POS before: as an
 administrator, delete everything in `C:\ProgramData\Valorthon` but keep the
 folder, and give it back the rights older releases left
 (`icacls C:\ProgramData\Valorthon /reset`); do the real `restore-verify` and
@@ -393,7 +401,10 @@ match the bundle manifest" / "unlisted file") with nothing changed; missing
 `-Confirm` and a relative `-From` are refused; hostile folders are refused
 before any secret is copied: (a) "already exists and is owned by S-1-5-21-…",
 (b) "is not admin-only (grants S-1-1-0)", (c) "C:\ProgramData\Valorthon is
-already exists and is owned by …", (d) "is a link or junction"; the real
+already exists and is owned by …", (d) "is a link or junction"; `-Mode install` refuses each with
+"Grocery POS cannot be installed here", the same reason and "Delete nothing;
+ask your vendor", and creates no `releases` folder under Program Files; the
+real
 restore is not refused over the folder left behind, and
 `icacls C:\ProgramData\Valorthon` then shows only SYSTEM and Administrators
 `(F)` and Users `(RX)`, none with `(I)`; the real restore needs
@@ -410,11 +421,27 @@ verified); build N+1; follow [../operations/MAINTENANCE.md](../operations/MAINTE
 "Upgrade" and time it. Repeat on a second populated copy, cutting power
 during `migrate` (or `Stop-Process` the node upgrade process), then follow
 RECOVERY.md "After an interrupted or failed upgrade". Harness after each.
+Record who owns the folders after the real install of release N, before
+anything else, and again after the upgrade (and after a `-Mode repair`), as an
+administrator:
+
+```powershell
+$v = 'C:\ProgramData\Valorthon'
+@($v) + (Get-ChildItem -LiteralPath $v -Force).FullName | ForEach-Object { "$_  $((Get-Acl -LiteralPath $_).Owner)" }
+icacls $v
+```
 
 Expected: data kept; journal `complete`; harness `upgrade-window` pass (≤ 30
 min); the interrupted run resumes or rolls back as documented. If the upgrade
 prints "Rejoin every terminal" (it replaced the local certificate), every
-terminal needs a new package (D2).
+terminal needs a new package (D2). Every owner is `BUILTIN\Administrators` or
+`NT AUTHORITY\SYSTEM`, both times: a restore and a new install refuse any
+other owner, so another one is a failure to report, not to fix by hand. After
+the upgrade or repair, `icacls` lists only SYSTEM and Administrators `(F)` and
+Users `(RX)`, none with `(I)`.
+
+Owners after the install of N: `____`; after the upgrade: `____`; after the
+repair: `____`.
 
 Evidence: `-Mode upgrade-status` output `____`, harness `____`, total
 minutes `____`. Result (PASS/FAIL): `____`
