@@ -184,7 +184,7 @@ control (`icacls /inheritance:r`). #362 then grants, per service identity:
 
 Portable: `pnpm test:single-pc-proof` (layout/CLI/refusal tests).
 
-Real MongoDB (Linux; CI's `db` job extracts `mongod` from `mongo:7.0.48`,
+Real MongoDB (Linux; CI's `db` job extracts `mongod` from `mongo:7.0.50`,
 the version pinned in `components.json`, kept in step by a test):
 
 ```bash

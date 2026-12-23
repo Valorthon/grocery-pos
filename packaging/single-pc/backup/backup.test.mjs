@@ -81,21 +81,22 @@ test('free space needs the estimate plus a margin and the reserve', () => {
 });
 
 test('compatibility: same MongoDB major.minor, app no newer than the target', () => {
+    // A backup made by the 7.0.48 releases restores on 7.0.50 (#717).
     const m = { schema: 1, versions: { mongodb: '7.0.48', app: '1.2.0' } };
     assert.deepEqual(compatibility(m, { mongodb: '7.0.50', app: '1.2.0' }), []);
-    assert.deepEqual(compatibility(m, { mongodb: '7.0.48', app: '1.3.0' }), []);
+    assert.deepEqual(compatibility(m, { mongodb: '7.0.50', app: '1.3.0' }), []);
     assert.match(
         compatibility(m, { mongodb: '8.0.1', app: '1.2.0' })[0],
         /MongoDB 7\.0\.48/,
     );
     assert.match(
-        compatibility(m, { mongodb: '7.0.48', app: '1.1.9' })[0],
+        compatibility(m, { mongodb: '7.0.50', app: '1.1.9' })[0],
         /newer/,
     );
     assert.match(
         compatibility(
             { ...m, schema: 2 },
-            { mongodb: '7.0.48', app: '1.2.0' },
+            { mongodb: '7.0.50', app: '1.2.0' },
         )[0],
         /format/,
     );

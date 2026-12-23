@@ -206,7 +206,7 @@ jobs:
             # backups (#363): mongodump/mongorestore beside mongod.
             - name: Extract mongod and the database tools for the single-PC tests
               run: |
-                  id=$(docker create mongo:7.0.48)
+                  id=$(docker create mongo:7.0.50)
                   docker cp "$id:/usr/bin/mongod" "$RUNNER_TEMP/mongod"
                   docker cp "$id:/usr/bin/mongodump" "$RUNNER_TEMP/mongodump"
                   docker cp "$id:/usr/bin/mongorestore" "$RUNNER_TEMP/mongorestore"

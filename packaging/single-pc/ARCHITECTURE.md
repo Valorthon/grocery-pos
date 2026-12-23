@@ -47,14 +47,14 @@ browser distribution and profile lifecycle without a required product feature.
 [Docker prerequisites](https://docs.docker.com/desktop/setup/install/windows-install/).
 
 Exact proof/runtime pins, upstream locations and archive checksums are in
-[components.json](components.json): Node 22.23.5, MongoDB 7.0.48, argon2 0.44.0,
+[components.json](components.json): Node 22.24.0, MongoDB 7.0.50, argon2 0.44.0,
 Caddy 2.11.9 and WinSW 2.12.0 NET461. Node/Mongo hashes were read from official
-release metadata on 2026-11-14. The proof verifies them before extraction and
+release metadata on 2026-12-23. The proof verifies them before extraction and
 compares its executing Node binary with the verified archive. #362 pinned the
 Caddy archive (matched to upstream SHA-512) and WinSW (no upstream checksum;
 hash recorded from the release asset) and bundles their notices; these
 pins do not mean those executables have passed Windows execution tests.
-[Node checksums](https://nodejs.org/dist/v22.23.5/SHASUMS256.txt),
+[Node checksums](https://nodejs.org/dist/v22.24.0/SHASUMS256.txt),
 [Mongo release metadata](https://downloads.mongodb.org/current.json),
 [Caddy release](https://github.com/caddyserver/caddy/releases/tag/v2.11.9),
 [WinSW release](https://github.com/winsw/winsw/releases/tag/v2.12.0).
