@@ -19,6 +19,7 @@ import { useOfflineStore } from '@/stores/offline';
 import { useShiftStore } from '@/stores/shift';
 import { type StoredAttempt, useCartStore } from '@/stores/cart';
 import { stubMatchMedia } from '@/testing/match-media';
+import { stubVisualViewport } from '@/testing/visual-viewport';
 import { anyModalOpen } from '@/components/ui/modal-stack';
 import { REGISTER_TOAST_IDLE, useUIStore } from '@/stores/ui';
 import {
@@ -3044,6 +3045,41 @@ describe('Sell below lg: sticky footer and tender sheet (#26)', () => {
         const c = el.className;
         return /\b(min-)?h-11\b/.test(c) && /\b(min-)?w-11\b/.test(c);
     }
+
+    it('keeps the sheet above an on-screen keyboard (#721)', async () => {
+        const viewport = stubVisualViewport(673);
+        try {
+            withTicket();
+            mount();
+            // The register itself follows no keyboard, only the open sheet.
+            expect(viewport.listeners()).toBe(0);
+            openButton().click();
+            await flush();
+            expect(viewport.listeners()).toBe(2);
+            expect(tenderRoot().className).toContain('justify-end');
+
+            viewport.set({ height: 335, offsetTop: 20 });
+            await flush();
+            expect(tenderRoot().style.gridTemplateRows).toBe('20px 335px');
+            expect(panel().className).toMatch(/\brow-start-2 self-end\b/);
+
+            viewport.set({ height: 673, offsetTop: 0 });
+            await flush();
+            expect(tenderRoot().style.gridTemplateRows).toBe('');
+            expect(tenderRoot().className).toContain('justify-end');
+
+            viewport.set({ height: 335 });
+            document
+                .querySelector<HTMLElement>('[data-testid="close-tender"]')!
+                .click();
+            await flush();
+            expect(sheetOpen()).toBe(false);
+            expect(tenderRoot().style.gridTemplateRows).toBe('');
+            expect(viewport.listeners()).toBe(0);
+        } finally {
+            viewport.restore();
+        }
+    });
 
     it('Alt+V over the sheet closes it, then asks to void (#556)', async () => {
         withTicket();

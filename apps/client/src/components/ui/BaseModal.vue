@@ -11,7 +11,13 @@
             <div
                 v-if="modelValue"
                 ref="backdrop"
-                class="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-ink/40 backdrop-blur-sm"
+                :class="[
+                    'fixed inset-0 z-50 bg-ink/40 backdrop-blur-sm',
+                    area
+                        ? 'grid grid-cols-1 content-start justify-items-center px-3 sm:px-4'
+                        : 'flex items-center justify-center p-3 sm:p-4',
+                ]"
+                :style="area ? visibleAreaRows(area) : undefined"
                 @mousedown.self="dismiss"
             >
                 <Transition
@@ -36,8 +42,13 @@
                         "
                         tabindex="-1"
                         :class="[
-                            'bg-surface rounded-card w-full shadow-overlay border border-line flex flex-col overflow-hidden focus:outline-none',
-                            scrollable
+                            'bg-surface rounded-card w-full shadow-overlay border border-line flex flex-col focus:outline-none',
+                            // Over a keyboard (#721): inside the visible
+                            // part, 8px clear of its edges.
+                            area
+                                ? 'row-start-2 self-center max-h-[calc(100%-1rem)] overflow-y-auto overscroll-contain'
+                                : 'overflow-hidden',
+                            scrollable && !area
                                 ? 'max-h-[92vh] supports-[height:100dvh]:max-h-[92dvh]'
                                 : '',
                         ]"
@@ -90,10 +101,10 @@
                                 'p-4 sm:p-5',
                                 // min-h-0 lets the body shrink inside the capped
                                 // panel and scroll, keeping header and footer
-                                // in view (#217).
-                                scrollable
-                                    ? 'min-h-0 flex-1 overflow-y-auto'
-                                    : '',
+                                // in view (#217). Over a keyboard every
+                                // dialog does (#721); with very little room
+                                // the whole panel scrolls instead.
+                                bodyScroll,
                             ]"
                         >
                             <slot />
@@ -138,6 +149,7 @@
 
 <script setup lang="ts">
 import {
+    computed,
     nextTick,
     onBeforeUnmount,
     onMounted,
@@ -154,6 +166,11 @@ import {
     pushModal,
     removeModal,
 } from './modal-stack';
+import {
+    COMPACT_HEIGHT,
+    useVisibleArea,
+    visibleAreaRows,
+} from '@/composables/useVisibleArea';
 
 /**
  * A dialog over the page (issues #19, #22): `role="dialog"`, labelled by
@@ -169,6 +186,9 @@ import {
  *   (see ./modal-stack.ts for when that is gone).
  * - `closable: false` (busy, e.g. a save in flight) hides the close button
  *   and makes Escape and the backdrop do nothing.
+ * - While an on-screen keyboard covers the page, the dialog is placed in
+ *   the part still visible, its header and footer in view (#721). The
+ *   backdrop always covers the whole page.
  */
 const props = withDefaults(
     defineProps<{
@@ -208,6 +228,19 @@ const emit = defineEmits<{ (e: 'update:modelValue', value: boolean): void }>();
 const slots = useSlots();
 const backdrop = useTemplateRef<HTMLElement>('backdrop');
 const panel = useTemplateRef<HTMLElement>('panel');
+const area = useVisibleArea(
+    () => props.modelValue,
+    () => backdrop.value,
+    () => panel.value,
+);
+const bodyScroll = computed(() => {
+    if (!area.value) {
+        return props.scrollable ? 'min-h-0 flex-1 overflow-y-auto' : '';
+    }
+    return area.value.height < COMPACT_HEIGHT
+        ? ''
+        : 'min-h-20 flex-1 overflow-y-auto';
+});
 const titleId = useId();
 const subtitleId = useId();
 

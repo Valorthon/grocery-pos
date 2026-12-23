@@ -25,13 +25,17 @@
                 :maxlength="STRING_LIMITS.USERNAME"
                 :disabled="submitting"
             />
+            <!--
+                Not a password of this site: a browser neither fills a saved
+                login for one-time-code nor offers to save it (#721).
+            -->
             <BaseInput
                 id="override-manager-pin"
                 v-model="pin"
                 label="6-digit manager PIN"
                 type="password"
                 inputmode="numeric"
-                autocomplete="off"
+                autocomplete="one-time-code"
                 :maxlength="OVERRIDE_PIN_LENGTH"
                 :disabled="submitting"
             />

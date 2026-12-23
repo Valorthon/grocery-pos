@@ -63,6 +63,16 @@ describe('manager approval dialog (#34)', () => {
         expect(body.className).toContain('overflow-y-auto');
     });
 
+    it('marks the PIN as no login password, still masked (#721)', async () => {
+        await mount();
+        const pin = document.getElementById(
+            'override-manager-pin',
+        ) as HTMLInputElement;
+        expect(pin.autocomplete).toBe('one-time-code');
+        expect(pin.type).toBe('password');
+        expect(pin.inputMode || pin.getAttribute('inputmode')).toBe('numeric');
+    });
+
     it('describes admin-only discount authority without logging out the cashier', async () => {
         await mount();
         expect(document.body.textContent).toContain(

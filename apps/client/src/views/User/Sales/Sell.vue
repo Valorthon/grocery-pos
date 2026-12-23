@@ -196,9 +196,15 @@
                     isLarge
                         ? 'contents'
                         : tender.isSheet.value
-                          ? 'fixed inset-0 z-50 flex flex-col justify-end bg-black/40 backdrop-blur-sm'
+                          ? [
+                                'fixed inset-0 z-50 bg-black/40 backdrop-blur-sm',
+                                sheetArea
+                                    ? 'grid grid-cols-1 content-start'
+                                    : 'flex flex-col justify-end',
+                            ]
                           : 'hidden'
                 "
+                :style="sheetArea ? visibleAreaRows(sheetArea) : undefined"
                 @mousedown.self="tender.hide()"
             >
                 <div
@@ -209,7 +215,12 @@
                     :aria-modal="isLarge ? undefined : 'true'"
                     :aria-label="isLarge ? undefined : 'Tender'"
                     :tabindex="isLarge ? undefined : -1"
-                    class="w-full lg:w-[400px] bg-surface lg:border-l border-line flex flex-col justify-between shrink-0 shadow-xs z-30 max-h-[90dvh] overflow-y-auto rounded-t-2xl lg:max-h-none lg:overflow-visible lg:rounded-none focus:outline-none focus-within:ring-2 focus-within:ring-inset focus-within:ring-leaf-400"
+                    class="w-full lg:w-[400px] bg-surface lg:border-l border-line flex flex-col justify-between shrink-0 shadow-xs z-30 overflow-y-auto rounded-t-2xl lg:max-h-none lg:overflow-visible lg:rounded-none focus:outline-none focus-within:ring-2 focus-within:ring-inset focus-within:ring-leaf-400"
+                    :class="
+                        sheetArea
+                            ? 'row-start-2 self-end max-h-full overscroll-contain'
+                            : 'max-h-[90dvh]'
+                    "
                     @keydown="onTenderKeydown"
                 >
                     <RegisterTenderPanel
@@ -370,6 +381,7 @@ import {
 import { useStickyFocus } from '@/composables/useStickyFocus';
 import { useIsLarge } from '@/composables/useMediaQuery';
 import { useTenderSheet } from '@/composables/useTenderSheet';
+import { useVisibleArea, visibleAreaRows } from '@/composables/useVisibleArea';
 import { useElementBox } from '@/composables/useElementBox';
 import { useToastClearance } from '@/components/User/Sales/toast-clearance';
 import { useConfirm } from '@/composables/useConfirm';
@@ -392,10 +404,16 @@ const matchesList = useTemplateRef<{
 /** Side by side from lg up; below lg the tender panel is a sheet (#26). */
 const isLarge = useIsLarge();
 const tenderPanel = useTemplateRef<HTMLElement>('tenderPanel');
-const tender = useTenderSheet(
-    isLarge,
-    useTemplateRef<HTMLElement>('tenderRoot'),
-    tenderPanel,
+const tenderRoot = useTemplateRef<HTMLElement>('tenderRoot');
+const tender = useTenderSheet(isLarge, tenderRoot, tenderPanel);
+/** Over an on-screen keyboard the sheet sits just above it (#721). */
+const visibleSheetArea = useVisibleArea(
+    () => tender.isSheet.value,
+    () => tenderRoot.value,
+    () => tenderPanel.value,
+);
+const sheetArea = computed(() =>
+    tender.isSheet.value ? visibleSheetArea.value : null,
 );
 const tenderControls = useTemplateRef<{
     discountOptionsEl: HTMLElement | null;
