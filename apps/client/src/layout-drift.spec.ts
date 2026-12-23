@@ -449,3 +449,41 @@ describe('admin app bar logo touch size (#626)', () => {
         expect(logo).toContain('max-[340px]:hidden');
     });
 });
+
+describe('visible height drift (#720)', () => {
+    // 100vh is a phone's height without the browser's address bar, so a
+    // page that tall hides its bottom while the bar shows.
+    const TALL = /\b(?:min-|max-)?h-(?:screen|lvh)\b|\b100l?vh\b/;
+
+    it('uses the dynamic height (dvh), never h-screen or 100vh', () => {
+        expect(offending(TALL)).toEqual([]);
+    });
+
+    it('matches what it bans, and nothing else (the check itself)', () => {
+        for (const bad of [
+            'h-screen w-screen',
+            'min-h-screen',
+            'lg:max-h-screen',
+            'max-h-[calc(100vh-2rem)]',
+            'height: 100lvh;',
+        ]) {
+            expect(TALL.test(bad)).toBe(true);
+        }
+        for (const good of [
+            'h-dvh w-screen',
+            'min-h-dvh',
+            'max-h-[calc(100dvh-2rem)]',
+            'max-w-[calc(100vw-2rem)]',
+        ]) {
+            expect(TALL.test(good)).toBe(false);
+        }
+    });
+
+    it('sizes both app layouts to the visible page', () => {
+        for (const name of ['UserLayout', 'SellerLayout']) {
+            expect(sources[`/src/layouts/${name}.vue`]).toMatch(
+                /^<template>\s*<div\s+class="h-dvh w-screen overflow-hidden/,
+            );
+        }
+    });
+});

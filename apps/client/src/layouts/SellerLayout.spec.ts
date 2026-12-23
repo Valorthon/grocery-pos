@@ -865,7 +865,7 @@ describe('SellerLayout: one navigation on every seller page (#161)', () => {
             const main = document.querySelector('main')!;
             expect(main.classList.contains('relative')).toBe(true);
             expect(main.classList.contains('overflow-hidden')).toBe(true);
-            const root = document.querySelector('.h-screen')!;
+            const root = document.querySelector('.h-dvh')!;
             expect(root.classList.contains('overflow-hidden')).toBe(true);
             expect(
                 [...sidebar.querySelectorAll('nav a')].map((a) =>

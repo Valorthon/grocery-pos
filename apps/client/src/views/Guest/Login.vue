@@ -1,5 +1,5 @@
 <template>
-    <div class="min-h-screen grid grid-cols-1 md:grid-cols-2 bg-paper">
+    <div class="min-h-dvh grid grid-cols-1 md:grid-cols-2 bg-paper">
         <!--
             Left: market panel. A Fresh market gradient (tokens, scoped CSS)
             with CSS/SVG produce artwork; the optional self-hosted photo

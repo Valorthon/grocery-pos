@@ -1,5 +1,5 @@
 <template>
-    <div class="min-h-screen flex flex-col bg-paper text-slate-900 antialiased">
+    <div class="min-h-dvh flex flex-col bg-paper text-slate-900 antialiased">
         <GuestAppbar v-if="!route.meta.hideAppBar" />
         <main class="flex-1">
             <router-view />

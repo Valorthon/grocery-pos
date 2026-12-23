@@ -1279,6 +1279,17 @@ requestId}`. A 5xx never carries details or internals.
   whole line normally shows at 360x640 and 375x667, Undo bar included (not
   with e.g. a two-line name plus the stock warning), and the footer's
   Amount Due fits ₱9,999,999.99 at 320px.
+- Page heights use `dvh`, never `h-screen`/`100vh` (#720; layouts, toasts,
+  tender sheet; `layout-drift.spec.ts` checks all client source): on a phone
+  100vh is the height without the address bar, so the bottom was hidden.
+- On-screen keyboard (#721): it covers a phone's page without resizing it.
+  While open, every `BaseModal` and the tender sheet follow
+  `window.visualViewport` (`useVisibleArea`: height and `offsetTop`): the
+  panel sits in the visible part, body scrolling, header and footer in view,
+  the focused field scrolled back in; under 240px the whole panel scrolls.
+  A pinch-zoom changes nothing. The register page does not react, so never
+  `interactive-widget=resizes-content` (it hides the ticket's item name).
+  The manager PIN is `autocomplete="one-time-code"`: no saved login for it.
 - Crossing `lg` with the focus in the tender panel keeps it on the same
   control: shrinking opens the sheet, growing closes it without returning
   the focus to its opener.

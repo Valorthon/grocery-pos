@@ -1,6 +1,6 @@
 <template>
     <div
-        class="h-screen w-screen overflow-hidden flex flex-col bg-paper text-slate-900 antialiased"
+        class="h-dvh w-screen overflow-hidden flex flex-col bg-paper text-slate-900 antialiased"
     >
         <OfflineStatus />
         <div class="flex-1 flex flex-row min-h-0 w-full overflow-hidden">

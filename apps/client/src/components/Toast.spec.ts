@@ -441,7 +441,7 @@ describe('Register toast offsets (#714)', () => {
         const found: Record<string, { bottom?: number; cut?: number }> = {};
         for (const name of classes.split(/\s+/)) {
             const [, at = '', bottom, cut] =
-                /^(?:(\w+):)?(?:bottom-(\d+)|max-h-\[calc\(100vh-(\d+)rem\)\])$/.exec(
+                /^(?:(\w+):)?(?:bottom-(\d+)|max-h-\[calc\(100dvh-(\d+)rem\)\])$/.exec(
                     name,
                 ) ?? [];
             found[at] ??= {};
