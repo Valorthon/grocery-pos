@@ -1242,6 +1242,9 @@ requestId}`. A 5xx never carries details or internals.
   the sheet). They never cover the Undo bar or Tender & Charge, nor the
   scan box except behind an open sheet; they may cover the last ticket
   rows, and a tall stack the sheet's header.
+  The stack is `w-max` under its max widths (#714), else a box centred by
+  `left` gets only half the screen; a long word wraps inside the box, and
+  only the toasts take taps, never the room beside or between them.
 - Focus not obscured (#559): focusing a ticket line or quantity (F4,
   after an add, ↑/↓) scrolls it into view (`block: 'nearest'`). The
   ticket rows' wrapper (`overflow-x-auto`, the real vertical scroller;

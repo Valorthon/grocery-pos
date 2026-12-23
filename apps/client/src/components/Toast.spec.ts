@@ -327,7 +327,11 @@ describe('Toast placement (#85)', () => {
         ui.registerToast = { ...REGISTER_TOAST_IDLE, undoShown: true };
         await nextTick();
         expect(classes()).toEqual(
-            expect.arrayContaining(['bottom-44', 'lg:bottom-24']),
+            expect.arrayContaining([
+                'bottom-44',
+                'sm:bottom-48',
+                'lg:bottom-28',
+            ]),
         );
         expect(classes()).not.toContain('bottom-24');
         expect(classes()).not.toContain('lg:bottom-4');
@@ -360,6 +364,51 @@ describe('Toast placement (#85)', () => {
         expect(error.getAttribute('role')).toBe('alert');
         expect(success.textContent?.trim()).toBe('Saved');
         expect(stack().contains(error)).toBe(true);
+    });
+});
+
+describe('Toast width (#714)', () => {
+    // jsdom has no layout: these pin the classes the geometry rests on.
+    const stack = () =>
+        document.querySelector<HTMLElement>('[data-testid="toast-stack"]')!;
+    const classes = (el: HTMLElement) => el.className.split(/\s+/);
+
+    it.each([
+        ['top-right', {}],
+        ['bottom-center', {}],
+        ['register', {}],
+        ['register', { column: { center: 188, width: 375 } }],
+        ['register', { sheetOpen: true }],
+    ] as const)(
+        'takes its width from the text, capped, at %s %o',
+        async (placement, state) => {
+            const ui = useUIStore();
+            ui.toastPlacement = placement;
+            ui.registerToast = { ...REGISTER_TOAST_IDLE, ...state };
+            ui.queueMessage(Color.INFO, 'Saved');
+            await nextTick();
+            expect(classes(stack())).toEqual(
+                expect.arrayContaining([
+                    'w-max',
+                    'max-w-[calc(100vw-2rem)]',
+                    'sm:max-w-md',
+                ]),
+            );
+        },
+    );
+
+    it('lets a word longer than the box wrap inside it', async () => {
+        useUIStore().queueMessage(Color.INFO, 'X'.repeat(90));
+        await nextTick();
+        const text = toasts()[0].querySelector('span')!.parentElement!;
+        expect(classes(text)).toContain('wrap-anywhere');
+    });
+
+    it('takes taps on the toasts only, not on the room beside them', async () => {
+        useUIStore().queueMessage(Color.INFO, 'Saved');
+        await nextTick();
+        expect(classes(stack())).toContain('pointer-events-none');
+        expect(classes(toasts()[0])).toContain('pointer-events-auto');
     });
 });
 

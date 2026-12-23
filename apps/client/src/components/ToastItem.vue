@@ -3,7 +3,7 @@
         data-testid="toast"
         :data-color="toast.color"
         :class="[
-            'flex items-start gap-2.5 rounded-card px-4 py-3 shadow-raised border text-sm font-bold',
+            'pointer-events-auto flex items-start gap-2.5 rounded-card px-4 py-3 shadow-raised border text-sm font-bold',
             colorClass(toast.color),
         ]"
     >
@@ -13,7 +13,7 @@
             class="shrink-0 mt-px"
             aria-hidden="true"
         />
-        <div class="min-w-0 break-words">
+        <div class="min-w-0 wrap-anywhere">
             <span v-if="toast.lines.length === 1">{{ toast.lines[0] }}</span>
             <ul v-else class="list-disc pl-4 space-y-0.5">
                 <li v-for="(line, i) in toast.lines" :key="i">
