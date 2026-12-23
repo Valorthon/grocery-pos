@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { LAN_SERVICE, SERVICES, layout } from '../runtime/layout.mjs';
 import {
     ConfirmationNeededError,
@@ -21,7 +22,9 @@ import {
     rootFiles,
 } from './root-ca.mjs';
 
-const X509 = loadX509(new URL('../../../apps/api', import.meta.url).pathname);
+const X509 = loadX509(
+    fileURLToPath(new URL('../../../apps/api', import.meta.url)),
+);
 const DAY = 86400000;
 const dirs = [];
 after(async () => {

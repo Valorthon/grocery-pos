@@ -10,7 +10,7 @@ import {
     rm,
     writeFile,
 } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { devNull, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -54,7 +54,7 @@ function makeCert(ca) {
             'ec_paramgen_curve:P-256',
             '-nodes',
             '-keyout',
-            '/dev/null',
+            devNull,
             '-subj',
             '/CN=Caddy Local Authority',
             '-days',
@@ -71,7 +71,7 @@ let rootB;
 let tmp;
 before(async () => {
     const x509 = loadX509(
-        new URL('../../../apps/api', import.meta.url).pathname,
+        fileURLToPath(new URL('../../../apps/api', import.meta.url)),
     );
     rootA = Buffer.from((await generateRoot(x509)).cert);
     rootB = Buffer.from((await generateRoot(x509)).cert);

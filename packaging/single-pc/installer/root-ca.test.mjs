@@ -13,6 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { connect, createServer } from 'node:tls';
 import { layout } from '../runtime/layout.mjs';
 import {
@@ -29,7 +30,9 @@ import {
     replacedThumbprints,
 } from './root-ca.mjs';
 
-const X509 = loadX509(new URL('../../../apps/api', import.meta.url).pathname);
+const X509 = loadX509(
+    fileURLToPath(new URL('../../../apps/api', import.meta.url)),
+);
 const ALG = { name: 'ECDSA', namedCurve: 'P-256', hash: 'SHA-256' };
 const DAY = 86400000;
 const dirs = [];

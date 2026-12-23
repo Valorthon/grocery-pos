@@ -636,7 +636,7 @@ test('a fresh restore makes the root and secrets admin-only before copying secre
                 return '';
             }
             const path = Object.keys(acl).find((k) =>
-                args.at(-1).includes(`/${k}'`),
+                args.at(-1).replaceAll('\\', '/').includes(`/${k}'`),
             );
             return JSON.stringify(path ? acl[path] : ADMIN);
         };

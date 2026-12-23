@@ -160,7 +160,11 @@ test('proof components have exact versions and official immutable archive locati
 
 test(
     'actual CLI refuses this non-Windows host before opening nonexistent artifacts or emitting evidence',
-    { skip: process.platform === 'win32' },
+    {
+        skip:
+            process.platform === 'win32' &&
+            'not on Windows: it checks the refusal of another system',
+    },
     async () => {
         const dir = await mkdtemp(join(tmpdir(), 'gpos-proof-refusal-'));
         try {

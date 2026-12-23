@@ -1456,6 +1456,15 @@ requestId}`. A 5xx never carries details or internals.
   when the lockfile, workspace settings, package manifests or dependency patches
   changed (`dorny/paths-filter`).
   `audit.yml` runs weekly and on dispatch, failing on any high advisory.
+- `single-pc-windows.yml` (#719, PRs touching `packaging/single-pc/**`,
+  contracts `release.ts` or itself, and dispatch) runs the single-PC suites
+  on Windows Server with the pinned Windows binaries, one runner per suite,
+  and parses every `.ps1` in PowerShell 5.1. `proof/windows-ci.mjs` fails a
+  suite that ran nothing or skipped anything without a reason starting
+  `not on Windows: `. It proves no installation: the installer refuses
+  Server (#366). Windows file rules: use `renameBusy`/`retryBusy`
+  (`runtime/retry.mjs`) in product code; in tests stop mongod with
+  `stopMongod`, since `kill` is a crash there.
 - Coverage is a ratchet at the level measured in #28; contracts has vitest
   tests of its pure functions.
 - Both Docker images are built (not pushed) only when a Dockerfile,

@@ -23,7 +23,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, describe, test } from 'node:test';
-import { waitPortsFree } from './ports-helper.test.mjs';
+import {
+    listeners,
+    stopMongod,
+    waitPortsFree,
+    windowsGrants,
+} from './ports-helper.test.mjs';
 import { boundedWait } from '../proof/policy.mjs';
 import { DB_USERS, ORIGIN, PORTS, layout } from './layout.mjs';
 import { DATA_VERSION } from '../upgrade/migrations.mjs';
@@ -80,12 +85,6 @@ async function startService(paths) {
     return child;
 }
 
-async function stopService(child) {
-    if (!child || child.exitCode !== null) return;
-    child.kill('SIGTERM');
-    await once(child, 'exit');
-}
-
 function mongo(auth) {
     return new MongoClient(
         `mongodb://127.0.0.1:${PORTS.mongo}/?directConnection=true`,
@@ -98,21 +97,6 @@ async function secretsDigest(paths) {
     for (const path of Object.values(paths.secrets))
         hash.update(await readFile(path));
     return hash.digest('hex');
-}
-
-/** Listening TCP sockets on a port from /proc (Linux only). */
-async function listeners(port) {
-    const hex = port.toString(16).toUpperCase().padStart(4, '0');
-    const found = [];
-    for (const file of ['/proc/net/tcp', '/proc/net/tcp6']) {
-        const text = await readFile(file, 'utf8').catch(() => '');
-        for (const line of text.split('\n').slice(1)) {
-            const [, local, , st] = line.trim().split(/\s+/);
-            if (st === '0A' && local?.endsWith(`:${hex}`))
-                found.push(local.split(':')[0]);
-        }
-    }
-    return found;
 }
 
 function http(path, { method = 'GET', body, headers = {} } = {}) {
@@ -166,7 +150,7 @@ describe(
             paths = layout(root);
         });
         after(async () => {
-            await stopService(service);
+            await stopMongod(service, paths);
             await rm(dir, { recursive: true, force: true });
         });
         // Registered after the cleanup above, so it runs once services stopped.
@@ -196,6 +180,14 @@ describe(
                     paths.apiEnv,
                 ])
                     assert.equal((await stat(path)).mode & 0o777, 0o600);
+            } else {
+                // SYSTEM and Administrators only (README "Permissions").
+                for (const path of [
+                    ...Object.values(paths.dirs),
+                    ...Object.values(paths.secrets),
+                    paths.apiEnv,
+                ])
+                    assert.deepEqual(windowsGrants(path), [], path);
             }
             // No secret reaches the output or non-secret files.
             const env = await readFile(paths.apiEnv, 'utf8');
@@ -217,8 +209,7 @@ describe(
 
         test('the database binds loopback only, refuses anonymous access and runs transactions', async () => {
             service = await startService(paths);
-            if (process.platform === 'linux')
-                assert.deepEqual(await listeners(PORTS.mongo), ['0100007F']);
+            assert.deepEqual(await listeners(PORTS.mongo), ['127.0.0.1']);
 
             const anon = mongo();
             try {
@@ -301,7 +292,7 @@ describe(
         });
 
         test('restart keeps data; a repeat run with the service stopped is unchanged', async () => {
-            await stopService(service);
+            await stopMongod(service, paths);
             const before = await secretsDigest(paths);
             const { code, stderr } = await run(provisionArgs(root)).done;
             assert.equal(code, 0, stderr);
@@ -385,10 +376,7 @@ describe(
                         },
                         { timeoutMs: 60000 },
                     );
-                    if (process.platform === 'linux')
-                        assert.deepEqual(await listeners(PORTS.api), [
-                            '0100007F',
-                        ]);
+                    assert.deepEqual(await listeners(PORTS.api), ['127.0.0.1']);
                     const password = randomBytes(18).toString('base64url');
                     const bootstrap = run(
                         [
@@ -432,7 +420,7 @@ describe(
         );
 
         test('foreign, damaged and lost-secret states are refused unchanged', async () => {
-            await stopService(service);
+            await stopMongod(service, paths);
             service = undefined;
             // A lost secret after initialization: never regenerated.
             const keep = await readFile(paths.secrets.mongoRootPassword);
@@ -475,16 +463,17 @@ describe(
             );
             try {
                 await boundedWait(
-                    async () =>
-                        (await listeners(PORTS.mongo)).length > 0 ||
-                        process.platform !== 'linux',
+                    async () => (await listeners(PORTS.mongo)).length > 0,
                 );
                 await new Promise((r) => setTimeout(r, 500));
                 result = await run(provisionArgs(root)).done;
                 assert.equal(result.code, 3, result.stderr);
                 assert.match(result.stderr, /not provably this installation/);
             } finally {
-                await stopService(squatter);
+                // Throwaway and without users: no clean stop needed.
+                const gone = once(squatter, 'exit');
+                squatter.kill('SIGTERM');
+                await gone;
             }
             result = await run(provisionArgs(root)).done;
             assert.equal(result.code, 0, result.stderr);

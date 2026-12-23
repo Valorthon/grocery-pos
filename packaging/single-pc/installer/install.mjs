@@ -22,7 +22,6 @@ import {
     mkdir,
     readFile,
     readdir,
-    rename,
     rm,
     rmdir,
     stat,
@@ -46,6 +45,7 @@ import {
     releaseLock,
     removeLockLeftovers,
 } from '../runtime/provision.mjs';
+import { renameBusy } from '../runtime/retry.mjs';
 import {
     APP_DATABASE,
     LAN_SERVICE,
@@ -280,7 +280,7 @@ export async function placeRelease(bundle, releasesDir, log, now = new Date()) {
         log(
             `release: existing copy differs (${problems.length} files); moving it aside`,
         );
-        await rename(target, aside);
+        await renameBusy(target, aside);
     }
     const partial = `${target}.partial`;
     await rm(partial, { recursive: true, force: true });
@@ -293,7 +293,7 @@ export async function placeRelease(bundle, releasesDir, log, now = new Date()) {
             `The release changed while it was copied (${problems[0]}); nothing was installed.`,
         );
     }
-    await rename(partial, target);
+    await renameBusy(partial, target);
     log(`release: ${bundle.manifest.version} installed`);
     return target;
 }
@@ -329,7 +329,7 @@ async function writeState(paths, state) {
     await writeFile(`${path}.tmp`, JSON.stringify(state, null, 2) + '\n', {
         mode: 0o600,
     });
-    await rename(`${path}.tmp`, path);
+    await renameBusy(`${path}.tmp`, path);
 }
 
 /** state\releases\<version>.json: a placed release's verified manifest. */
@@ -353,7 +353,7 @@ async function writeReleaseRecord(paths, bundle) {
     await writeFile(`${path}.tmp`, JSON.stringify(record) + '\n', {
         mode: 0o600,
     });
-    await rename(`${path}.tmp`, path);
+    await renameBusy(`${path}.tmp`, path);
 }
 
 /** The recorded manifest of an installed release, or undefined. */

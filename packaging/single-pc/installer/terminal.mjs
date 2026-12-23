@@ -11,10 +11,11 @@
 //
 // Exit codes: 0 done, 1 failed, 2 usage, 3 refused (nothing written).
 import { X509Certificate, createHash } from 'node:crypto';
-import { cp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { PORTS, layout, lanOrigin, parseLanIp } from '../runtime/layout.mjs';
+import { renameBusy } from '../runtime/retry.mjs';
 import { PRODUCT, SHORTCUT_ICONS, caddyRootCertificate } from './plan.mjs';
 import { HELP_FILES } from './help-build.mjs';
 import { NAME_CONSTRAINTS_HEX, nameConstraintsOf } from './root-ca.mjs';
@@ -473,7 +474,7 @@ export async function writePackage({
     await writeFile(join(partial, PACKAGE_FILES.readme), readmeText(info));
     await writeFile(join(partial, PACKAGE_FILES.launcher), launcherText());
     await rm(dir, { recursive: true, force: true });
-    await rename(partial, dir);
+    await renameBusy(partial, dir);
     return { dir, info };
 }
 

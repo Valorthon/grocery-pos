@@ -1,0 +1,131 @@
+name: Single-PC on Windows
+
+# The single-PC suites on real Windows processes, NTFS and Windows PowerShell
+# 5.1 (#719), with the pinned Windows binaries. The runner is Windows Server,
+# which the installer refuses, so an installation itself is still proven only
+# on real PCs (packaging/single-pc/acceptance/RUNBOOK.md).
+on:
+    workflow_dispatch:
+    pull_request:
+        paths:
+            - 'packaging/single-pc/**'
+            - 'packages/contracts/src/release.ts'
+            - '.github/workflows/single-pc-windows.yml'
+
+permissions:
+    contents: read
+
+# A new push to the same PR cancels the run it supersedes.
+concurrency:
+    group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+    # One runner per suite: the database suites share fixed ports.
+    suite:
+        name: ${{ matrix.suite }} (Windows)
+        runs-on: windows-2025
+        timeout-minutes: ${{ matrix.minutes }}
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - suite: proof
+                      minutes: 20
+                    - suite: runtime
+                      components: mongodb
+                      api: true
+                      minutes: 20
+                    - suite: backup
+                      components: mongodb mongodbTools
+                      api: true
+                      minutes: 30
+                    - suite: upgrade
+                      components: mongodb mongodbTools
+                      api: true
+                      minutes: 45
+                    - suite: diagnostics
+                      components: mongodb
+                      minutes: 20
+                    - suite: caddy
+                      components: proxy
+                      minutes: 20
+        defaults:
+            run:
+                # Not pwsh, whose PSModulePath reaches the Windows PowerShell
+                # 5.1 that the tools start and breaks its own modules.
+                shell: cmd
+        steps:
+            # Bundles are built from an LF checkout.
+            - name: Keep LF line endings
+              run: git config --global core.autocrlf false
+
+            - name: Checkout Code
+              uses: actions/checkout@v5
+
+            - name: Setup pnpm
+              uses: pnpm/action-setup@v5
+
+            # The default temp folder is an 8.3 short path (RUNNER~1).
+            - name: Read the shipped Node version
+              id: pins
+              shell: bash
+              run: |
+                  echo "node=$(node -p "require('./packaging/single-pc/components.json').node.version")" >> "$GITHUB_OUTPUT"
+                  mkdir -p "$RUNNER_TEMP/t"
+                  echo "TEMP=$RUNNER_TEMP\\t" >> "$GITHUB_ENV"
+                  echo "TMP=$RUNNER_TEMP\\t" >> "$GITHUB_ENV"
+
+            - name: Setup Node.js
+              uses: actions/setup-node@v5
+              with:
+                  node-version: ${{ steps.pins.outputs.node }}
+                  cache: 'pnpm'
+
+            - name: Install Dependencies
+              run: pnpm install --frozen-lockfile
+
+            - name: Build Contracts
+              run: pnpm --filter @grocery-pos/contracts build
+
+            - name: Build API
+              if: matrix.api
+              run: pnpm --filter grocery-pos-api build
+
+            - name: Cache pinned component downloads
+              if: matrix.components
+              uses: actions/cache@v4
+              with:
+                  path: ${{ runner.temp }}/gpos-cache
+                  key: single-pc-windows-${{ matrix.suite }}-${{ hashFiles('packaging/single-pc/components.json') }}
+
+            # Refuses any archive, cached or downloaded, whose SHA-256 is not
+            # the pinned one.
+            - name: Pinned Windows components
+              if: matrix.components
+              run: node packaging/single-pc/proof/windows-ci.mjs components --out "%RUNNER_TEMP%\gpos" --cache "%RUNNER_TEMP%\gpos-cache" ${{ matrix.components }}
+
+            - name: Every shipped script parses in Windows PowerShell 5.1
+              if: matrix.suite == 'proof'
+              shell: powershell
+              run: |
+                  if ($PSVersionTable.PSVersion.Major -ne 5) { throw "This is PowerShell $($PSVersionTable.PSVersion)." }
+                  $scripts = @(Get-ChildItem packaging/single-pc -Recurse -Filter *.ps1)
+                  if ($scripts.Count -eq 0) { throw 'No script found.' }
+                  $bad = 0
+                  foreach ($script in $scripts) {
+                      $tokens = $null; $errors = $null
+                      [System.Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$tokens, [ref]$errors) | Out-Null
+                      Write-Output "$($script.Name): $($errors.Count) errors"
+                      foreach ($e in $errors) { $bad++; Write-Output "  line $($e.Extent.StartLineNumber): $($e.Message)" }
+                  }
+                  if ($bad) { exit 1 }
+
+            # Fails too when nothing ran or anything was skipped without a
+            # "not on Windows: " reason.
+            - name: Suite
+              env:
+                  GPOS_TEST_MONGOD: ${{ contains(matrix.components, 'mongodb') && format('{0}\gpos\mongodb\bin\mongod.exe', runner.temp) || '' }}
+                  GPOS_TEST_MONGO_TOOLS: ${{ contains(matrix.components, 'mongodbTools') && format('{0}\gpos\mongodb\bin', runner.temp) || '' }}
+                  GPOS_TEST_CADDY: ${{ contains(matrix.components, 'proxy') && format('{0}\gpos\caddy\caddy.exe', runner.temp) || '' }}
+              run: node packaging/single-pc/proof/windows-ci.mjs suite test:single-pc-${{ matrix.suite }}

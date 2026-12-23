@@ -20,7 +20,6 @@ import {
     mkdir,
     readdir,
     readFile,
-    rename,
     rm,
     stat,
     statfs,
@@ -47,6 +46,7 @@ import {
     acquireLock,
     releaseLock,
 } from '../runtime/provision.mjs';
+import { renameBusy } from '../runtime/retry.mjs';
 import { destinationMedia } from './removable.mjs';
 import { assertAdminOnly, secureFolder } from './acl.mjs';
 import { readDataVersion } from '../upgrade/migrations.mjs';
@@ -402,7 +402,7 @@ export async function writeAtomic(path, text, mode = 0o600) {
     const temp = `${path}.tmp-${process.pid}-${randomUUID()}`;
     await writeFile(temp, text, { flag: 'wx', mode });
     try {
-        await rename(temp, path);
+        await renameBusy(temp, path);
     } catch (error) {
         await rm(temp, { force: true });
         throw error;
@@ -456,7 +456,7 @@ async function updateStatus(paths, change) {
             paths.dirs.backups,
             `status.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}.json`,
         );
-        await rename(paths.backupStatus, kept);
+        await renameBusy(paths.backupStatus, kept);
         status = {
             ...emptyStatus(),
             lastFailure: {
@@ -1391,7 +1391,7 @@ async function dumpAndVerify(
             mode: 0o600,
         },
     );
-    await rename(work, join(backups, id));
+    await renameBusy(work, join(backups, id));
     log(`backup ${id}: verified`);
     return {
         backupId: id,
@@ -1621,7 +1621,7 @@ export async function exportBackup(options, log = () => {}) {
                         await copyFile(join(source, ...rel.split('/')), target);
                     }
                     await checkBackup(work);
-                    await rename(work, final);
+                    await renameBusy(work, final);
                 } catch (error) {
                     await rm(work, { recursive: true, force: true });
                     if (error instanceof BackupError) throw error;

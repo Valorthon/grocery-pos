@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, describe, test } from 'node:test';
-import { waitPortsFree } from '../runtime/ports-helper.test.mjs';
+import { stopMongod, waitPortsFree } from '../runtime/ports-helper.test.mjs';
 import { boundedWait } from '../proof/policy.mjs';
 import { layout } from '../runtime/layout.mjs';
 
@@ -104,10 +104,7 @@ describe(
         });
 
         after(async () => {
-            if (mongod && mongod.exitCode === null) {
-                mongod.kill('SIGTERM');
-                await once(mongod, 'exit');
-            }
+            await stopMongod(mongod, paths);
             await chmod(paths.dirs.secrets, 0o700).catch(() => {});
             await rm(root, { recursive: true, force: true });
         });
@@ -127,10 +124,9 @@ describe(
                 assert.deepEqual(byId('ports').details.mongo.reachable, [
                     '127.0.0.1',
                 ]);
-                if (process.platform === 'linux')
-                    assert.deepEqual(byId('ports').details.mongo.listeners, [
-                        '127.0.0.1',
-                    ]);
+                assert.deepEqual(byId('ports').details.mongo.listeners, [
+                    '127.0.0.1',
+                ]);
                 assert.equal(byId('backups').status, 'fail'); // never backed up
                 assert.ok(['ok', 'warn', 'fail'].includes(byId('disk').status));
                 assert.doesNotMatch(JSON.stringify(report), /mongodb:\/\/[^[]/);
@@ -162,8 +158,7 @@ describe(
         });
 
         test('database stopped: the database check fails with steps', async () => {
-            mongod.kill('SIGTERM');
-            await once(mongod, 'exit');
+            await stopMongod(mongod, paths);
             const { byId } = await check(root);
             assert.equal(byId('database').status, 'fail');
             assert.ok(byId('database').steps.length > 0);

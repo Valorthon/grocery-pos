@@ -16,8 +16,9 @@ import {
 } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { LAN_SERVICE, SERVICES, layout } from '../runtime/layout.mjs';
 import {
     ensureConstrainedRoot,
@@ -26,7 +27,11 @@ import {
     readRecord,
 } from './root-ca.mjs';
 
-const X509 = loadX509(new URL('../../../apps/api', import.meta.url).pathname);
+/** Windows paths as the POSIX ones the expectations are written in. */
+const slashes = (text) => text.replaceAll('\\', '/');
+const X509 = loadX509(
+    fileURLToPath(new URL('../../../apps/api', import.meta.url)),
+);
 import {
     MANIFEST,
     REQUIRED_RELEASE_FILES,
@@ -534,8 +539,8 @@ test('the backup shortcut runs the guided USB export with the installation paths
         ),
     );
     assert.deepEqual(
-        loc.backupShortcuts.map((p) => p.split('/').slice(0, -1).join('/')),
-        loc.shortcuts.map((p) => p.split('/').slice(0, -1).join('/')),
+        loc.backupShortcuts.map((p) => dirname(p)),
+        loc.shortcuts.map((p) => dirname(p)),
     );
 });
 
@@ -584,14 +589,14 @@ test('services register in dependency order under per-service virtual accounts',
     // WinSW wrappers live outside the verified release folder.
     const writes = steps.filter((s) => s.kind === 'write');
     assert.deepEqual(
-        writes.map((s) => s.path),
+        writes.map((s) => slashes(s.path)),
         [
             `/pf/services/${SERVICES.api}.xml`,
             `/pf/services/${SERVICES.proxy}.xml`,
         ],
     );
     assert.match(
-        writes[0].text,
+        slashes(writes[0].text),
         /<executable>\/pf\/releases\/v1\/node\/node\.exe</,
     );
 });
@@ -616,7 +621,7 @@ test('ACL grants follow the runtime README permissions table', () => {
     assert.deepEqual(by(SERVICES.proxy), [
         [paths.dirs.tls, '(OI)(CI)M'],
         [paths.proxyLogs, '(OI)(CI)M'],
-        ['/r/client', '(OI)(CI)RX'],
+        [join('/r', 'client'), '(OI)(CI)RX'],
     ]);
     // Nobody but SYSTEM/Administrators gets the root, secrets or backups.
     for (const path of [paths.root, paths.dirs.secrets, paths.dirs.backups]) {
@@ -626,7 +631,7 @@ test('ACL grants follow the runtime README permissions table', () => {
 
 test('the daily backup task uses the #363 interface as SYSTEM; the reminder runs unelevated', () => {
     const paths = layout('/pd/data');
-    const backup = backupTaskXml(paths, '/r', '21:30');
+    const backup = slashes(backupTaskXml(paths, '/r', '21:30'));
     assert.match(backup, /<UserId>S-1-5-18<\/UserId>/);
     assert.match(backup, /T21:30:00<\/StartBoundary>/);
     assert.match(backup, /<DaysInterval>1<\/DaysInterval>/);
@@ -721,10 +726,7 @@ function recordingContext(dir, { failProvisionOnce = false } = {}) {
             if (args.includes('--install'))
                 services.set(SERVICES.mongo, 'STOPPED');
             if (args[0] === 'install') {
-                services.set(
-                    file.split('/').pop().replace('.exe', ''),
-                    'STOPPED',
-                );
+                services.set(basename(file, '.exe'), 'STOPPED');
             }
             if (file === 'sc.exe' && args[0] === 'delete')
                 services.delete(args[1]);
@@ -1696,13 +1698,13 @@ test('"Check Grocery POS" and "Grocery POS help" shortcuts (owner decisions 2026
         /CheckHealth\.ps1 -DataRoot \/pd\/data -Release \/r$/,
     );
     assert.deepEqual(
-        loc.checkShortcuts.map((p) => p.split('/').pop()),
+        loc.checkShortcuts.map((p) => basename(p)),
         ['Check Grocery POS.lnk', 'Check Grocery POS.lnk'],
     );
     // Public Desktop + common Start menu, like the other shortcuts.
     assert.deepEqual(
-        loc.checkShortcuts.map((p) => p.split('/').slice(0, -1).join('/')),
-        loc.shortcuts.map((p) => p.split('/').slice(0, -1).join('/')),
+        loc.checkShortcuts.map((p) => dirname(p)),
+        loc.shortcuts.map((p) => dirname(p)),
     );
     const help = helpShortcutSpec('/r');
     // #614: the HTML contents page in Chrome via OpenHelp.ps1, from disk.
@@ -1711,7 +1713,7 @@ test('"Check Grocery POS" and "Grocery POS help" shortcuts (owner decisions 2026
     assert.ok(REQUIRED_RELEASE_FILES.includes('tools/installer/OpenHelp.ps1'));
     assert.ok(REQUIRED_RELEASE_FILES.includes('help/index.html'));
     const opener = await readFile(
-        join(new URL('.', import.meta.url).pathname, 'OpenHelp.ps1'),
+        join(fileURLToPath(new URL('.', import.meta.url)), 'OpenHelp.ps1'),
         'utf8',
     );
     assert.match(opener, /\$Page = 'index\.html'/);
@@ -1721,14 +1723,14 @@ test('"Check Grocery POS" and "Grocery POS help" shortcuts (owner decisions 2026
     // Start menu only.
     assert.equal(loc.helpShortcuts.length, 1);
     assert.match(
-        loc.helpShortcuts[0],
+        slashes(loc.helpShortcuts[0]),
         /Start Menu\/Programs\/Grocery POS help\.lnk$/,
     );
     // #614: the owner guide shortcut is gone; install/repair delete it.
     assert.equal(loc.ownerGuideShortcuts, undefined);
     assert.equal(loc.obsoleteShortcuts.length, 1);
     assert.match(
-        loc.obsoleteShortcuts[0],
+        slashes(loc.obsoleteShortcuts[0]),
         /Start Menu\/Programs\/Grocery POS owner guide\.lnk$/,
     );
     assert.equal(allShortcuts(loc).length, 10);
@@ -1756,7 +1758,7 @@ test('nightly log rotation runs as SYSTEM right after the backup and only rotate
     const paths = layout('/pd/data');
     assert.equal(addMinutes('22:00', 30), '22:30');
     assert.equal(addMinutes('23:45', 30), '00:15');
-    const xml = logRotationTaskXml(paths, '/r', '21:30');
+    const xml = slashes(logRotationTaskXml(paths, '/r', '21:30'));
     assert.match(xml, /<UserId>S-1-5-18<\/UserId>/);
     assert.match(xml, /T22:00:00<\/StartBoundary>/);
     assert.match(xml, /<DaysInterval>1<\/DaysInterval>/);
@@ -2343,7 +2345,7 @@ test('every shortcut has its own multi-size icon in the release (#610)', async (
         assert.match(rel, /^tools\/installer\/icons\/[a-z-]+\.ico$/);
         assert.ok(REQUIRED_RELEASE_FILES.includes(rel), rel);
     }
-    const here = new URL('.', import.meta.url).pathname;
+    const here = fileURLToPath(new URL('.', import.meta.url));
     for (const file of Object.values(SHORTCUT_ICONS)) {
         const bytes = await readFile(join(here, 'icons', file));
         assert.deepEqual(icoSizes(bytes), [16, 24, 32, 48, 64, 256], file);

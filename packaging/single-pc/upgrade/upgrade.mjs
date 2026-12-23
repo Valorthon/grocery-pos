@@ -26,7 +26,7 @@
 //
 // Exit codes: 0 done, 1 failed (see `status`), 2 usage, 3 refused (nothing
 // changed).
-import { readFile, rename, statfs, writeFile } from 'node:fs/promises';
+import { readFile, statfs, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
@@ -39,6 +39,7 @@ import {
     releaseLayout,
 } from '../runtime/layout.mjs';
 import { acquireLock, releaseLock } from '../runtime/provision.mjs';
+import { renameBusy } from '../runtime/retry.mjs';
 import {
     compareVersions,
     connectRoot,
@@ -310,7 +311,7 @@ async function writeJournal(paths, journal) {
     await writeFile(`${path}.tmp`, JSON.stringify(next, null, 2) + '\n', {
         mode: 0o600,
     });
-    await rename(`${path}.tmp`, path);
+    await renameBusy(`${path}.tmp`, path);
     return next;
 }
 

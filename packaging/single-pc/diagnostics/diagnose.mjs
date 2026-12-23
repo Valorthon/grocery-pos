@@ -1811,6 +1811,32 @@ export function serviceStateFromStatus(text) {
     return map[value] ?? 'UNKNOWN';
 }
 
+/**
+ * The service, listener and adapter probes (#719), as firewallProbeScript:
+ * with SilentlyContinue a missing service, an unused port or a lost address
+ * still leaves a nonzero exit and read as unreadable. Caught, ObjectNotFound
+ * prints nothing (absent); any other error exits 2 (unknown).
+ */
+const absentIsEmpty = (query) =>
+    `try { ${query} } catch { if ($_.CategoryInfo.Category -ne 'ObjectNotFound') { exit 2 } }; exit 0`;
+
+/** The Status enum name is not localized (sc.exe's text may be). */
+export const serviceProbeScript = (name) =>
+    absentIsEmpty(
+        `[string](Get-Service -Name '${name}' -ErrorAction Stop).Status`,
+    );
+
+export const listenerProbeScript = (port) =>
+    absentIsEmpty(
+        `Get-NetTCPConnection -State Listen -LocalPort ${Number(port)} -ErrorAction Stop | ForEach-Object { $_.LocalAddress }`,
+    );
+
+/** Same query as the installer's preflight (install.mjs). */
+export const lanAddressProbeScript = (lanIp) =>
+    absentIsEmpty(
+        `Get-NetIPAddress -AddressFamily IPv4 -IPAddress '${lanIp}' -AddressState Preferred -ErrorAction Stop | ForEach-Object { $p = Get-NetConnectionProfile -InterfaceIndex $_.InterfaceIndex -ErrorAction SilentlyContinue; 'present|' + [string]$p.NetworkCategory }`,
+    );
+
 /** Every service whose state is read: the three, plus the LAN proxy (#396),
  *  reported as `absent` without LAN terminals. checkServices reads
  *  SERVICES and, when LAN terminals are configured, LAN_SERVICE (#529);
@@ -1836,12 +1862,11 @@ export function realContext() {
             if (!windows) return null;
             const out = {};
             for (const name of QUERIED_SERVICES) {
-                // The Status enum name is not localized (sc.exe's text may be).
                 const { code, stdout } = await execCapture('powershell.exe', [
                     '-NoProfile',
                     '-NonInteractive',
                     '-Command',
-                    `$s = Get-Service -Name '${name}' -ErrorAction SilentlyContinue; if ($s) { [string]$s.Status }`,
+                    serviceProbeScript(name),
                 ]);
                 out[name] =
                     code === 0 ? serviceStateFromStatus(stdout) : 'UNKNOWN';
@@ -1857,7 +1882,7 @@ export function realContext() {
                 '-NoProfile',
                 '-NonInteractive',
                 '-Command',
-                `Get-NetTCPConnection -State Listen -LocalPort ${Number(port)} -ErrorAction SilentlyContinue | ForEach-Object { $_.LocalAddress }`,
+                listenerProbeScript(port),
             ]);
             return code === 0
                 ? stdout
@@ -1891,12 +1916,11 @@ export function realContext() {
         },
         async lanAddress(lanIp) {
             if (!windows) return null;
-            // Same query as the installer's preflight (install.mjs).
             const { code, stdout } = await execCapture('powershell.exe', [
                 '-NoProfile',
                 '-NonInteractive',
                 '-Command',
-                `Get-NetIPAddress -AddressFamily IPv4 -IPAddress '${lanIp}' -AddressState Preferred -ErrorAction SilentlyContinue | ForEach-Object { $p = Get-NetConnectionProfile -InterfaceIndex $_.InterfaceIndex -ErrorAction SilentlyContinue; 'present|' + [string]$p.NetworkCategory }`,
+                lanAddressProbeScript(lanIp),
             ]);
             return code === 0 ? parseLanAddress(stdout) : null;
         },

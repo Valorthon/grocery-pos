@@ -18,9 +18,11 @@ import {
     randomBytes,
     webcrypto,
 } from 'node:crypto';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
+
+import { renameBusy } from '../runtime/retry.mjs';
 
 /** Root lifetime (owner decision 2026-12-06). */
 export const ROOT_CA_YEARS = 3;
@@ -294,7 +296,7 @@ export async function readRecord(paths) {
 
 async function writeAtomic(path, text, mode = 0o600) {
     await writeFile(`${path}.tmp`, text, { mode });
-    await rename(`${path}.tmp`, path);
+    await renameBusy(`${path}.tmp`, path);
 }
 
 async function remember(paths, entry) {

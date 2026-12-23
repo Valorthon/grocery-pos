@@ -21,6 +21,7 @@ import { createSocket } from 'node:dgram';
 import { connect as tlsConnect } from 'node:tls';
 import { X509Certificate } from 'node:crypto';
 import { after, before, describe, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { boundedWait } from '../proof/policy.mjs';
 import { isPrivateIpv4 } from '../runtime/layout.mjs';
 import {
@@ -42,13 +43,27 @@ if (CADDY && !LAN_IP)
         );
     });
 
+/** Whether a UDP bind on the port succeeds; false when it is refused. */
+function udpBinds(port, host, type = 'udp4') {
+    return new Promise((done) => {
+        const socket = createSocket({ type, ipv6Only: type === 'udp6' });
+        socket.once('error', () => done(false));
+        socket.bind(port, host, () => socket.close(() => done(true)));
+    });
+}
+
+/** A TCP port that is free for UDP too: Windows reserves UDP ranges (EACCES),
+ *  which would look like a QUIC socket of Caddy's (#719). */
 async function freePort() {
-    const server = netServer().listen(0, '127.0.0.1');
-    await once(server, 'listening');
-    const { port } = server.address();
-    server.close();
-    await once(server, 'close');
-    return port;
+    for (let attempt = 0; attempt < 50; attempt++) {
+        const server = netServer().listen(0, '127.0.0.1');
+        await once(server, 'listening');
+        const { port } = server.address();
+        server.close();
+        await once(server, 'close');
+        if (await udpBinds(port, '127.0.0.1')) return port;
+    }
+    throw new Error('No port is free for both TCP and UDP.');
 }
 
 function listening(host, port) {
@@ -170,7 +185,9 @@ describe(
             await mkdir(authority, { recursive: true });
             const made = await generateRoot(
                 loadX509(
-                    new URL('../../../apps/api', import.meta.url).pathname,
+                    fileURLToPath(
+                        new URL('../../../apps/api', import.meta.url),
+                    ),
                 ),
             );
             await writeFile(join(authority, 'root.crt'), made.cert);
@@ -299,19 +316,9 @@ describe(
                 });
                 assert.equal(answer.headers['alt-svc'], undefined, host);
                 // A UDP bind succeeds only if Caddy holds no QUIC socket.
-                const udp = createSocket('udp4');
-                await new Promise((done, fail) => {
-                    udp.once('error', fail);
-                    udp.bind(port, host, done);
-                });
-                udp.close();
+                assert.ok(await udpBinds(port, host), `UDP on ${host}`);
             }
-            const udp6 = createSocket({ type: 'udp6', ipv6Only: true });
-            await new Promise((done, fail) => {
-                udp6.once('error', fail);
-                udp6.bind(port, '::1', done);
-            });
-            udp6.close();
+            assert.ok(await udpBinds(port, '::1', 'udp6'), 'UDP on ::1');
         });
 
         test('health is refused on the LAN site but not on localhost', async () => {
