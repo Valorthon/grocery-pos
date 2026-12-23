@@ -3,6 +3,7 @@ import { type App, createApp, h } from 'vue';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import { flush } from '@/testing/form-dom';
 import PageHeader from './PageHeader.vue';
+import { HEADER_ACTIONS, HEADER_ROW } from './page-primitives';
 
 let app: App | null = null;
 
@@ -80,5 +81,35 @@ describe('PageHeader (#157)', () => {
         expect(host.querySelectorAll('nav a')).toHaveLength(1);
         for (const el of host.querySelectorAll('nav li > :not(svg)'))
             expect(el.classList).toContain('min-h-6');
+    });
+
+    it('puts the buttons under the title on phones, after it in the DOM (#729)', async () => {
+        const host = await mount(
+            { title: 'PO-1A2B3C4D', description: 'Summary.' },
+            { actions: () => [h('button', 'Back'), h('button', 'Save')] },
+        );
+        const header = host.querySelector('header')!;
+        const actions = host.querySelector('[data-testid="page-actions"]')!;
+        for (const cls of HEADER_ROW.split(' '))
+            expect(header.classList).toContain(cls);
+        for (const cls of HEADER_ACTIONS.split(' '))
+            expect(actions.classList).toContain(cls);
+        expect(actions.parentElement).toBe(header);
+        expect(header.lastElementChild).toBe(actions);
+    });
+
+    it('changes the header layout below sm only (#729)', () => {
+        // Everything but the layout from before #729 is behind max-sm.
+        const wide = (classes: string) =>
+            classes.split(' ').filter((c) => !c.startsWith('max-sm:'));
+        expect(wide(HEADER_ROW).join(' ')).toBe(
+            'flex flex-wrap items-end justify-between gap-3',
+        );
+        expect(wide(HEADER_ACTIONS).join(' ')).toBe(
+            'flex flex-wrap items-center gap-2',
+        );
+        expect(HEADER_ACTIONS).toContain(':min-h-11');
+        // Neither reorders: the tab order stays the visual order.
+        expect(HEADER_ROW + HEADER_ACTIONS).not.toMatch(/order-|reverse/);
     });
 });

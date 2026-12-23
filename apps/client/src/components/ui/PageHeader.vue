@@ -1,5 +1,5 @@
 <template>
-    <header class="flex flex-wrap items-end justify-between gap-3 mb-6">
+    <header :class="[HEADER_ROW, 'mb-6']">
         <div class="min-w-0">
             <nav
                 v-if="breadcrumbs?.length"
@@ -57,7 +57,11 @@
                 {{ description }}
             </p>
         </div>
-        <div v-if="$slots.actions" class="flex flex-wrap items-center gap-2">
+        <div
+            v-if="$slots.actions"
+            :class="HEADER_ACTIONS"
+            data-testid="page-actions"
+        >
             <slot name="actions" />
         </div>
     </header>
@@ -65,7 +69,7 @@
 
 <script setup lang="ts">
 import { ChevronRight } from '@lucide/vue';
-import type { Breadcrumb } from './page-primitives';
+import { HEADER_ACTIONS, HEADER_ROW, type Breadcrumb } from './page-primitives';
 
 defineProps<{
     /** The page's one h1 (an h2 at `level` 2, in a section, #580). */

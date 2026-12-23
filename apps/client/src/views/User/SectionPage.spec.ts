@@ -176,6 +176,20 @@ describe('section page (#580)', () => {
         expect(actions()).toEqual(shown);
     });
 
+    it('lays its actions out like a tab page does, after the title (#729)', async () => {
+        const { HEADER_ACTIONS, HEADER_ROW } =
+            await import('@/components/ui/page-primitives');
+        await mountAt('/admin/purchasing/orders', [Role.Admin]);
+        const box = document.querySelector('[data-testid="section-actions"]')!;
+        const header = box.parentElement!;
+        for (const cls of HEADER_ACTIONS.split(' '))
+            expect(box.classList).toContain(cls);
+        for (const cls of HEADER_ROW.split(' '))
+            expect(header.classList).toContain(cls);
+        expect(header.firstElementChild!.tagName).toBe('H1');
+        expect(header.lastElementChild).toBe(box);
+    });
+
     it('links the actions to their pages', async () => {
         await mountAt('/admin/stock-corrections/counts', [Role.Admin]);
         const href = (id: string) =>

@@ -896,6 +896,11 @@ requestId}`. A 5xx never carries details or internals.
   order (`PurchaseOrders?new=1`); New count (`StockCounts?new=1`, focuses
   the start form), Adjust stock. Tab pages don't repeat them. Labels:
   "Receipts", "Receive stock", "Adjustments", "Products", "Add products".
+- Phones (#729, owner decision 2026-12-23): below `sm` the title has its own
+  line and the header's buttons sit under it, two equal ones to a row and a
+  lone or odd last one full width; a label wider than its half wraps the
+  pair to full-width rows. One rule, `HEADER_ROW`/`HEADER_ACTIONS`
+  (`page-primitives.ts`), for sections and tab pages; never per page.
 - Old addresses (`/admin/inventories`, `/admin/restocks`, `/admin/users`,
   …, the old sales list `/admin/sales` → `/admin/sales/history`) redirect
   with their query strings (`router.spec.ts`).
