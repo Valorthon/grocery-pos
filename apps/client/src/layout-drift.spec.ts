@@ -150,7 +150,6 @@ describe('colour drift (#158)', () => {
             expect.arrayContaining([
                 '/public/favicon.svg',
                 '/public/manifest.webmanifest',
-                '/src/assets/logo-icon.svg',
                 '/src/assets/logo-white.svg',
             ]),
         );

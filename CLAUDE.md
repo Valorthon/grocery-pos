@@ -774,7 +774,8 @@ requestId}`. A 5xx never carries details or internals.
 - Login errors are chosen by status only (`login-error.ts`): 400/401 the
   generic message, 429 "try again in…", network/5xx "can't reach the
   server". The login page has no Remember me, Privacy or Terms; a forgotten
-  password is "ask an admin to reset it".
+  password is "ask an admin to reset it". Its logo is the app header's
+  storefront (lucide `Store`, #728).
 - Change password (#88) is in the profile menu of both layouts
   (`UserProfileMenu`, `ChangePasswordDialog`). A wrong current password
   (`USER_WRONG_PASSWORD`, a 403) is inline; a success logs out through
