@@ -545,7 +545,7 @@ describe('UserLayout sidebar below lg: a drawer (#89)', () => {
         const main = document.querySelector('main')!;
         expect(main.classList.contains('relative')).toBe(true);
         expect(main.classList.contains('overflow-y-auto')).toBe(true);
-        const root = document.querySelector('.h-screen')!;
+        const root = document.querySelector('.h-dvh')!;
         expect(root.classList.contains('overflow-hidden')).toBe(true);
         menuButton().focus();
         menuButton().click();

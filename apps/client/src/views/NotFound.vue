@@ -9,9 +9,7 @@
         <div
             :class="[
                 'flex flex-col items-center justify-center px-6 py-10 text-center',
-                frame
-                    ? 'min-h-0 flex-1 overflow-y-auto'
-                    : 'min-h-screen bg-paper',
+                frame ? 'min-h-0 flex-1 overflow-y-auto' : 'min-h-dvh bg-paper',
             ]"
         >
             <PageHeader title="Page not found" />

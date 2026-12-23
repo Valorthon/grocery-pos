@@ -1279,6 +1279,9 @@ requestId}`. A 5xx never carries details or internals.
   whole line normally shows at 360x640 and 375x667, Undo bar included (not
   with e.g. a two-line name plus the stock warning), and the footer's
   Amount Due fits ₱9,999,999.99 at 320px.
+- Page heights use `dvh`, never `h-screen`/`100vh` (#720; layouts, toasts,
+  tender sheet; `layout-drift.spec.ts` checks all client source): on a phone
+  100vh is the height without the address bar, so the bottom was hidden.
 - Crossing `lg` with the focus in the tender panel keeps it on the same
   control: shrinking opens the sheet, growing closes it without returning
   the focus to its opener.

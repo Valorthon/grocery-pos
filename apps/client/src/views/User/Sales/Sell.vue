@@ -209,7 +209,7 @@
                     :aria-modal="isLarge ? undefined : 'true'"
                     :aria-label="isLarge ? undefined : 'Tender'"
                     :tabindex="isLarge ? undefined : -1"
-                    class="w-full lg:w-[400px] bg-surface lg:border-l border-line flex flex-col justify-between shrink-0 shadow-xs z-30 max-h-[90vh] overflow-y-auto rounded-t-2xl lg:max-h-none lg:overflow-visible lg:rounded-none focus:outline-none focus-within:ring-2 focus-within:ring-inset focus-within:ring-leaf-400"
+                    class="w-full lg:w-[400px] bg-surface lg:border-l border-line flex flex-col justify-between shrink-0 shadow-xs z-30 max-h-[90dvh] overflow-y-auto rounded-t-2xl lg:max-h-none lg:overflow-visible lg:rounded-none focus:outline-none focus-within:ring-2 focus-within:ring-inset focus-within:ring-leaf-400"
                     @keydown="onTenderKeydown"
                 >
                     <RegisterTenderPanel

@@ -96,7 +96,7 @@ const notices = computed(() =>
 const placement = computed<Placement>(() => {
     if (uiStore.toastPlacement === 'top-right' && errors.value.length) {
         return {
-            stack: 'top-4 left-1/2 -translate-x-1/2 items-center max-h-[calc(100vh-2rem)]',
+            stack: 'top-4 left-1/2 -translate-x-1/2 items-center max-h-[calc(100dvh-2rem)]',
             items: 'items-center',
         };
     }

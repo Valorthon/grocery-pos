@@ -13,11 +13,11 @@ const CENTER = 'left-1/2 -translate-x-1/2 items-center';
 const FIXED: Record<Exclude<ToastPlacement, 'register'>, Placement> = {
     /** Bottom-centre below sm, the phone convention (#631); top-right from sm. */
     'top-right': {
-        stack: 'bottom-4 left-1/2 -translate-x-1/2 items-center max-h-[calc(100vh-2rem)] sm:bottom-auto sm:top-4 sm:left-auto sm:right-4 sm:translate-x-0 sm:items-end',
+        stack: 'bottom-4 left-1/2 -translate-x-1/2 items-center max-h-[calc(100dvh-2rem)] sm:bottom-auto sm:top-4 sm:left-auto sm:right-4 sm:translate-x-0 sm:items-end',
         items: 'items-center sm:items-end',
     },
     'bottom-center': {
-        stack: `bottom-4 ${CENTER} max-h-[calc(100vh-2rem)]`,
+        stack: `bottom-4 ${CENTER} max-h-[calc(100dvh-2rem)]`,
         items: 'items-center',
     },
 };
@@ -29,17 +29,17 @@ const FIXED: Record<Exclude<ToastPlacement, 'register'>, Placement> = {
  * there is no footer and the Undo bar reaches 105px (measured in #714).
  */
 export const REGISTER_BOTTOM = {
-    plain: 'bottom-24 max-h-[calc(100vh-7rem)] lg:bottom-4 lg:max-h-[calc(100vh-2rem)]',
+    plain: 'bottom-24 max-h-[calc(100dvh-7rem)] lg:bottom-4 lg:max-h-[calc(100dvh-2rem)]',
     aboveUndo:
-        'bottom-44 max-h-[calc(100vh-12rem)] sm:bottom-48 sm:max-h-[calc(100vh-13rem)] lg:bottom-28 lg:max-h-[calc(100vh-8rem)]',
+        'bottom-44 max-h-[calc(100dvh-12rem)] sm:bottom-48 sm:max-h-[calc(100dvh-13rem)] lg:bottom-28 lg:max-h-[calc(100dvh-8rem)]',
 } as const;
 
 /** Admin layout with a modal open: top-centre on phones, top-right from sm. */
 export const ADMIN_MODAL_TOP =
-    'top-4 left-1/2 -translate-x-1/2 items-center max-h-[calc(100vh-2rem)] sm:left-auto sm:right-4 sm:translate-x-0 sm:items-end';
+    'top-4 left-1/2 -translate-x-1/2 items-center max-h-[calc(100dvh-2rem)] sm:left-auto sm:right-4 sm:translate-x-0 sm:items-end';
 
 /** While the tender sheet is open: the top of the page, centred. */
-export const REGISTER_TOP = `top-4 ${CENTER} max-h-[calc(100vh-2rem)]`;
+export const REGISTER_TOP = `top-4 ${CENTER} max-h-[calc(100dvh-2rem)]`;
 
 /**
  * On the register (#85): at the top while the tender sheet is open (its
