@@ -3,12 +3,19 @@
         Outside the app root, and exempt from the inert background while a
         modal is open (issue #22): a failed save's toast must stay readable
         and dismissable over the dialog that is still open.
+        w-max (issue #714): a box anchored at the middle would otherwise
+        shrink to the half of the screen beside its anchor; the max widths
+        still cap it. On the plain page only the toasts take presses, as a
+        short toast leaves empty room beside it in a wide stack. Over a
+        modal the whole stack does: a near miss of a toast's × must not
+        reach the backdrop, which would close the dialog.
     -->
     <Teleport to="body">
         <div
             data-inert-exempt
             :class="[
-                'fixed z-[60] flex flex-col gap-2 max-w-[calc(100vw-2rem)] sm:max-w-md overflow-y-auto',
+                'fixed z-[60] flex flex-col gap-2 w-max max-w-[calc(100vw-2rem)] sm:max-w-md overflow-y-auto',
+                anyModalOpen ? 'pointer-events-auto' : 'pointer-events-none',
                 placement.stack,
             ]"
             :style="placement.style"
