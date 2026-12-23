@@ -297,6 +297,30 @@ The release's `mongodump.exe`/`mongorestore.exe` (components.json
 device check, Windows paths in tool config files, and measured backup/restore
 time on the 4 GB qualification machine (#357/#366).
 
+### The parent folder's permissions
+
+`acl.mjs` secures `C:\ProgramData\Valorthon` before anything is created in
+it: SYSTEM and Administrators full control, Users read only, nothing
+inherited from ProgramData (whose rights let any user create entries). Users
+keep read because `GroceryPOS-Terminal` inherits from it, and a terminal's
+help and shortcut icons open from there as the logged-on user. `GroceryPOS`,
+`GroceryPOS-Handover` and `GroceryPOS-Verify` do not inherit, so they stay
+closed to Users and keep the services' own grants.
+
+- **restore / verify --from onto an empty data root** create it, or tighten an
+  existing one (#726: installations before that left it with ProgramData's
+  rights). They refuse, changing nothing, when it is a link or its owner is
+  not SYSTEM or Administrators, or when any entry in it is a link or has
+  another owner: a standard user could have put it there while the folder was
+  open, and an owner keeps control whatever the parent allows. The entries
+  are checked again after tightening, when nobody else can add one. An
+  administrator's own account as owner is refused too, because programs that
+  account runs without elevation control the folder. `verify --from` also
+  refuses an existing data root with another owner.
+- **install, repair and upgrade** do the same but only warn about what they
+  leave alone (`secureParentOrWarn`), and tighten the folder even when an
+  entry in it has another owner.
+
 ### Interrupted export verification
 
 An export check on a replacement PC reserves

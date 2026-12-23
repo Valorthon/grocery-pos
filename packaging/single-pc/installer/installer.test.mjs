@@ -765,6 +765,11 @@ function recordingContext(dir, { failProvisionOnce = false } = {}) {
             }
             return { code: 0 };
         },
+        parentWarnings: [],
+        async secureParent(parent) {
+            log.push(['secure-parent', parent]);
+            return ctx.parentWarnings;
+        },
         async provision(options) {
             log.push(['provision', options.dataRoot]);
             log.push(['provision-lan', options.lanIp]);
@@ -843,6 +848,11 @@ test('install, repair, uninstall and reinstall keep data, secrets and the releas
     ]);
     const flat = ctx.log.map((e) => e.join(' '));
     const at = (pattern) => flat.findIndex((line) => pattern.test(line));
+    // ProgramData\Valorthon is secured before anything is created in it (#726).
+    assert.equal(
+        flat[at(/^provision /) - 1],
+        `secure-parent ${join(where.dataRoot, '..')}`,
+    );
     assert.ok(
         at(/^icacls\.exe .*NT SERVICE/) > at(/ install$/),
         'ACLs after registration',
@@ -896,7 +906,12 @@ test('install, repair, uninstall and reinstall keep data, secrets and the releas
     // An older release's owner guide shortcut is deleted by repair (#614);
     // upgrade's switch runs the same repair.
     await writeFile(where.obsoleteShortcuts[0], 'lnk');
-    await runInstaller({ mode: 'repair', ...pinned }, ctx);
+    // A parent it can't secure is named and never fails the repair (#726).
+    ctx.parentWarnings = ['the parent was left as it is'];
+    const repaired = await runInstaller({ mode: 'repair', ...pinned }, ctx);
+    assert.ok(repaired.warnings.includes('the parent was left as it is'));
+    assert.ok(ctx.log.some((e) => e[0] === 'secure-parent'));
+    ctx.parentWarnings = [];
     assert.equal(existsSync(where.obsoleteShortcuts[0]), false);
     assert.deepEqual(
         ctx.log.filter((e) => e[0] === 'stop').map((e) => e[1]),

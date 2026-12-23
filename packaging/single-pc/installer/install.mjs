@@ -62,6 +62,7 @@ import {
     mongoDriver,
     readRootPassword,
 } from '../backup/backup.mjs';
+import { secureParentOrWarn } from '../backup/acl.mjs';
 import { sha256, verifyTree } from './bundle.mjs';
 import { readStoredLanIp } from './terminal.mjs';
 import {
@@ -586,6 +587,15 @@ async function installOrRepair(options, ctx, log) {
                 complete: false,
             });
         };
+
+        // ProgramData\Valorthon (#726): created secured, or an older
+        // installation's tightened. What isn't ours to change is only named.
+        for (const warning of await (ctx.secureParent ?? secureParentOrWarn)(
+            dirname(loc.dataRoot),
+        )) {
+            warnings.push(warning);
+            log(`warning: ${warning}`);
+        }
 
         log('provision: database, secrets and configuration');
         await ctx.provision({

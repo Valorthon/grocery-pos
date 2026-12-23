@@ -372,7 +372,11 @@ and grant `Everyone` full control (`icacls <path> /grant *S-1-1-0:(OI)(CI)F`);
 (c) as a standard user, create `C:\ProgramData\Valorthon` itself (on a PC
 where it does not exist yet); (d) as an administrator, make
 `C:\ProgramData\Valorthon\GroceryPOS` a junction to another folder
-(`mklink /J`). After the real restore, `icacls` on the data root and
+(`mklink /J`). Then, for a PC that had Grocery POS before: as an
+administrator, delete everything in `C:\ProgramData\Valorthon` but keep the
+folder, and give it back the rights older releases left
+(`icacls C:\ProgramData\Valorthon /reset`); do the real `restore-verify` and
+restore on it. After the real restore, `icacls` on the data root and
 `secrets\` shows owner Administrators, no inherited entries, SYSTEM and
 Administrators only (plus the service grants after install).
 `-Mode restore-verify` on the fresh PC must leave no
@@ -389,7 +393,10 @@ match the bundle manifest" / "unlisted file") with nothing changed; missing
 `-Confirm` and a relative `-From` are refused; hostile folders are refused
 before any secret is copied: (a) "already exists and is owned by S-1-5-21-…",
 (b) "is not admin-only (grants S-1-1-0)", (c) "C:\ProgramData\Valorthon is
-owned by …", (d) "is a link or junction"; the real restore needs
+already exists and is owned by …", (d) "is a link or junction"; the real
+restore is not refused over the folder left behind, and
+`icacls C:\ProgramData\Valorthon` then shows only SYSTEM and Administrators
+`(F)` and Users `(RX)`, none with `(I)`; the real restore needs
 `-Confirm`; data and logins restored; everyone must log in again; harness
 `backup-status` passes after the first new backup.
 

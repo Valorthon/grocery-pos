@@ -751,7 +751,25 @@ test('a fresh restore makes the root and secrets admin-only before copying secre
     let n = 0;
     // Recorded Windows answers: Get-Acl facts per path (default admin-only),
     // icacls succeeds; `onIcacls` lets a test act between the steps.
-    const run = async ({ prepare, acl = {}, onIcacls } = {}) => {
+    // Replacing the parent's access list leaves `acl.tightened`, default SAFE.
+    const SAFE = {
+        ...ADMIN,
+        Sids: [...ADMIN.Sids, 'S-1-5-32-545'],
+        Rules: [
+            {
+                Sid: 'S-1-5-32-545',
+                Allow: true,
+                Rights: 0x1200a9,
+                InheritOnly: false,
+            },
+        ],
+    };
+    const run = async ({
+        prepare,
+        acl = {},
+        children = () => [],
+        onIcacls,
+    } = {}) => {
         const base = join(dir, `case-${n++}`);
         const parent = join(base, 'Valorthon');
         const paths = layout(join(parent, 'GroceryPOS'));
@@ -764,6 +782,17 @@ test('a fresh restore makes the root and secrets admin-only before copying secre
                 onIcacls?.(args, paths);
                 return '';
             }
+            const command = args.at(-1);
+            if (command.includes('SetAccessControl')) {
+                acl = { ...acl, Valorthon: acl.tightened ?? SAFE };
+                return '';
+            }
+            if (command.includes('Get-ChildItem'))
+                return JSON.stringify({
+                    Children: children(
+                        calls.some((c) => c.includes('SetAccessControl')),
+                    ),
+                });
             const path = Object.keys(acl).find((k) =>
                 args.at(-1).replaceAll('\\', '/').includes(`/${k}'`),
             );
@@ -792,8 +821,12 @@ test('a fresh restore makes the root and secrets admin-only before copying secre
             );
         assert.equal(
             good.calls.filter((c) => c.includes('/inheritance:r')).length,
-            3,
+            2, // the root and secrets; the parent stays readable
         );
+        const { parentAclStep } = await import('./acl.mjs');
+        const tightened = parentAclStep(good.parent).flat().join(' ');
+        assert.ok(good.calls.includes(tightened));
+        assert.match(tightened, /D:P\(A;OICI;FA;;;SY\)\(A;OICI;FA;;;BA\)/);
 
         // An existing parent owned by a standard user: refused, nothing made.
         const ownedParent = await run({
@@ -809,12 +842,82 @@ test('a fresh restore makes the root and secrets admin-only before copying secre
         });
         assert.match(
             hostileParent.error.message,
-            /Valorthon is owned by S-1-5-21/,
+            /Valorthon already exists and is owned by S-1-5-21.*delete it if nothing in it is worth keeping/,
         );
+        const changed = (r) =>
+            r.calls.some(
+                (c) => c.startsWith('icacls') || c.includes('SetAccessControl'),
+            );
         assert.ok(!existsSync(hostileParent.paths.root));
-        assert.ok(!hostileParent.calls.some((c) => c.startsWith('icacls')));
+        assert.ok(!changed(hostileParent));
 
-        // An admin-owned parent must not let Users replace/delete its children.
+        // An earlier installation's parent (#726): admin-owned, with
+        // ProgramData's rights for Users. Tightened, never re-owned.
+        const PROGRAM_DATA = {
+            ...ADMIN,
+            Rules: [
+                {
+                    Sid: 'S-1-5-32-545',
+                    Allow: true,
+                    Rights: 0x116,
+                    InheritOnly: false,
+                },
+            ],
+        };
+        const earlier = await run({
+            prepare: ({ parent }) => mkdir(parent),
+            acl: { Valorthon: PROGRAM_DATA },
+            children: () => [
+                {
+                    Name: 'GroceryPOS-Handover',
+                    Link: false,
+                    Owner: 'S-1-5-32-544',
+                },
+            ],
+        });
+        assert.ok(earlier.ok, earlier.error?.message);
+        assert.ok(
+            earlier.calls.includes(
+                parentAclStep(earlier.parent).flat().join(' '),
+            ),
+        );
+        assert.ok(
+            !earlier.calls.some((c) =>
+                c.startsWith(`icacls ${earlier.parent} `),
+            ),
+        );
+
+        // What a user prepared in it while it was open: refused, unchanged.
+        for (const [child, message] of [
+            [
+                { Name: 'GroceryPOS', Link: false, Owner: USER.Owner },
+                /GroceryPOS already exists and is owned by S-1-5-21/,
+            ],
+            [
+                { Name: 'x', Link: true, Owner: 'S-1-5-32-544' },
+                /x is a link or junction/,
+            ],
+            [{ Name: 'x', Link: false, Owner: null }, /owned by unknown/],
+        ]) {
+            const planted = await run({
+                prepare: ({ parent }) => mkdir(parent),
+                acl: { Valorthon: PROGRAM_DATA },
+                children: () => [child],
+            });
+            assert.match(planted.error.message, message);
+            assert.ok(!existsSync(planted.paths.root));
+            assert.ok(!changed(planted));
+            // Planted between the check and the tightening: seen after it.
+            const late = await run({
+                prepare: ({ parent }) => mkdir(parent),
+                acl: { Valorthon: PROGRAM_DATA },
+                children: (after) => (after ? [child] : []),
+            });
+            assert.match(late.error.message, message);
+            assert.ok(!existsSync(late.paths.root));
+        }
+
+        // A grant that survives tightening: refused, naming who and what.
         const unsafeParent = await run({
             prepare: ({ parent }) => mkdir(parent),
             acl: {
@@ -829,9 +932,15 @@ test('a fresh restore makes the root and secrets admin-only before copying secre
                         },
                     ],
                 },
+                get tightened() {
+                    return this.Valorthon;
+                },
             },
         });
-        assert.match(unsafeParent.error.message, /mutation rights to S-1-1-0/);
+        assert.match(
+            unsafeParent.error.message,
+            /Valorthon can be changed by Everyone \(S-1-1-0\), not only by administrators/,
+        );
         assert.ok(!existsSync(unsafeParent.paths.root));
         const inheritedMutation = await run({
             prepare: ({ parent }) => mkdir(parent),
@@ -849,11 +958,8 @@ test('a fresh restore makes the root and secrets admin-only before copying secre
                 },
             },
         });
-        assert.match(
-            inheritedMutation.error.message,
-            /mutation rights to S-1-5-32-545/,
-        );
-        assert.ok(!existsSync(inheritedMutation.paths.root));
+        assert.ok(inheritedMutation.ok, inheritedMutation.error?.message);
+        assert.ok(changed(inheritedMutation));
         const creatorOwner = await run({
             prepare: ({ parent }) => mkdir(parent),
             acl: {
@@ -889,6 +995,10 @@ test('a fresh restore makes the root and secrets admin-only before copying secre
             },
         });
         assert.ok(readableParent.ok, readableParent.error?.message);
+        assert.ok(
+            !readableParent.calls.some((c) => c.includes('SetAccessControl')),
+            'an already secured parent is left as it is',
+        );
 
         // A pre-created root owned by a standard user: refused, untouched.
         const hostileRoot = await run({
@@ -1004,6 +1114,106 @@ test('a raced parent is inspected before any ACL operation (#366)', async () => 
             /owned by S-1-5-21-hostile/,
         );
         assert.deepEqual(calls, ['powershell.exe']);
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});
+
+test('the installer creates or tightens the parent, and only warns about the rest (#726)', async () => {
+    const { secureParentOrWarn, parentAclStep } = await import('./acl.mjs');
+    const { symlink } = await import('node:fs/promises');
+    const dir = await mkdtemp(join(tmpdir(), 'gpos-parent-warn-'));
+    const admin = 'S-1-5-32-544';
+    const open = [
+        {
+            Sid: 'S-1-5-32-545',
+            Allow: true,
+            Rights: 0x116,
+            InheritOnly: false,
+        },
+    ];
+    let n = 0;
+    const run = async ({
+        prepare = (parent) => mkdir(parent),
+        owner = admin,
+        rules = open,
+        children = [],
+        fail,
+    } = {}) => {
+        const parent = join(dir, `case-${n++}`);
+        await prepare(parent);
+        const calls = [];
+        const exec = (file, args) => {
+            const call = [file, ...args].join(' ');
+            calls.push(call);
+            if (fail?.(call)) throw new Error(`Command failed: ${call}`);
+            if (call.includes('SetAccessControl')) rules = [];
+            if (call.includes('Get-ChildItem'))
+                return JSON.stringify({ Children: children });
+            return JSON.stringify({ Owner: owner, Sids: [], Rules: rules });
+        };
+        const warnings = await secureParentOrWarn(parent, {
+            platform: 'win32',
+            exec,
+        });
+        const step = parentAclStep(parent).flat().join(' ');
+        return {
+            parent,
+            warnings,
+            tightened: calls.includes(step),
+            owned: calls.some((c) => c.includes('/setowner')),
+        };
+    };
+    try {
+        const made = await run({ prepare: () => {} });
+        assert.ok(existsSync(made.parent));
+        assert.deepEqual(
+            [made.warnings, made.tightened, made.owned],
+            [[], true, true],
+        );
+        const earlier = await run();
+        assert.deepEqual(
+            [earlier.warnings, earlier.tightened, earlier.owned],
+            [[], true, false],
+        );
+        const again = await run({ rules: [] });
+        assert.deepEqual([again.warnings, again.tightened], [[], false]);
+
+        // Tightened all the same; what somebody else owns is named.
+        const planted = await run({
+            children: [
+                { Name: 'x', Link: false, Owner: 'S-1-5-21-1' },
+                { Name: 'GroceryPOS', Link: false, Owner: admin },
+            ],
+        });
+        assert.ok(planted.tightened);
+        assert.equal(planted.warnings.length, 1);
+        assert.match(planted.warnings[0], /x already exists and is owned by/);
+        assert.match(planted.warnings[0], /Delete nothing; ask your vendor/);
+
+        // Left alone: another owner (TrustedInstaller and an administrator's
+        // own SID included), a link, and a failing tool.
+        for (const owner of [
+            'S-1-5-21-1-2-3-1001',
+            'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464',
+        ]) {
+            const foreign = await run({ owner });
+            assert.ok(!foreign.tightened && !foreign.owned);
+            assert.ok(foreign.warnings[0].includes(`owned by ${owner}`));
+        }
+        const link = await run({
+            prepare: async (parent) => {
+                await mkdir(`${parent}-target`);
+                await symlink(`${parent}-target`, parent, 'junction');
+            },
+        });
+        assert.ok(!link.tightened);
+        assert.match(link.warnings[0], /is a link or junction/);
+        const failing = await run({
+            fail: (call) => call.includes('SetAccessControl'),
+        });
+        assert.equal(failing.warnings.length, 1);
+        assert.match(failing.warnings[0], /could not be secured \(Error\)/);
     } finally {
         await rm(dir, { recursive: true, force: true });
     }

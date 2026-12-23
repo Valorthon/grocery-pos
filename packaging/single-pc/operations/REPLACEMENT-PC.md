@@ -59,6 +59,14 @@ its own (a reinstall) and keeps the restored users.
     file there, and runs `restore.mjs` (or `backup.mjs verify`) with
     `mongod`, the Database Tools and the API driver from that copy. The data
     root is always `C:\ProgramData\Valorthon\GroceryPOS`.
+    On a PC that had Grocery POS before, or was a LAN terminal,
+    `C:\ProgramData\Valorthon` is still there. Both commands make it
+    changeable by administrators only and go on. They refuse, before copying
+    anything, if it or something in it is a link or belongs to anyone but
+    Windows or the administrators, because a standard user may have prepared
+    it. The message names the folder: look at what it holds, delete it as an
+    administrator if nothing in it is worth keeping (else ask your vendor),
+    then run the command again.
     `-Confirm` must repeat the backup id exactly. The tool places the
     backup's identity and secrets, provisions the database, restores, and
     takes older data forward to this release. If it stops part-way, re-run

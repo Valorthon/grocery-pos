@@ -16,15 +16,17 @@ import fsPromises, {
     mkdtemp,
     readFile,
     readdir,
+    rename,
     rm,
     stat,
+    symlink,
     writeFile,
 } from 'node:fs/promises';
 import { request } from 'node:http';
 import { connect } from 'node:net';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, describe, test } from 'node:test';
 import {
@@ -33,7 +35,14 @@ import {
     windowsGrants,
 } from '../runtime/ports-helper.test.mjs';
 import { boundedWait } from '../proof/policy.mjs';
-import { secureFolderSteps } from './acl.mjs';
+import { rmBusy } from '../runtime/retry.mjs';
+import {
+    aclProblems,
+    aclQuery,
+    realExec,
+    secureFolderSteps,
+    secureParentOrWarn,
+} from './acl.mjs';
 import { backupStatus, createBackup, prune } from './backup.mjs';
 import { DB_USERS, ORIGIN, PORTS, layout } from '../runtime/layout.mjs';
 import { DATA_VERSION } from '../upgrade/migrations.mjs';
@@ -1198,5 +1207,272 @@ describe(
             const again = await backup('create', target.root);
             assert.equal(again.code, 0, again.stderr);
         });
+
+        // Real NTFS permissions and Windows PowerShell; the decisions are in
+        // backup.test.mjs for every system.
+        describe(
+            'a PC that had Grocery POS before (#726)',
+            { skip: process.platform !== 'win32' && 'needs Windows' },
+            () => {
+                const ADMIN = '*S-1-5-32-544';
+                const USERS = 'S-1-5-32-545';
+                const icacls = (...args) =>
+                    execFileSync('icacls', args, { stdio: 'ignore' });
+                const aclOf = (path) => JSON.parse(realExec(...aclQuery(path)));
+                /** Users' rights on a folder itself. */
+                const usersRights = (path) =>
+                    aclOf(path)
+                        .Rules.filter((r) => r.Sid === USERS && !r.InheritOnly)
+                        .reduce((all, r) => all | r.Rights, 0);
+                const canCreate = (rights) => (rights & 0x6) !== 0;
+                const canRead = (rights) => (rights & 0x1200a9) === 0x1200a9;
+
+                let n = 0;
+                /** A folder with ProgramData's own rights, holding a
+                 *  Valorthon made as the installer used to: a plain mkdir. */
+                async function programData() {
+                    const base = join(dir, `ProgramData-${n++}`);
+                    await mkdir(base);
+                    icacls(base, '/setowner', ADMIN);
+                    icacls(
+                        base,
+                        '/inheritance:r',
+                        '/grant:r',
+                        '*S-1-5-18:(OI)(CI)F',
+                        `${ADMIN}:(OI)(CI)F`,
+                        '*S-1-3-0:(OI)(CI)(IO)F',
+                    );
+                    icacls(base, '/grant', `*${USERS}:(OI)(CI)RX`);
+                    icacls(base, '/grant', `*${USERS}:(CI)(WD,AD,WEA,WA)`);
+                    const parent = join(base, 'Valorthon');
+                    await mkdir(parent);
+                    icacls(parent, '/setowner', ADMIN);
+                    assert.ok(canCreate(usersRights(parent)));
+                    return {
+                        parent,
+                        target: layout(join(parent, 'GroceryPOS')),
+                    };
+                }
+                const exportedId = async () =>
+                    JSON.parse(
+                        await readFile(join(exported, 'manifest.json'), 'utf8'),
+                    ).backupId;
+
+                test('restore-verify and restore work after GroceryPOS is gone, and the parent is secured', async () => {
+                    await stopService(service);
+                    service = undefined;
+                    const { parent, target } = await programData();
+                    const earlier = await run([
+                        provisionCli,
+                        '--data-root',
+                        target.root,
+                        '--mongod',
+                        MONGOD,
+                        '--api',
+                        apiDir,
+                    ]).done;
+                    assert.equal(earlier.code, 0, earlier.stderr);
+                    await rmBusy(target.root, { recursive: true, force: true });
+                    assert.ok(canCreate(usersRights(parent)));
+
+                    // What else may be there: a protected folder and a LAN
+                    // terminal's, whose help and icons standard users open.
+                    const handover = join(parent, 'GroceryPOS-Handover');
+                    await mkdir(handover);
+                    for (const [file, args] of secureFolderSteps(handover))
+                        execFileSync(file, args, { stdio: 'ignore' });
+                    const kept = aclOf(handover);
+                    const terminal = join(parent, 'GroceryPOS-Terminal');
+                    const help = join(terminal, 'help');
+                    await mkdir(help, { recursive: true });
+                    await writeFile(join(help, 'index.html'), 'help');
+                    for (const path of [terminal, help])
+                        icacls(path, '/setowner', ADMIN);
+                    // A link deeper down: its target must not be rewritten.
+                    const outside = join(dir, 'outside');
+                    await mkdir(join(outside, 'inner'), { recursive: true });
+                    const outsideAcls = [
+                        aclOf(outside),
+                        aclOf(join(outside, 'inner')),
+                    ];
+                    await symlink(outside, join(terminal, 'link'), 'junction');
+
+                    const checked = await backup(
+                        'verify',
+                        target.root,
+                        '--from',
+                        exported,
+                    );
+                    assert.equal(checked.code, 0, checked.stderr);
+                    assert.deepEqual((await readdir(parent)).sort(), [
+                        'GroceryPOS-Handover',
+                        'GroceryPOS-Terminal',
+                    ]);
+                    const secured = aclOf(parent);
+                    assert.equal(secured.Owner, 'S-1-5-32-544');
+                    assert.deepEqual([...secured.Sids].sort(), [
+                        'S-1-5-18',
+                        'S-1-5-32-544',
+                        USERS,
+                    ]);
+
+                    const result = await restoreRun(
+                        target.root,
+                        exported,
+                        '--confirm',
+                        await exportedId(),
+                    );
+                    assert.equal(result.code, 0, result.stderr);
+                    assert.match(
+                        result.stdout,
+                        /"replacementInstallation": true/,
+                    );
+                    assert.deepEqual(aclOf(parent), secured);
+                    for (const path of [target.root, target.dirs.secrets])
+                        assert.deepEqual(aclProblems(aclOf(path)), []);
+
+                    assert.deepEqual(aclOf(handover), kept);
+                    for (const path of [
+                        parent,
+                        terminal,
+                        help,
+                        join(help, 'index.html'),
+                    ]) {
+                        const rights = usersRights(path);
+                        assert.ok(canRead(rights), `${path} readable`);
+                        assert.ok(!canCreate(rights), `${path} not writable`);
+                    }
+                    assert.deepEqual(
+                        [aclOf(outside), aclOf(join(outside, 'inner'))],
+                        outsideAcls,
+                    );
+                });
+
+                test('a junction, a foreign owner or a planted child is refused and left as it was', async () => {
+                    const id = await exportedId();
+                    const refused = async (target, message) => {
+                        for (const result of [
+                            await backup(
+                                'verify',
+                                target.root,
+                                '--from',
+                                exported,
+                            ),
+                            await restoreRun(
+                                target.root,
+                                exported,
+                                '--confirm',
+                                id,
+                            ),
+                        ]) {
+                            assert.equal(result.code, 3, result.stderr);
+                            assert.match(result.stderr, message);
+                            assert.doesNotMatch(result.stderr, /is grants/);
+                        }
+                        assert.ok(!existsSync(target.dirs.secrets));
+                        assert.ok(!existsSync(`${target.root}-Verify`));
+                    };
+
+                    // Owned by Users, as by any account but an administrator.
+                    const foreign = await programData();
+                    icacls(foreign.parent, '/setowner', `*${USERS}`);
+                    let before = aclOf(foreign.parent);
+                    await refused(
+                        foreign.target,
+                        /Valorthon already exists and is owned by Users \(S-1-5-32-545\)/,
+                    );
+                    assert.deepEqual(aclOf(foreign.parent), before);
+                    const [warning] = await secureParentOrWarn(foreign.parent);
+                    assert.match(warning, /owned by Users/);
+                    assert.deepEqual(aclOf(foreign.parent), before);
+
+                    // The parent itself a junction.
+                    const linked = await programData();
+                    const real = `${linked.parent}-real`;
+                    await rename(linked.parent, real);
+                    await symlink(real, linked.parent, 'junction');
+                    before = aclOf(real);
+                    await refused(
+                        linked.target,
+                        /Valorthon is a link or junction/,
+                    );
+                    assert.match(
+                        (await secureParentOrWarn(linked.parent))[0],
+                        /link or junction/,
+                    );
+                    assert.deepEqual(aclOf(real), before);
+                    assert.deepEqual(await readdir(real), []);
+
+                    // Children: an empty GroceryPOS a user made, one that
+                    // poses as an installation, and a junction.
+                    for (const [message, plant] of [
+                        [
+                            /GroceryPOS already exists and is owned by Users/,
+                            (t) => mkdir(t.root),
+                        ],
+                        [
+                            /owned by Users/,
+                            async (t) => {
+                                await mkdir(t.dirs.state, { recursive: true });
+                                await writeFile(
+                                    t.install,
+                                    JSON.stringify({
+                                        schema: 1,
+                                        installationId: 'planted',
+                                    }),
+                                );
+                            },
+                        ],
+                        [
+                            /GroceryPOS is a link or junction/,
+                            async (t) => {
+                                await mkdir(`${t.root}-loot`);
+                                icacls(`${t.root}-loot`, '/setowner', ADMIN);
+                                await symlink(
+                                    `${t.root}-loot`,
+                                    t.root,
+                                    'junction',
+                                );
+                            },
+                        ],
+                    ]) {
+                        const { parent, target } = await programData();
+                        await plant(target);
+                        if (!/link/.test(message.source))
+                            icacls(target.root, '/setowner', `*${USERS}`);
+                        const was = aclOf(parent);
+                        if (existsSync(target.install)) {
+                            const checked = await backup(
+                                'verify',
+                                target.root,
+                                '--from',
+                                exported,
+                            );
+                            assert.equal(checked.code, 3, checked.stderr);
+                            assert.match(checked.stderr, message);
+                            assert.ok(!existsSync(target.dirs.backups));
+                        } else await refused(target, message);
+                        assert.deepEqual(aclOf(parent), was);
+                        // The installer tightens the parent and names it.
+                        const warnings = await secureParentOrWarn(parent);
+                        assert.equal(warnings.length, 1, warnings.join());
+                        assert.match(warnings[0], message);
+                        assert.ok(!canCreate(usersRights(parent)));
+                    }
+                });
+
+                test('a new installation creates the parent secured', async () => {
+                    const base = dirname((await programData()).parent);
+                    const parent = join(base, 'New');
+                    assert.deepEqual(await secureParentOrWarn(parent), []);
+                    const made = aclOf(parent);
+                    assert.equal(made.Owner, 'S-1-5-32-544');
+                    assert.ok(canRead(usersRights(parent)));
+                    assert.ok(!canCreate(usersRights(parent)));
+                    assert.deepEqual(await secureParentOrWarn(parent), []);
+                    assert.deepEqual(aclOf(parent), made);
+                });
+            },
+        );
     },
 );

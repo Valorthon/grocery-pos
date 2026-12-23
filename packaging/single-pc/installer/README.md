@@ -117,6 +117,11 @@ Exit codes: 0 done, 1 failed (data kept; run the printed resume command:
 | `%ProgramData%\Valorthon\GroceryPOS\`                     | data root (#360), plus `state\installer.json`                           |
 | `%ProgramData%\Valorthon\GroceryPOS-Handover\`            | first administrator's temporary password (SYSTEM + Administrators only) |
 
+Install, repair and upgrade make `%ProgramData%\Valorthon` itself
+changeable by SYSTEM and Administrators only (Users may read it), or warn
+and leave it alone when it is a link or has another owner; see
+[../backup/README.md](../backup/README.md) "The parent folder's permissions".
+
 `Install.ps1` never runs anything from the bundle folder, which may be
 user-writable (USB stick, Downloads): it checks the manifest's SHA-256
 against `-ManifestSha256`, copies `release\node` and `release\tools` into a
