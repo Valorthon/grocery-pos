@@ -1239,12 +1239,15 @@ requestId}`. A 5xx never carries details or internals.
   measured ticket column (sidebar included), above the sticky Tender
   footer below `lg`, and above the Undo bar while it shows; while the
   tender sheet is open they move to the top (over the inert page behind
-  the sheet). They never cover the Undo bar or Tender & Charge, nor the
-  scan box except behind an open sheet; they may cover the last ticket
-  rows, and a tall stack the sheet's header.
+  the sheet). A short toast never covers the Undo bar or Tender & Charge, nor the
+  scan box except behind an open sheet; it may cover the last ticket
+  rows. A tall stack (several long messages), or a screen about 600px
+  high or less, can also cover the scan box or the sheet.
   The stack is `w-max` under its max widths (#714), else a box centred by
   `left` gets only half the screen; a long word wraps inside the box, and
-  only the toasts take taps, never the room beside or between them.
+  only the toasts take presses, not the room beside or between them,
+  except while a modal or the tender sheet is open: then the whole stack
+  does, so a near miss of a × never closes the dialog behind it.
 - Focus not obscured (#559): focusing a ticket line or quantity (F4,
   after an add, ↑/↓) scrolls it into view (`block: 'nearest'`). The
   ticket rows' wrapper (`overflow-x-auto`, the real vertical scroller;

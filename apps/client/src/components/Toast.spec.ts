@@ -9,6 +9,7 @@ import {
     useUIStore,
 } from '@/stores/ui';
 import Toast from './Toast.vue';
+import { REGISTER_BOTTOM } from './toast-placement';
 import { type ModalEntry, pushModal, removeModal } from './ui/modal-stack';
 
 let app: App | null = null;
@@ -404,12 +405,68 @@ describe('Toast width (#714)', () => {
         expect(classes(text)).toContain('wrap-anywhere');
     });
 
-    it('takes taps on the toasts only, not on the room beside them', async () => {
+    it('takes presses on the toasts only while no modal is open', async () => {
         useUIStore().queueMessage(Color.INFO, 'Saved');
         await nextTick();
         expect(classes(stack())).toContain('pointer-events-none');
+        expect(classes(stack())).not.toContain('pointer-events-auto');
         expect(classes(toasts()[0])).toContain('pointer-events-auto');
     });
+
+    it('takes every press over a modal, so none reaches its backdrop', async () => {
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        const entry: ModalEntry = {
+            root: () => host,
+            panel: () => host,
+            closable: () => true,
+            close: () => undefined,
+            opener: null,
+        };
+        useUIStore().queueMessage(Color.INFO, 'Saved');
+        pushModal(entry);
+        await nextTick();
+        expect(classes(stack())).toContain('pointer-events-auto');
+        expect(classes(stack())).not.toContain('pointer-events-none');
+
+        removeModal(entry);
+        await nextTick();
+        expect(classes(stack())).toContain('pointer-events-none');
+    });
+});
+
+describe('Register toast offsets (#714)', () => {
+    /** Each breakpoint's bottom offset and max-height cut, in rem. */
+    function offsets(classes: string) {
+        const found: Record<string, { bottom?: number; cut?: number }> = {};
+        for (const name of classes.split(/\s+/)) {
+            const [, at = '', bottom, cut] =
+                /^(?:(\w+):)?(?:bottom-(\d+)|max-h-\[calc\(100vh-(\d+)rem\)\])$/.exec(
+                    name,
+                ) ?? [];
+            found[at] ??= {};
+            if (bottom) found[at].bottom = Number(bottom) / 4;
+            if (cut) found[at].cut = Number(cut);
+        }
+        return found;
+    }
+
+    it.each([
+        ['plain', { '': 6, lg: 1 }],
+        ['aboveUndo', { '': 11, sm: 12, lg: 7 }],
+    ] as const)(
+        '%s keeps 1rem free above the tallest stack at every size',
+        (key, bottoms) => {
+            expect(offsets(REGISTER_BOTTOM[key])).toEqual(
+                Object.fromEntries(
+                    Object.entries(bottoms).map(([at, bottom]) => [
+                        at,
+                        { bottom, cut: bottom + 1 },
+                    ]),
+                ),
+            );
+        },
+    );
 });
 
 describe('ToastItem tokens (#156)', () => {
