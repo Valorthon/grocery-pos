@@ -1595,8 +1595,9 @@ IPv4>` (install/repair; repair and upgrade keep it, `none` turns it off)
   `lanProxy` check (id pinned) is info without LAN terminals, warn when the
   LAN service is stopped or not listening ("LAN terminals cannot connect",
   never an app failure), fail when it is missing. Real-Caddy test:
-  `GPOS_TEST_CADDY=<caddy> pnpm test:single-pc-caddy` (not in CI). Windows
-  execution pending (#401); UDP 123 is #398.
+  `GPOS_TEST_CADDY=<caddy> pnpm test:single-pc-caddy` (not in CI; skipped
+  without the variable, and with it fails on a machine without a private
+  IPv4 address, #718). Windows execution pending (#401); UDP 123 is #398.
 - LAN terminal join (#397): "Make terminal package" (common Start menu,
   elevated, `installer/terminal.mjs package`; refused without a LAN IP)
   writes the public Caddy root, `terminal.json` (URL, root SHA-256 + SHA-1

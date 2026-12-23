@@ -29,7 +29,7 @@ export const SINGLE_PC = resolve(here, '..');
 
 /** Documents a release needs, with text each must contain. */
 export const REQUIRED_DOCS = Object.freeze({
-    'acceptance/RUNBOOK.md': ['Not yet executed', 'Sign-off'],
+    'acceptance/RUNBOOK.md': ['This file is a blank template', 'Sign-off'],
     'operations/INSTALL.md': [
         '-Mode install',
         '-ManifestSha256',
@@ -71,8 +71,8 @@ export const REQUIRED_DOCS = Object.freeze({
 /** Every scenario the runbook must define (A/B kept from the checklist). */
 export const SCENARIOS = Object.freeze([
     ...['A1', 'A2', 'A3', 'A4', 'A5', 'A6'],
-    ...Array.from({ length: 17 }, (_, i) => `B${i + 1}`),
-    ...['C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C7', 'C8', 'R1'],
+    ...Array.from({ length: 18 }, (_, i) => `B${i + 1}`),
+    ...['C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C7', 'C8', 'C9', 'R1'],
     ...Array.from({ length: 13 }, (_, i) => `D${i + 1}`),
 ]);
 
