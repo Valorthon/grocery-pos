@@ -6,7 +6,7 @@ that [../runtime/](../runtime/README.md) (#360) provisions. They do not
 depend on the installer: #362 schedules `create` daily and installs shortcuts;
 #364 takes a backup before an upgrade; #365 reads the status interface.
 
-**Status:** exercised on Linux with real MongoDB 7.0.48 and Database Tools
+**Status:** exercised on Linux with real MongoDB 7.0.50 and Database Tools
 100.20.1 (below). No Windows 10/11 execution yet; see "Windows-only proof".
 
 Owner decisions applied (#357/#363): daily automatic local backups kept 30
@@ -262,7 +262,7 @@ refusals, contents list, checksum/unexpected-file corruption, status never
 trusting folder names, and the Database Tools pin.
 
 Real MongoDB (CI's `db` job extracts `mongod`, `mongodump` and
-`mongorestore` from `mongo:7.0.48` and fails unless its tools are the
+`mongorestore` from `mongo:7.0.50` and fails unless its tools are the
 pinned `mongodbTools.version`, 100.20.1):
 
 ```bash

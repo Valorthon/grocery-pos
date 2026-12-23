@@ -42,10 +42,10 @@ certificate, firewall or customer state is installed by this tool.
 Extract the pinned Node zip into a new test-tools directory. Run its node.exe:
 
 ```powershell
-C:\gpos-tools\node-v22.23.5-win-x64\node.exe .\proof\run.mjs `
+C:\gpos-tools\node-v22.24.0-win-x64\node.exe .\proof\run.mjs `
   --api C:\gpos-proof-api `
-  --node-archive C:\gpos-tools\node-v22.23.5-win-x64.zip `
-  --mongo-archive C:\gpos-tools\mongodb-windows-x86_64-7.0.48.zip `
+  --node-archive C:\gpos-tools\node-v22.24.0-win-x64.zip `
+  --mongo-archive C:\gpos-tools\mongodb-windows-x86_64-7.0.50.zip `
   --output C:\gpos-evidence\architecture-proof.json `
   --commit FULL_40_CHARACTER_GIT_COMMIT
 ```

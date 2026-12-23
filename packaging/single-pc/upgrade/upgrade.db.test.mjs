@@ -65,13 +65,16 @@ class PowerCut extends Error {
 /**
  * A complete installation of release A (data version 1) with populated
  * data and a verified scheduled backup, plus bundle B (data version 2 with
- * one migration). Services run.
+ * one migration). Services run. A is labelled MongoDB 7.0.48, B the pinned
+ * version, so every upgrade here crosses a 7.0 patch bump (#717); both run
+ * the one GPOS_TEST_MONGOD binary.
  */
 async function installation({ fault, migrations } = {}) {
     const dir = await mkdtemp(join(tmpdir(), 'gpos-upgrade-db-'));
     const a = await makeBundle(dir, {
         version: '1.0.0-a',
         appVersion: '1.0.0',
+        mongodb: '7.0.48',
     });
     const registry = migrations ?? testMigrations();
     const b = await makeBundle(dir, {

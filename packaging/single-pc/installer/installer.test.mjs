@@ -164,27 +164,27 @@ test('every bundled component is pinned by https URL, SHA-256 and license', () =
 test('archive entries map onto the runtime release layout', () => {
     const c = (key) => ({ key, ...components[key] });
     assert.equal(
-        placeEntry(c('node'), 'node-v22.23.5-win-x64/node.exe'),
+        placeEntry(c('node'), 'node-v22.24.0-win-x64/node.exe'),
         'node/node.exe',
     );
     assert.equal(
         placeEntry(
             c('mongodb'),
-            'mongodb-win32-x86_64-windows-7.0.48/bin/mongod.exe',
+            'mongodb-win32-x86_64-windows-7.0.50/bin/mongod.exe',
         ),
         'mongodb/bin/mongod.exe',
     );
     assert.equal(
         placeEntry(
             c('mongodb'),
-            'mongodb-win32-x86_64-windows-7.0.48/bin/mongos.exe',
+            'mongodb-win32-x86_64-windows-7.0.50/bin/mongos.exe',
         ),
         undefined,
     );
     assert.equal(
         placeEntry(
             c('mongodb'),
-            'mongodb-win32-x86_64-windows-7.0.48/LICENSE-Community.txt',
+            'mongodb-win32-x86_64-windows-7.0.50/LICENSE-Community.txt',
         ),
         'notices/mongodb/LICENSE-Community.txt',
     );
@@ -362,7 +362,7 @@ test('the bundle has the full release layout and a manifest of every file', asyn
         'utf8',
     );
     assert.match(notice, /SSPL-1\.0/);
-    assert.match(notice, /github\.com\/mongodb\/mongo\/tree\/r7\.0\.48/);
+    assert.match(notice, /github\.com\/mongodb\/mongo\/tree\/r7\.0\.50/);
     const sums = await readFile(join(out, 'SHA256SUMS'), 'utf8');
     assert.match(
         sums,

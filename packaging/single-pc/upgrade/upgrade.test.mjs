@@ -264,7 +264,7 @@ test('migrations must be unique, ordered, contiguous and reach the data version'
 const release = (version, appVersion, dataVersion = 1, extra = {}) => ({
     version,
     appVersion,
-    mongodb: '7.0.48',
+    mongodb: '7.0.50',
     data: {
         dataVersion,
         minUpgradeFromDataVersion: 1,
@@ -274,7 +274,8 @@ const release = (version, appVersion, dataVersion = 1, extra = {}) => ({
 });
 const now = new Date().toISOString();
 const okFacts = {
-    from: release('1.0.0-a', '1.0.0'),
+    // The first releases shipped MongoDB 7.0.48 (#717).
+    from: { ...release('1.0.0-a', '1.0.0'), mongodb: '7.0.48' },
     to: release('1.1.0-b', '1.1.0', 2),
     database: { dataVersion: 1, state: 'ready', fcv: '7.0' },
     openShifts: 0,
@@ -576,7 +577,7 @@ test('a restore checks the backup data version against the release', async () =>
         versions: { mongodb: '7.0.48', app: '1.0.0', data, dataState },
     });
     const target = {
-        mongodb: '7.0.48',
+        mongodb: '7.0.50',
         app: '1.0.0',
         dataVersion: 2,
         minDataVersion: 1,

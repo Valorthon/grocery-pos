@@ -23,7 +23,7 @@ Notes for the next update:
   workspace's `engines` floor.
 - The MongoDB driver 7.9 needs MongoDB 4.4 or later and Node 20.19 or later.
   Docker compose and Railway (`mongo:7.0`) and the single-PC bundle (MongoDB
-  7.0.48, Node 22) are covered.
+  7.0.50 since #717, Node 22) are covered.
 - `new: true` is deprecated in Mongoose 9, so `findOneAndUpdate` and
   `findByIdAndUpdate` calls use `returnDocument: 'after'`, which is the same.
 - The driver loads `os` with a dynamic `import()`, which Jest's sandbox
