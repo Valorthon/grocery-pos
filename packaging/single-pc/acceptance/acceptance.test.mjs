@@ -347,7 +347,11 @@ function fakeContext(overrides = {}) {
                 );
                 return out(
                     JSON.stringify(
-                        paths.map((Path) => ({ Path, Exists: true })),
+                        paths.map((Path) => ({
+                            Path,
+                            // Deleted by install, repair and upgrade (#614).
+                            Exists: !Path.includes('owner guide'),
+                        })),
                     ),
                 );
             }
@@ -413,6 +417,41 @@ test('runChecks against a healthy recorded installation', async () => {
             /Stop-Service|Start-Service|sc(\.exe)? (stop|start|config|delete)|restore\.mjs|Install\.ps1|\/Run|\/Delete|\/Create/i,
         );
     }
+});
+
+test('shortcuts: a missing one fails, and so does an obsolete one left behind', async () => {
+    const shortcuts = async (exists) => {
+        const results = await runChecks(
+            fakeContext({
+                run: (cmd, joined) =>
+                    joined.includes('Test-Path')
+                        ? {
+                              code: 0,
+                              stdout: JSON.stringify(
+                                  [...joined.matchAll(/'([^']+\.lnk)'/g)].map(
+                                      ([, Path]) => ({
+                                          Path,
+                                          Exists: exists(Path),
+                                      }),
+                                  ),
+                              ),
+                              stderr: '',
+                          }
+                        : undefined,
+            }),
+            {},
+        );
+        return results.find((r) => r.id === 'shortcuts');
+    };
+    const old = await shortcuts(() => true);
+    assert.equal(old.status, 'fail');
+    assert.deepEqual(old.missing, []);
+    assert.equal(old.leftover.length, 1);
+    assert.match(old.leftover[0], /owner guide/);
+    const none = await shortcuts((path) => !/owner guide|help/.test(path));
+    assert.equal(none.status, 'fail');
+    assert.equal(none.missing.length, 1);
+    assert.deepEqual(none.leftover, []);
 });
 
 test('runChecks reports refusals of ineligible targets and command failures', async () => {
@@ -640,6 +679,18 @@ test('readiness: the repository is release-ready (docs, tools, licenses, runbook
 test('readiness: every harness manual item is a runbook scenario', () => {
     for (const { id } of MANUAL)
         assert.ok(readiness.SCENARIOS.includes(id), id);
+});
+
+test("the runbook's role check sends the current wire version", async () => {
+    const read = (path) =>
+        readFile(new URL(`../../../${path}`, import.meta.url), 'utf8');
+    const [, current] = /WIRE_VERSION = (\d+)/.exec(
+        await read('packages/contracts/src/release.ts'),
+    );
+    const [, sent] = /'x-wire-version': '(\d+)'/.exec(
+        await read('packaging/single-pc/acceptance/RUNBOOK.md'),
+    );
+    assert.equal(sent, current);
 });
 
 test('readiness: runbook problems name missing scenarios and recorded results', () => {

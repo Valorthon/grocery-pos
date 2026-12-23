@@ -121,6 +121,11 @@ export const MANUAL = Object.freeze([
         what: 'Back up to USB drive, UAC accept/decline',
     },
     {
+        id: 'B18',
+        closes: ['#603', '#705'],
+        what: 'customer display on a second screen, GCash QR',
+    },
+    {
         id: 'C1',
         closes: ['#358'],
         what: 'browser auth flows at the installed origin',
@@ -134,6 +139,11 @@ export const MANUAL = Object.freeze([
         id: 'C6',
         closes: ['#365'],
         what: 'CheckHealth.ps1 elevation, save support file',
+    },
+    {
+        id: 'C9',
+        closes: ['#679', '#622'],
+        what: 'run lock: two installers or backups at once, killed runs',
     },
     // #401: two-PC LAN terminal rows (Android rows come with #400).
     {
@@ -685,7 +695,9 @@ export async function runChecks(ctx, options) {
 
     results.push(
         await check('shortcuts', ['B1', 'C6'], ['#362', '#365'], () => {
+            // Older releases' shortcuts must be gone (#614), not present.
             const list = allShortcuts(loc);
+            const obsolete = new Set(loc.obsoleteShortcuts);
             const quoted = list
                 .map((p) => `'${p.replace(/'/g, "''")}'`)
                 .join(',');
@@ -695,13 +707,21 @@ export async function runChecks(ctx, options) {
                 ),
             );
             const rows = jsonList(r.stdout);
-            const missing = rows.filter((x) => !x.Exists).map((x) => x.Path);
+            const missing = rows
+                .filter((x) => !x.Exists && !obsolete.has(x.Path))
+                .map((x) => x.Path);
+            const leftover = rows
+                .filter((x) => x.Exists && obsolete.has(x.Path))
+                .map((x) => x.Path);
             return {
                 status:
-                    missing.length || rows.length !== list.length
+                    missing.length ||
+                    leftover.length ||
+                    rows.length !== list.length
                         ? 'fail'
                         : 'pass',
                 missing,
+                leftover,
             };
         }),
     );

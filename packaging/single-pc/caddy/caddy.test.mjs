@@ -1,8 +1,10 @@
 // The release Caddy configuration with a real Caddy (#396): the localhost
 // service (Caddyfile) and the LAN service (Caddyfile.lan) as two processes
-// sharing one TLS storage, as installed. Needs GPOS_TEST_CADDY (a caddy binary, the version in
-// components.json) and a private IPv4 address on a local network adapter;
-// skipped otherwise. Ports are moved off 1443/13000 so it runs beside an
+// sharing one TLS storage, as installed. Needs GPOS_TEST_CADDY (a caddy
+// binary, the version in components.json); skipped without it. With it, a
+// private IPv4 address on a local network adapter is needed too: without
+// one the run fails, so a run that tested nothing never looks green (#718).
+// Ports are moved off 1443/13000 so it runs beside an
 // installation.
 //
 //   GPOS_TEST_CADDY=/path/to/caddy pnpm test:single-pc-caddy
@@ -32,6 +34,13 @@ const CADDY = process.env.GPOS_TEST_CADDY;
 const LAN_IP = Object.values(networkInterfaces())
     .flat()
     .find((a) => a?.family === 'IPv4' && isPrivateIpv4(a.address))?.address;
+
+if (CADDY && !LAN_IP)
+    test('this machine has a private IPv4 address for the LAN site', () => {
+        assert.fail(
+            'GPOS_TEST_CADDY is set, but no network adapter of this machine has a private IPv4 address (10.x.x.x, 172.16-31.x.x or 192.168.x.x), so nothing was tested. Connect it to a network, or add such an address, and run again.',
+        );
+    });
 
 async function freePort() {
     const server = netServer().listen(0, '127.0.0.1');
@@ -89,7 +98,11 @@ function get(
 
 describe(
     'the release Caddy services on a real Caddy (#396)',
-    { skip: !CADDY || !LAN_IP },
+    {
+        skip: !CADDY
+            ? 'GPOS_TEST_CADDY is not set'
+            : !LAN_IP && 'no private IPv4 address (the failure above)',
+    },
     () => {
         let dir;
         let env;

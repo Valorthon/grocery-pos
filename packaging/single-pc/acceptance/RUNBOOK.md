@@ -2,18 +2,20 @@
 
 The one executable runbook for accepting a single-PC release on the target.
 It replaces [../proof/ACCEPTANCE-CHECKLIST.md](../proof/ACCEPTANCE-CHECKLIST.md)
-and keeps that file's numbering: **A1–A6 and B1–B17 are unchanged**. The new
-**C1–C8** collect the Windows-only items that #358–#365 left open, and **R1**
-is the release check done before anything is installed. **D1–D13** accept
-LAN terminals on two-PC hardware (#401, epic #402): a main PC plus at least
-one Windows terminal joined to it.
+and keeps that file's numbering: **A1–A6 and B1–B17 are unchanged**. **B18**
+adds the customer display with the GCash QR (#603, #705). **C1–C8** collect
+the Windows-only items that #358–#365 left open, **C9** adds the run lock
+(#679), and **R1** is the release check done before anything is installed.
+**D1–D13** accept LAN terminals on two-PC hardware (#401, epic #402): a main
+PC plus at least one Windows terminal joined to it.
 
-**Not yet executed.** No Windows 10 or Windows 11 x64 machine has been available (owner,
-2026-11-14). Every field is blank on purpose. Copy this file per run, fill the
-copy, keep it with the evidence files outside the repository, and never
-record a result that was not observed on the target. A blank or failed item
-keeps the issue it closes open. `readiness.mjs` refuses a committed runbook
-with a recorded result.
+**This file is a blank template.** Test rounds 1 to 9 ran on Windows 11;
+Windows 10 has never been run (#493). Their results are on GitHub, not here:
+#615 is round 9, and #677 lists what is still to test. Copy this file per
+run, fill the copy, keep it with the evidence files outside the repository,
+and never record a result that was not observed on the target. A blank or
+failed item keeps #366 (Parts A to C) or #401 (Part D) open. `readiness.mjs`
+refuses a committed runbook with a recorded result.
 
 Fields marked `____` are filled by the operator. Each scenario names the
 shipped tool to use, the expected result, the evidence to keep and the issue
@@ -24,6 +26,9 @@ No scenario here may run against a customer's PC or customer data
 (owner, 2026-11-14): use a vendor-owned test PC and test records only.
 
 ## Index
+
+"Closes" names the issue each row came from. #357–#365, #393–#399 and #679
+are already closed: a failure in one of their rows gets a new issue.
 
 | Id  | Scenario                                            | Closes                | Harness |
 | --- | --------------------------------------------------- | --------------------- | ------- |
@@ -51,6 +56,7 @@ No scenario here may run against a customer's PC or customer data
 | B15 | Documentation followed as written                   | #366                  | no      |
 | B16 | Installer ACLs                                      | #362, #360, #361      | yes     |
 | B17 | Back up to USB drive                                | #362, #363            | no      |
+| B18 | Customer display on a second screen, GCash QR       | #603, #705            | no      |
 | C1  | Browser auth flows at the installed origin          | #358                  | no      |
 | C2  | Service registration, accounts, env and TLS state   | #360, #362            | yes     |
 | C3  | Listener binds                                      | #358, #360, #396      | yes     |
@@ -59,6 +65,7 @@ No scenario here may run against a customer's PC or customer data
 | C6  | Owner tools: Check, help, standard user             | #365                  | partly  |
 | C7  | Upgrade modes and the 30-minute window              | #364                  | partly  |
 | C8  | Preflight refusals and stop timing                  | #362                  | no      |
+| C9  | Run lock: two installers or backups at once         | #679, #622            | no      |
 | D1  | LAN site service, firewall and shared root          | #401, #396            | partly  |
 | D2  | Join, rejoin and leave a Windows terminal           | #401, #397            | no      |
 | D3  | Concurrent sales on two terminals                   | #401, #395            | no      |
@@ -90,6 +97,7 @@ No scenario here may run against a customer's PC or customer data
 | Device on another subnet (for B6)             | `____` |
 | Main PC LAN IP (and the D8 replacement IP)    | `____` |
 | Two USB drives, one SD card (for B17/C4)      | `____` |
+| Second screen, phone with GCash (for B18)     | `____` |
 | Evidence folder path                          | `____` |
 
 ## Harness
@@ -122,7 +130,7 @@ refused (not Windows, or the output exists). Run it again after each
 lifecycle step (B2, B8, B11, B12) with a new `-Out`.
 
 The harness has been tested on Linux with recorded Windows command output
-only (`acceptance.test.mjs`); it has **not run on Windows**. A PowerShell
+only (`acceptance.test.mjs`); there is **no record of a run on Windows**. A PowerShell
 parse error or a command whose output differs from the recordings is itself
 a finding: record it in C2 and fix the harness.
 
@@ -179,9 +187,11 @@ Steps:
    record `Get-FileHash -Algorithm SHA256` per archive.
 2. Preserve upstream signature/provenance and license files for Node and
    MongoDB (`release\notices\`).
-3. Confirm MongoDB 7.0 lists the target's Windows 10/11 x86_64 as supported for this build.
+3. Confirm MongoDB 7.0 lists Windows 11 x86_64 as supported for this build.
+   It does not list Windows 10: running there is an accepted risk (owner
+   decision 2026-11-24, #493), so only record it.
 
-Expected: hashes match; licenses retained; upstream support covers the target.
+Expected: hashes match; licenses retained; upstream support covers Windows 11.
 
 Evidence: pinned SHA-256 `____`, observed SHA-256 `____`, license files
 `____`, upstream support link and date `____`. Result (PASS/FAIL): `____`
@@ -255,8 +265,8 @@ network unplugged: `Install.ps1 -ManifestSha256 <hash> -Mode install
 -AdminUsername <name>`. Open the "Grocery POS" shortcut, log in with the
 handover password, change it when asked. Run the harness.
 
-Expected: exit 0; three services running; the shortcut opens Chrome at the
-app; login forces the password change; harness `services`, `shortcuts`,
+Expected: exit 0; three services running (four with `-LanIp`); the shortcut
+opens Chrome at the app; login forces the password change; harness `services`, `shortcuts`,
 `tasks` pass.
 
 Evidence: installer console `____`, screenshots `____`, harness file
@@ -394,7 +404,9 @@ during `migrate` (or `Stop-Process` the node upgrade process), then follow
 RECOVERY.md "After an interrupted or failed upgrade". Harness after each.
 
 Expected: data kept; journal `complete`; harness `upgrade-window` pass (≤ 30
-min); the interrupted run resumes or rolls back as documented.
+min); the interrupted run resumes or rolls back as documented. If the upgrade
+prints "Rejoin every terminal" (it replaced the local certificate), every
+terminal needs a new package (D2).
 
 Evidence: `-Mode upgrade-status` output `____`, harness `____`, total
 minutes `____`. Result (PASS/FAIL): `____`
@@ -404,8 +416,13 @@ minutes `____`. Result (PASS/FAIL): `____`
 Steps: leave a Grocery POS tab open across an upgrade (contrary to the
 procedure, on purpose); after the upgrade act in that tab.
 
-Expected: "Grocery POS was updated" dialog; Reload loads the new version;
-the old service worker is replaced (`chrome://serviceworker-internals`).
+Expected: if the two releases have a different `WIRE_VERSION` (contracts
+`release.ts`), the "Grocery POS was updated" / "Reload to continue." dialog
+with only Reload. If it is the same, no dialog: the tab keeps working. Either
+way a reload loads the new version and the old service worker is replaced
+(`chrome://serviceworker-internals`).
+
+`WIRE_VERSION` old / new: `____` / `____`.
 
 Evidence: screenshots `____`. Result (PASS/FAIL): `____`
 
@@ -446,8 +463,9 @@ GroceryPOS-Proxy`, plus `GroceryPOS-ProxyLan` with a LAN IP) and let only
    refuse open shifts, active offline leases and newer sales; re-run with
    `-AcceptOpenShifts -AcceptPendingOffline -AcceptNewerSales`.
 5. Start the services; in Chrome on the same register log in again (all
-   sessions ended): R2 stays queued and is refused with "needs admin
-   reconciliation", never uploaded automatically and never deleted.
+   sessions ended): R2 stays under "Pending offline cash sales" with "Ask an
+   admin to log in on this terminal and reconcile this entry.", never uploaded
+   automatically and never deleted.
 6. As an ADMIN on that register, reconcile R2 with a reason. Then reload
    and check the queue is empty.
 7. Sales list: R2 appears exactly once; R1 is gone with the restore (it was
@@ -484,10 +502,12 @@ Evidence: restart times `____`, harness `____`. Result (PASS/FAIL): `____`
 
 Steps: `-Mode repair`; log in. `-Mode uninstall`; check the data root is
 kept. `-Mode install` again (reinstall); log in with the owner's changed
-password. Harness after each.
+password. Harness after the repair and the reinstall (it runs with the
+installed release, so not after the uninstall).
 
 Expected: database, backups, secrets and settings retained; no second admin;
-login works after each.
+login works after the repair and the reinstall. After the uninstall
+`%ProgramFiles%\Valorthon\GroceryPOS` is gone (#622).
 
 Evidence: outputs `____`, harness files `____`. Result (PASS/FAIL): `____`
 
@@ -513,7 +533,8 @@ Evidence: timings `____`, samples `____`. Result (PASS/FAIL): `____`
 ### B15. Documentation deliverable
 
 Steps: perform INSTALL, MAINTENANCE (daily startup/shutdown, upgrade),
-REPLACEMENT-PC, HANDOVER and RECOVERY as written, noting every deviation.
+REPLACEMENT-PC, LAN-TERMINALS, HANDOVER and RECOVERY as written, noting every
+deviation.
 
 Expected: each procedure works as written; deviations fixed in the docs
 before release.
@@ -541,14 +562,48 @@ with a full stick; accept and decline the UAC prompt; with a standard daily
 account note that an administrator password is needed.
 
 Expected: elevation asked; a fresh verified backup, labelled `manual`,
-exported; plain success/failure messages. There is no "Back up now" button
+exported ("Done. The backup was checked and copied to …"). None: "No USB
+drive was found."; full: "A backup was made on this computer, but it could
+not be copied to …"; UAC declined: "The backup needs administrator
+permission. It was not started." There is no "Back up now" button
 in the app by design (its service account can't read `secrets\` or run
 mongodump).
 
 Evidence: screenshots `____`, export folder listing `____`.
 Result (PASS/FAIL): `____`
 
-## Part C: Windows-only items left by #358–#365
+### B18. Customer display on a second screen, with the GCash QR
+
+Set-up: a real second screen, Windows set to **Extend these displays**, and a
+scanner. As ADMIN, upload the store's GCash QR in Admin > Store settings >
+**GCash QR** (it may ask for your password). Follow
+[../operations/HANDOVER.md](../operations/HANDOVER.md) "A second screen for
+the customer".
+
+Steps:
+
+1. With a shift open, press the screen button beside "Shift Active" ("Open
+   customer display") and allow Chrome's question. Press it again.
+2. Click once on the register, then scan. Sell for cash, with a weighed item
+   and a discount.
+3. Pay by GCash: scan the QR on the customer screen with a real phone. Cancel
+   the payment. Then complete a GCash sale.
+4. Press the button again, forget the click on the register and scan: note
+   what happens.
+5. Close the display and open it again.
+
+Expected: 1: the display opens on the other screen ("Customer display opened
+on the other screen. Press the button again to make it full screen."), then
+goes full screen. 2: items, discount, total and change follow the sale, and
+it stays full screen; "Welcome!" between sales. 3: the phone opens the
+store's own GCash account; after the cancel the QR goes away; from Confirm on
+it is not shown. 4: a note only, neither PASS nor FAIL (on Linux full screen
+ended and that scan could be lost). The display never shows costs, stock,
+names of people or a reference number.
+
+Evidence: photos `____`, step 4 note `____`. Result (PASS/FAIL): `____`
+
+## Part C: Windows-only items left by #358–#365, and the run lock
 
 ### C1. Browser auth flows at the installed origin (#358)
 
@@ -560,8 +615,9 @@ Expected: each works; cookies are host-only, Secure, `SameSite=Lax`
 (DevTools > Application > Cookies).
 
 Server role check (#427): log in as a SELLER-only user, open DevTools >
-Console and run (the header is `WIRE_VERSION` in contracts `release.ts`;
-without it every API call is 409 `CLIENT_OUTDATED` before any role check):
+Console and run (the header is the installed release's `WIRE_VERSION`, in
+contracts `release.ts`; without it, or with another value, every API call is
+409 `CLIENT_OUTDATED` before any role check):
 
 ```js
 for (const p of [
@@ -572,7 +628,7 @@ for (const p of [
 ])
     console.log(
         p,
-        (await fetch(p, { headers: { 'x-wire-version': '1' } })).status,
+        (await fetch(p, { headers: { 'x-wire-version': '2' } })).status,
     );
 console.log('no header', (await fetch('/v1/users')).status);
 ```
@@ -584,9 +640,10 @@ Evidence: screenshots `____`. Result (PASS/FAIL): `____`
 
 ### C2. Service registration, accounts, env and TLS state (#360, #362)
 
-Steps: harness `services` and `acl-data`; `sc qc GroceryPOS-API` (and the
-others); check `node --env-file` started the API with Windows paths
-(`logs\api\`), Caddy's state under `tls\` (including `autosave.json`);
+Steps: harness `services` and `acl-data`; `sc.exe qc GroceryPOS-API` (and the
+others; plain `sc` is `Set-Content` in PowerShell); check `node --env-file` started the API with Windows paths
+(`logs\api\`), Caddy's state under `tls\` (no `autosave.json`: its saved
+config is off);
 `Stop-Service GroceryPOS-MongoDB` and confirm a clean shutdown line in
 `logs\mongod.log`; power off once during provisioning of a fresh install
 and re-run `-Mode install`. Any harness parse or output mismatch is recorded
@@ -643,22 +700,24 @@ Evidence: check outputs `____`. Result (PASS/FAIL): `____`
 ### C6. Owner tools: Check, help, standard user (#365)
 
 Steps: "Check Grocery POS": accept elevation (full check), decline it
-(partial check that says what it could not see); "Save support file…" to a
-USB stick; "Grocery POS help" opens the guide; repeat as a standard user.
+(partial check that says what it could not see); "Open help"; "Save support
+file…" to a USB stick; "Grocery POS help" (Start menu), also with the services
+stopped; repeat as a standard user.
 
-**Grocery POS help** opens the contents page (`help\index.html`) in Chrome
-with the services stopped too; links between guides work; no **Grocery
-POS owner guide** entry remains after an upgrade (#614).
-
-Expected: as diagnostics README; the support file holds no sales data,
-passwords or names; a brief console flash is a known gap.
+Expected: as diagnostics README. "Open help" opens the recovery guide
+(`help\RECOVERY.html`, #619). In the partial check **Database** is `??`
+("could not be read"), not FAIL, while the database runs (#646). **Grocery
+POS help** opens the contents page (`help\index.html`) in Chrome and links
+between guides work; no **Grocery POS owner guide** entry remains after an
+upgrade (#614). The support file holds no sales data, passwords or names; a
+brief console flash is a known gap.
 
 Evidence: screenshots, support file `____`. Result (PASS/FAIL): `____`
 
 ### C7. Upgrade modes and the 30-minute window (#364)
 
 Steps: during B8 also run `-Mode upgrade-status` and, on a copy that needs
-recovery, `-Mode upgrade-rollback -RestoreBackup <id>`; check `sc qc` shows
+recovery, `-Mode upgrade-rollback -RestoreBackup <id>`; check `sc.exe qc` shows
 API/Proxy `DEMAND_START` while stopped and `AUTO_START` after; time from
 "all shifts closed" to "app usable" against 30 min on a realistic
 (populated) database.
@@ -669,26 +728,54 @@ Evidence: outputs, minutes `____`. Result (PASS/FAIL): `____`
 
 ### C8. Preflight refusals and stop timing (#362)
 
-Steps: run `-Mode install` on (or simulate on test PCs) Windows 10, an ARM
-PC, a PC with port 1443 taken, and a nearly full disk: each refused with
-nothing changed. Measure how long `Stop-Service GroceryPOS-MongoDB` takes
+Steps: run `-Mode install` on (or simulate on test PCs) Windows Server, an
+ARM PC, a PC whose processor lacks AVX, a PC with port 1443 taken, and a
+nearly full disk: each refused with nothing changed. Windows 10 and 11 are
+both supported; a Windows 10 below 22H2 installs with a warning. Measure how
+long `Stop-Service GroceryPOS-MongoDB` takes
 with an active database (mongod's 60 s stop wait cannot be set through `sc`).
 
-Expected: exit 3 and fixed messages; stop time recorded.
+Expected: exit 3 and fixed messages ("Windows Server is not supported; use
+Windows 10 or Windows 11.", "An Intel/AMD x64 PC is required; found …",
+"This PC's processor is too old for Grocery POS (it lacks AVX, which the
+database needs).", "Port 1443 is in use by another program; free it (it is
+never moved).", "Not enough free disk space for …"); stop time recorded.
 
 Evidence: outputs `____`, stop seconds `____`. Result (PASS/FAIL): `____`
+
+### C9. Run lock: two installers or backups at once (#679, #622)
+
+Steps:
+
+1. Start a second `-Mode repair` in another window while one runs.
+2. Start "Back up to USB drive" twice, and press **Back up** in both.
+3. End the backup's `node.exe` in Task Manager during a backup, then back up
+   again.
+4. Repair and upgrade normally.
+5. End the installer's `node.exe` during a repair, repair again, then
+   uninstall.
+
+Expected: 1: the second is refused with "another Grocery POS installer is
+running. Wait for it to finish, then try again."; the first finishes. 2: the
+second is refused with "Another backup, export or restore is running."; the
+first backup is verified and copied. 3: the second run takes over and
+succeeds. 4: no lock error. 5: the repair succeeds, and after the uninstall
+`%ProgramFiles%\Valorthon\GroceryPOS` is gone.
+
+Evidence: outputs `____`, screenshots `____`. Result (PASS/FAIL): `____`
 
 ## Part D: LAN terminals on two-PC hardware (#401)
 
 A vendor-owned main PC installed with `-LanIp <IP>` and at least one Windows
-11 terminal on the same isolated shop LAN, both with test data only. The
+10 or 11 terminal with Chrome on the same isolated shop LAN, both with test
+data only. The
 Android Chrome rows come with #400 and are added here when it lands.
 
 ### D1. LAN site service, firewall and shared root
 
-Steps: `Get-Service GroceryPOS-Proxy, GroceryPOS-ProxyLan`; `sc qc
-GroceryPOS-ProxyLan` (dependency on `GroceryPOS-Proxy`); stop
-`GroceryPOS-Proxy` and check both stop in order, then start them. Pull the
+Steps: `Get-Service GroceryPOS-Proxy, GroceryPOS-ProxyLan`; `sc.exe qc
+GroceryPOS-ProxyLan` (dependency on `GroceryPOS-Proxy`); `Stop-Service
+GroceryPOS-Proxy -Force` and check both stop, then start both. Pull the
 main PC's cable (the LAN address goes away): only `GroceryPOS-ProxyLan`
 fails and SCM keeps retrying it, `https://localhost:1443` keeps working;
 plug it back in and the service recovers by itself. `netsh advfirewall
@@ -702,36 +789,79 @@ nothing reaches loopback-bound ports from the LAN. `import app.caddy`
 resolves in the release's `caddy\` folder and the client is served from
 `{$GPOS_CLIENT_ROOT}` (a backslash path). Both Caddy processes share
 `tls\data`: one root issues both leaves. "Check Grocery POS" shows **LAN
-terminals** OK while `GroceryPOS-ProxyLan` runs and WARN while it is
-stopped.
+terminals** OK while `GroceryPOS-ProxyLan` runs; while it is stopped, WARN
+there and on **Services** ("3 of 4 …", #529).
 
 Evidence: outputs `____`, screenshots `____`. Result (PASS/FAIL): `____`
 
 ### D2. Join, rejoin and leave a Windows terminal
 
-Steps: on the main PC, "Make terminal package" (Start menu): elevation
-prompt, folder picker on a USB drive; also once with no LAN IP set. On the
-terminal, from an elevated PowerShell 5.1, `JoinTerminal.ps1 -Mode join`;
-check certlm.msc, `%ProgramData%\Valorthon\GroceryPOS-Terminal\terminal.json`,
-`w32tm /query /configuration`, the Chrome shortcuts (Public Desktop, common
-Start menu). Edit `root.crt` in a copy and join with it; join with another
-main PC's package; `-Mode rejoin` with a new package; `-Mode leave`; run the
-script as a non-admin user.
+Joining is one step (#636): `join` also rejoins and replaces an old root, and
+`-Mode rejoin` is only another name for it. Follow
+[../operations/LAN-TERMINALS.md](../operations/LAN-TERMINALS.md) sections 3
+to 5.
 
-Expected: the package is `GroceryPOS-terminal-<IP>\` (root.crt with no key,
-terminal.json, JoinTerminal.ps1, README.txt); without a LAN IP it is
-refused with a plain message. Join puts the root in the machine Root store
-under the recorded thumbprint (shown on both PCs), sets w32time Automatic
-with NtpServer `<IP>,0x8` and resyncs once the main PC serves time (D10);
-the shortcut opens `https://<IP>:1443/` with no warning and the service
-worker registers ("Offline cash ready" can show); the TLS check reports
-Done, and with the main PC off fails with the plain message. An edited
-root is refused with "SHA-256 differs" and nothing changes; another main
-PC's package is refused for `join`. Rejoin removes only the old root (by
-thumbprint), other Caddy roots stay. Leave removes only our root and both
-shortcuts, keeps the time setting, and Chrome then refuses the site. A
-non-admin run is refused with "Run this from an administrator PowerShell
-window".
+Steps:
+
+1. Main PC: Start menu > "Make terminal package", once with no LAN IP set,
+   then with one: elevation prompt, folder picker, a USB drive.
+2. Terminal: copy the folder to `C:\GroceryPOS-terminal` and double-click
+   "Join Grocery POS.cmd". Decline the administrator prompt once, then
+   accept it. Compare the thumbprint. Check certlm.msc,
+   `%ProgramData%\Valorthon\GroceryPOS-Terminal\terminal.json`,
+   `w32tm /query /configuration` and the shortcuts.
+3. Double-click "Rejoin Grocery POS" with nothing changed; then with the
+   main PC off; then with the terminal's clock two days ahead (set it back
+   afterwards).
+4. Turn off the main PC and the terminal's network and open "Grocery POS
+   help"; follow a link to another guide.
+5. Main PC: "Renew local certificate" (answer No once, then Yes). Terminal:
+   "Rejoin Grocery POS" with the old package still in the folder. Then make
+   a new package, copy it over the folder and rejoin again, with the help
+   window open.
+6. In copies of the package edit `root.crt`, an `.ico` and a file in `help\`,
+   one at a time, and join with each.
+7. Join with a package from another main PC (or in D7).
+8. In an administrator PowerShell: `JoinTerminal.ps1 -Mode rejoin`, then
+   `-Mode leave`. In a normal PowerShell: `-Mode join`.
+
+Expected:
+
+1. Without a LAN IP: "No terminal package was made." and "LAN terminals are
+   off on this PC. Set a LAN IP first (Install.ps1 -Mode repair -LanIp
+   <IP>)." With one: the message names the folder and the thumbprint. The
+   package is `GroceryPOS-terminal-<IP>\` with `root.crt` (no key),
+   `terminal.json`, `JoinTerminal.ps1`, `Join Grocery POS.cmd`,
+   `README.txt`, three `.ico` files and `help\`.
+2. The first line is "Using the terminal package in <folder>, made <time>".
+   Declined: "Administrator rights are needed (the prompt was declined).
+   Nothing was changed." Accepted: "Done. This terminal trusts the main PC
+   and opens Grocery POS at https://<IP>:1443/". The root is in the machine
+   Root store under the recorded thumbprint, which both PCs showed. w32time
+   is Automatic with NtpServer `<IP>,0x8` and resyncs once the main PC serves
+   time (D10). "Grocery POS", "Grocery POS help" and "Rejoin Grocery POS" are
+   on the Public Desktop and in the common Start menu. "Grocery POS" opens
+   the app with no warning and the service worker registers ("Offline cash
+   ready" can show).
+3. "Already joined to https://<IP>:1443; nothing changed." Main PC off: "The
+   main PC did not answer at …". Wrong clock: "The main PC's certificate
+   could not be verified. This PC's date and time: …". The last two say
+   "Nothing was changed."
+4. The help opens in Chrome from this PC's disk and its links work.
+5. No changes nothing. After Yes, the old package is refused: "This package
+   is out of date: the main PC's certificate was renewed. Copy the new
+   terminal package over <folder> and run Rejoin Grocery POS again. Nothing
+   was changed." The new one rejoins; only the old root is removed (by
+   thumbprint), other roots stay. The help is replaced, or the script stops
+   with "Close the help window, then run this again."
+6. Each is refused with "… does not match this package (SHA-256 differs)."
+   and nothing changes.
+7. It is not refused: the terminal now trusts the other main PC, and the
+   first one's root is gone.
+8. `rejoin` does the same as `join`. `leave` removes our root, all three
+   shortcuts and the help copy, keeps the time setting, and Chrome then
+   refuses the site. The normal window: "Run this from an administrator
+   PowerShell window."
 
 Evidence: outputs `____`, screenshots `____`. Result (PASS/FAIL): `____`
 
@@ -767,9 +897,10 @@ Evidence: screenshots, sale ids `____`. Result (PASS/FAIL): `____`
 Steps: leave a terminal tab open (with a basket and, if possible, a queued
 offline receipt) while the main PC is upgraded (B8). Use the stale tab.
 
-Expected: the "Grocery POS was updated" / "Reload to continue." dialog
-(`CLIENT_OUTDATED`) with only Reload; the basket and outbox survive the
-reload and the queued receipt syncs. The docs' upgrade steps (close tabs,
+Expected: if the two releases have a different `WIRE_VERSION` (as in B9), the
+"Grocery POS was updated" / "Reload to continue." dialog (`CLIENT_OUTDATED`)
+with only Reload; if it is the same, no dialog. Either way the basket and
+outbox survive a reload and the queued receipt syncs. The docs' upgrade steps (close tabs,
 sync offline cash on every terminal) match what happens.
 
 Evidence: screenshots `____`. Result (PASS/FAIL): `____`
@@ -777,7 +908,10 @@ Evidence: screenshots `____`. Result (PASS/FAIL): `____`
 ### D6. Restore logs every terminal out
 
 Steps: with both PCs logged in (no open shifts or leases), restore a
-verified backup on the main PC (`restore.mjs --confirm <id>`); use each tab.
+verified backup on the main PC as in REPLACEMENT-PC.md (end of "Steps"):
+stop `GroceryPOS-ProxyLan`, `GroceryPOS-Proxy` and `GroceryPOS-API`, run
+`Install.ps1 -Mode restore -From <full path> -Confirm <id>` (add
+`-AcceptNewerSales` if it asks), start the services; use each tab.
 
 Expected: every terminal and the main PC are sent to Log in; logging in
 again works; the docs' restore step (log out every terminal) matches.
@@ -786,14 +920,24 @@ Evidence: screenshots `____`. Result (PASS/FAIL): `____`
 
 ### D7. Replacement PC, then rejoin
 
-Steps: B7 onto a second PC with the same LAN IP (the backup carries the
-Caddy root pair); open the terminal's shortcut; then repeat on a PC whose
-restore did not seed the root and run `JoinTerminal.ps1 -Mode rejoin` with
-a new package.
+Steps:
 
-Expected: with the seeded root the terminal connects with no warning and no
-rejoin, and the LAN IP is kept and reported; with a new root, rejoin is
-needed and works. The docs' replacement-PC steps match.
+1. B7 onto a second PC with the same LAN IP (the backup carries the Caddy
+   root pair). Open "Grocery POS" on the terminal without rejoining.
+2. Then a main PC with a new root: a clean install without a restore, with
+   the same LAN IP. On the terminal open "Grocery POS", then double-click
+   "Rejoin Grocery POS" with the old package. Make a new package on that main
+   PC, copy it over the folder and rejoin.
+
+Expected: 1: the restore prints "local CA root restored; joined LAN terminals
+keep trusting this PC" and the LAN address; the terminal connects with no
+warning and no rejoin. (If it prints that the root "was not name-constrained"
+and was replaced, the backup is from an older release: every terminal
+rejoins.) 2: Chrome shows "Your connection is not private", or the cached app
+says it can't reach the main PC. The old package is refused with "This
+package is out of date …". With the new one the same shortcut replaces the
+old root by itself, removed by thumbprint, and the terminal works. The docs'
+replacement-PC steps match.
 
 Evidence: outputs `____`. Result (PASS/FAIL): `____`
 
@@ -803,16 +947,18 @@ Steps: try `-Mode repair -LanIp <new IP>` with a shift open (refused), with
 an active offline lease (refused), with a new IP that is not on a local
 adapter as `Preferred` (refused), and with a foreign listener on the new IP
 (refused); open a shift while the proxy and API are stopping (the re-check
-after the stop refuses); then repair with none of these. Also try `-LanIp`
-on `install` over an existing root (refused), and run a plain repair while
-the kept IP is missing from the adapter. Make a new terminal package and
-`-Mode rejoin` on the terminal.
+after the stop refuses); then repair with none of these. Also, after an
+uninstall, try `-Mode install -LanIp <another IP>` over the kept data root
+(refused), and run a plain repair while the kept IP is missing from the
+adapter. Make a new terminal package, copy it over the old folder on the
+terminal and double-click "Rejoin Grocery POS".
 
 Expected: refusals change nothing; a missing kept IP only warns on repair
-(repair still runs); repair moves `LAN_ORIGIN`, the LAN
-service and both firewall rules to the new IP; the terminal works at the
-new origin after rejoin (its browser storage there starts empty). The docs'
-LAN address change steps match.
+(repair still runs); repair moves `LAN_ORIGIN`, the LAN service and both
+firewall rules to the new IP and prints "The LAN address changed to https://<new
+IP>:1443. Rejoin every terminal: …" (#621); the terminal works at the new
+origin after the rejoin. Its browser storage there starts empty, so an admin
+sets its label again. The docs' LAN address change steps match.
 
 Evidence: outputs `____`. Result (PASS/FAIL): `____`
 
@@ -830,7 +976,7 @@ the terminal's). At −3 h record the served leaf's NotBefore: if the
 terminal's time is before it, Chrome's NET::ERR_CERT_DATE_INVALID is
 expected, no sale is lost and a queued receipt stays queued until the clock
 is fixed and the page loads; otherwise expect the same as +3 h. In both
-cases `w32tm /resync` clears it. FAIL: a lost or duplicated receipt, an
+cases starting w32time and `w32tm /resync` clears it. FAIL: a lost or duplicated receipt, an
 uncorrected `soldAt`, or an app refusal that does not name the clock.
 
 Why: Caddy's `tls internal` leaves last 12 h and renew at about two-thirds
@@ -851,8 +997,9 @@ it again.
 Expected: the rule is UDP 123, `localip=<IP>`, `remoteip=localsubnet`,
 Private; NtpServer enabled with `/reliable:yes`; the terminal resyncs from
 the main PC with no internet. `timeServer` is OK while w32time runs, WARN
-while it is stopped, info without a LAN IP. After an upgrade from a release
-before #398, repair applies the time server.
+while it is stopped, info without a LAN IP ("Time for LAN terminals" in the
+check). The rule and the time server are still there after an upgrade (its
+last steps run the installer's repair).
 
 Evidence: outputs `____`. Result (PASS/FAIL): `____`
 
@@ -875,13 +1022,14 @@ Steps: `diagnose.mjs check` (and "Check Grocery POS") with a LAN IP set, on
 a Private network, rule enabled, valid certificate; then each in turn:
 remove or change the adapter's IP (DHCP drift); switch the profile to
 Public; disable, then delete, `GroceryPOS-LAN-HTTPS`; run not elevated (the
-local root unreadable); remove the LAN IP (`repair -LanIp none`). Save a
-support file.
+LAN settings unreadable); stop `GroceryPOS-ProxyLan`; run a repair to put the
+rule back; remove the LAN IP (`repair -LanIp none`). Save a support file.
 
 Expected: `lanNetwork` ok in the first state; warns that this PC no longer
 has the IP (with the re-join steps), that the network is Public, and for
-the disabled and the deleted rule; not elevated, the certificate is
-`unverified` and the check `unknown`, never ok; without a LAN IP it is info.
+the disabled and the deleted rule; not elevated it is `unknown` ("The LAN
+terminal settings could not be read"), never ok; with the service stopped it
+names the service, not the certificate (#508); without a LAN IP it is info.
 `lanProxy` as D1. The support file has the LAN IP redacted from
 `lanNetwork` details.
 
@@ -890,14 +1038,15 @@ Evidence: outputs `____`, support file `____`. Result (PASS/FAIL): `____`
 ### D13. Terminal label before a shift
 
 Steps: on a terminal with no saved label, open Shift In; as ADMIN save the
-label in Store settings on that terminal, also from another tab while Shift
+label in Store settings > **This terminal** on that terminal, also from another tab while Shift
 In is open; open and close a shift. On the main PC open a shift without a
 label.
 
 Expected: without a label Shift In shows "Ask an admin to set this
 terminal's label in Store settings." and Open Register is disabled; after
 saving (either tab) it is enabled and the Z-read shows the label. The main
-PC opens a shift without one.
+PC opens a shift without one: Shift In says "this terminal (not set)" and
+the Z-read "Not set".
 
 Evidence: screenshots `____`. Result (PASS/FAIL): `____`
 
@@ -906,16 +1055,17 @@ Evidence: screenshots `____`. Result (PASS/FAIL): `____`
 - MongoDB SSPL source-offer wording needs legal clearance before customer
   distribution (#362).
 - MongoDB series moves (7.0 → 8.0) are refused, not supported (#364).
-- Concurrent provisioning runs: with three runs and a stale lock, a live
-  run's lock can be lost (#360 nit). The installer is run by one vendor at a
-  time; record any observed lock refusal in C2.
+- The run lock (#679): if Windows gives a crashed run's process id to another
+  program, the next run is refused until that program ends. Never run the
+  tools of a release from before #679 beside newer ones: they don't know the
+  new lock. Record any unexpected lock refusal in C9.
 - Code signing is deferred; the out-of-band manifest hash is the trust
   anchor (R1).
 
 ## Sign-off
 
-Operator `____`, reviewer `____`, date `____`. Part A with all PASS and
-independent review may close #357; Parts B and C with all PASS, plus the
-evidence files, may close #366 and the Windows-only remainders of #358–#365.
-B6 and Part D with all PASS on the two-PC hardware may close #401's Windows
-rows; its Android rows wait for #400.
+Operator `____`, reviewer `____`, date `____`. #357–#365 are closed; what
+they left for a real PC is under #366. Parts A, B and C with all PASS, the
+evidence files and an independent review may close #366, and on Windows 10
+Home 22H2 also #493. B6 and Part D with all PASS on the two-PC hardware may
+close #401's Windows rows; its Android rows wait for #400.
