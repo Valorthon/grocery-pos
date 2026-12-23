@@ -11,7 +11,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
+import { devNull, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
 import { waitPortsFree } from '../runtime/ports-helper.test.mjs';
@@ -437,7 +437,7 @@ describe('single-PC upgrade on real MongoDB', { skip }, () => {
                 'ec_paramgen_curve:P-256',
                 '-nodes',
                 '-keyout',
-                '/dev/null',
+                devNull,
                 '-subj',
                 '/CN=Caddy Local Authority',
                 '-days',

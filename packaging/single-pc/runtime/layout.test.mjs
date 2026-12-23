@@ -39,8 +39,10 @@ import {
     releaseLock,
     removeLockLeftovers,
 } from './provision.mjs';
-import { spawnSync } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { renameBusy, retryBusy, rmBusy } from './retry.mjs';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { open, readFile } from 'node:fs/promises';
 
 const root = join(tmpdir(), 'gpos-data');
 const paths = layout(root);
@@ -470,6 +472,120 @@ for (const [what, fails] of [
         }
     });
 }
+
+test('a file held open for a moment on Windows is retried, a lasting refusal is not hidden (#719)', async () => {
+    const fails = (code, times) => {
+        let calls = 0;
+        return async () => {
+            if (calls++ < times) throw Object.assign(new Error(code), { code });
+            return calls;
+        };
+    };
+    const fast = { platform: 'win32', intervalMs: 1 };
+    for (const code of ['EPERM', 'EACCES', 'EBUSY'])
+        assert.equal(await retryBusy(fails(code, 3), fast), 4);
+    await assert.rejects(retryBusy(fails('ENOENT', 1), fast), /ENOENT/);
+    await assert.rejects(
+        retryBusy(fails('EPERM', Infinity), { ...fast, timeoutMs: 20 }),
+        /EPERM/,
+    );
+    await assert.rejects(
+        retryBusy(fails('EPERM', 1), { platform: 'linux' }),
+        /EPERM/,
+    );
+
+    // The real thing: a reader keeps the target of a rename open.
+    const dir = await mkdtemp(join(tmpdir(), 'gpos-busy-'));
+    let reader;
+    try {
+        const path = join(dir, 'status.json');
+        await writeFile(path, 'old');
+        await writeFile(`${path}.tmp`, 'new');
+        reader = await open(path, 'r');
+        const closed = new Promise((done) => setTimeout(done, 300)).then(() =>
+            reader.close(),
+        );
+        await renameBusy(`${path}.tmp`, path);
+        await closed;
+        assert.equal(await readFile(path, 'utf8'), 'new');
+    } finally {
+        await reader?.close().catch(() => {});
+        await rm(dir, { recursive: true, force: true });
+    }
+});
+
+test('a folder a process still uses is deleted once it ends, any other failure counts (#719)', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'gpos-busy-'));
+    let child;
+    try {
+        const folder = join(dir, 'release');
+        await mkdir(join(folder, 'bin'), { recursive: true });
+        await writeFile(join(folder, 'bin', 'file'), 'x');
+        // Windows refuses to delete a running process's working folder.
+        child = spawn(
+            process.execPath,
+            ['-e', "console.log('up'); setTimeout(() => {}, 400)"],
+            { cwd: join(folder, 'bin'), stdio: ['ignore', 'pipe', 'inherit'] },
+        );
+        await once(child.stdout, 'data');
+        await rmBusy(folder, { recursive: true });
+        assert.deepEqual(await readdir(dir), []);
+        await assert.rejects(rmBusy(folder, { recursive: true }), {
+            code: 'ENOENT',
+        });
+    } finally {
+        child?.kill();
+        await rmBusy(dir, { recursive: true, force: true });
+    }
+});
+
+test('processes contending for one lock only ever hold it alone or are refused (#719)', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'gpos-lock-'));
+    const lock = join(dir, 'provision.lock');
+    const held = join(dir, 'held');
+    const script = `
+        import { open, rm } from 'node:fs/promises';
+        import { acquireLock, releaseLock } from ${JSON.stringify(new URL('./provision.mjs', import.meta.url).href)};
+        let won = 0;
+        for (let i = 0; i < 150; i++) {
+            let token;
+            try {
+                token = await acquireLock(${JSON.stringify(lock)});
+            } catch (error) {
+                if (error.name !== 'RefusedError') throw error;
+                await new Promise((done) => setTimeout(done, 2));
+                continue;
+            }
+            won++;
+            await (await open(${JSON.stringify(held)}, 'wx')).close(); // fails if held twice
+            await rm(${JSON.stringify(held)}, { maxRetries: 20 });
+            await releaseLock(${JSON.stringify(lock)}, token);
+        }
+        console.log(won);
+    `;
+    try {
+        const runs = await Promise.all(
+            Array.from({ length: 5 }, async () => {
+                const child = spawn(
+                    process.execPath,
+                    ['--input-type=module', '-e', script],
+                    { stdio: ['ignore', 'pipe', 'pipe'] },
+                );
+                let out = '';
+                let err = '';
+                child.stdout.on('data', (d) => (out += d));
+                child.stderr.on('data', (d) => (err += d));
+                const [code] = await once(child, 'close');
+                return { code, err, won: Number(out) };
+            }),
+        );
+        for (const { code, err } of runs) assert.equal(code, 0, err);
+        assert.ok(runs.some((r) => r.won > 0));
+        assert.deepEqual(await readdir(dir), []);
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});
 
 test('lock leftovers are removed by exact name, never those of a live run (#679)', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'gpos-lock-'));

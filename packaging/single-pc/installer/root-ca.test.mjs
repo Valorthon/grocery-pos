@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import { X509Certificate, createPrivateKey, webcrypto } from 'node:crypto';
 import { once } from 'node:events';
-import {
+import { existsSync } from 'node:fs';
+import fsPromises, {
     mkdir,
     mkdtemp,
     readFile,
@@ -10,9 +11,11 @@ import {
     stat,
     writeFile,
 } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { after, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { connect, createServer } from 'node:tls';
 import { layout } from '../runtime/layout.mjs';
 import {
@@ -29,7 +32,9 @@ import {
     replacedThumbprints,
 } from './root-ca.mjs';
 
-const X509 = loadX509(new URL('../../../apps/api', import.meta.url).pathname);
+const X509 = loadX509(
+    fileURLToPath(new URL('../../../apps/api', import.meta.url)),
+);
 const ALG = { name: 'ECDSA', namedCurve: 'P-256', hash: 'SHA-256' };
 const DAY = 86400000;
 const dirs = [];
@@ -281,6 +286,84 @@ test('ensureConstrainedRoot makes, keeps, records and replaces; a crash between 
         'ok',
     );
 });
+
+// Every write and delete of a replacement, in order.
+const STEPS = [
+    ['rename', 'root-ca.json'],
+    ['rm', 'local'],
+    ['rm', 'intermediate.crt'],
+    ['rm', 'intermediate.key'],
+    ['rename', 'root.key'],
+    ['rename', 'root.crt'],
+];
+for (const force of [true, false]) {
+    for (const [index, [name, file]] of STEPS.entries()) {
+        test(`a run that fails at ${name} ${file} is completed by the next one (${force ? 'renewal' : 'replacement'}, #719)`, async () => {
+            const paths = await scratch();
+            const at = (f) => join(paths.caddyRoot, f);
+            const leaves = join(
+                paths.caddyData,
+                'caddy',
+                'certificates',
+                'local',
+            );
+            // A renewal of a valid root, or an unconstrained one replaced.
+            const old = force
+                ? (await ensureConstrainedRoot(paths, { x509: X509 }))
+                      .thumbprint
+                : undefined;
+            if (!force) {
+                await mkdir(paths.caddyRoot, { recursive: true });
+                await writeFile(at('root.crt'), await selfSigned([caExt()]));
+                await writeFile(at('root.key'), 'old');
+            }
+            await mkdir(leaves, { recursive: true });
+            await writeFile(at('intermediate.crt'), 'old');
+            await writeFile(at('intermediate.key'), 'old');
+
+            const real = { rename: fsPromises.rename, rm: fsPromises.rm };
+            const seen = [];
+            for (const op of ['rename', 'rm'])
+                fsPromises[op] = async (path, ...rest) => {
+                    const target = basename(op === 'rename' ? rest[0] : path);
+                    seen.push([op, target]);
+                    if (op === name && target === file)
+                        throw Object.assign(new Error('EIO'), { code: 'EIO' });
+                    return real[op](path, ...rest);
+                };
+            syncBuiltinESMExports();
+            try {
+                await assert.rejects(
+                    ensureConstrainedRoot(paths, { x509: X509, force }),
+                    /EIO/,
+                );
+            } finally {
+                Object.assign(fsPromises, real);
+                syncBuiltinESMExports();
+            }
+            assert.deepEqual(seen, STEPS.slice(0, index + 1));
+
+            // The next ordinary run, as install, repair or upgrade does.
+            const next = await ensureConstrainedRoot(paths, { x509: X509 });
+            const now = inspectRoot(await readFile(at('root.crt'), 'utf8'));
+            assert.equal(now.status, 'ok');
+            assert.equal(now.thumbprint, next.thumbprint);
+            if (next.replaced) {
+                assert.ok(!existsSync(at('intermediate.crt')));
+                assert.ok(!existsSync(at('intermediate.key')));
+                assert.ok(!existsSync(leaves));
+            } else {
+                // Only the untouched old root may be kept, and never beside
+                // an intermediate certificate without its key.
+                assert.equal(next.thumbprint, old);
+                assert.ok(
+                    !existsSync(at('intermediate.crt')) ||
+                        existsSync(at('intermediate.key')),
+                );
+            }
+        });
+    }
+}
 
 test('a recorded root that comes back valid (a restore) is kept trusted and dropped from the record', async () => {
     const paths = await scratch();

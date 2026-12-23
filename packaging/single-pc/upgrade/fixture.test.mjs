@@ -7,9 +7,10 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { connect } from 'node:net';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { boundedWait } from '../proof/policy.mjs';
+import { shutdownMongod } from '../runtime/ports-helper.test.mjs';
 import { layout, PORTS, SERVICES } from '../runtime/layout.mjs';
 import { provision } from '../runtime/provision.mjs';
 import { buildBundle, sha256, MANIFEST } from '../installer/bundle.mjs';
@@ -230,8 +231,7 @@ export function posixContext(dir, { mongod, tools, migrations, fault } = {}) {
             log.push([file, ...args]);
             const r = await readRegistered();
             if (args.includes('--install')) r[SERVICES.mongo] = 'auto';
-            if (args[0] === 'install')
-                r[file.split('/').pop().replace('.exe', '')] = 'auto';
+            if (args[0] === 'install') r[basename(file, '.exe')] = 'auto';
             if (file === 'sc.exe' && args[0] === 'delete') delete r[args[1]];
             if (
                 file === 'sc.exe' &&
@@ -277,7 +277,10 @@ export function posixContext(dir, { mongod, tools, migrations, fault } = {}) {
             const pid = await pidOf(name);
             if (!pid) return;
             log.push(['stop', name]);
-            process.kill(pid, 'SIGTERM');
+            // Windows has no SIGTERM: mongod stops by command there (#719).
+            if (process.platform === 'win32' && name === SERVICES.mongo)
+                await shutdownMongod(paths);
+            else process.kill(pid, 'SIGTERM');
             await boundedWait(async () => !alive(pid), {
                 timeoutMs: 60_000,
                 intervalMs: 200,

@@ -20,15 +20,21 @@ import {
     mkdir,
     readdir,
     readFile,
-    rename,
-    rm,
     stat,
     statfs,
     writeFile,
 } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { createRequire } from 'node:module';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import {
+    basename,
+    dirname,
+    isAbsolute,
+    join,
+    relative,
+    resolve,
+    sep,
+} from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { boundedWait } from '../proof/policy.mjs';
 import {
@@ -47,6 +53,7 @@ import {
     acquireLock,
     releaseLock,
 } from '../runtime/provision.mjs';
+import { renameBusy, retryBusy, rmBusy } from '../runtime/retry.mjs';
 import { destinationMedia } from './removable.mjs';
 import { assertAdminOnly, secureFolder } from './acl.mjs';
 import { readDataVersion } from '../upgrade/migrations.mjs';
@@ -402,9 +409,9 @@ export async function writeAtomic(path, text, mode = 0o600) {
     const temp = `${path}.tmp-${process.pid}-${randomUUID()}`;
     await writeFile(temp, text, { flag: 'wx', mode });
     try {
-        await rename(temp, path);
+        await renameBusy(temp, path);
     } catch (error) {
-        await rm(temp, { force: true });
+        await rmBusy(temp, { force: true });
         throw error;
     }
 }
@@ -426,37 +433,55 @@ async function readJsonFile(path) {
 
 // ---------------------------------------------------------------- status
 
-export async function readStatus(paths) {
+/** `corrupt` on the error tells a damaged file from one that could not be
+ *  read just now (open elsewhere, access denied), which may be healthy. */
+export async function readStatus(paths, retry) {
+    const unreadable = (message, cause, corrupt) =>
+        Object.assign(new RefusedError(message), { cause, corrupt });
+    let text;
     try {
-        const status = await readJsonFile(paths.backupStatus);
-        if (status.schema !== STATUS_SCHEMA) throw new Error('schema');
-        return { ...emptyStatus(), ...status };
+        text = await retryBusy(
+            () => readFile(paths.backupStatus, 'utf8'),
+            retry,
+        );
     } catch (error) {
         if (error.code === 'ENOENT') return emptyStatus();
-        throw Object.assign(
-            new RefusedError(
-                `Backup status file ${paths.backupStatus} is unreadable.`,
-            ),
-            { cause: error },
+        throw unreadable(
+            `Backup status file ${paths.backupStatus} could not be read (${error.code ?? error.name}); it was left unchanged. Try again.`,
+            error,
+            false,
+        );
+    }
+    try {
+        const status = JSON.parse(text);
+        if (status?.schema !== STATUS_SCHEMA) throw new Error('schema');
+        return { ...emptyStatus(), ...status };
+    } catch (error) {
+        throw unreadable(
+            `Backup status file ${paths.backupStatus} is unreadable.`,
+            error,
+            true,
         );
     }
 }
 
 /**
- * An unreadable status file is never silently replaced: it is kept beside
+ * A damaged status file is never silently replaced: it is kept beside
  * as `status.corrupt-<time>.json`, and the new status starts with a
  * STATUS_CORRUPT failure naming it, so diagnostics show the lost history.
+ * One that merely cannot be read now fails the command, untouched (#719).
  */
-async function updateStatus(paths, change) {
+export async function updateStatus(paths, change, retry) {
     let status;
     try {
-        status = await readStatus(paths);
-    } catch {
+        status = await readStatus(paths, retry);
+    } catch (error) {
+        if (!error.corrupt) throw error;
         const kept = join(
             paths.dirs.backups,
             `status.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}.json`,
         );
-        await rename(paths.backupStatus, kept);
+        await renameBusy(paths.backupStatus, kept);
         status = {
             ...emptyStatus(),
             lastFailure: {
@@ -765,6 +790,7 @@ export async function testRestore({
     mongod,
     tools,
     driver,
+    log = () => {},
 }) {
     const scratch = join(
         scratchParent,
@@ -930,7 +956,9 @@ export async function testRestore({
             await new Promise((r) => (exited ? r() : child.once('exit', r)));
             clearTimeout(timer);
         }
-        await rm(scratch, { recursive: true, force: true });
+        // Best effort: a file in it that is still open must not turn a good
+        // backup into a failure (#719).
+        await discard(scratch, log);
     }
 }
 
@@ -1097,6 +1125,20 @@ async function stopOrphan(scratch, driver) {
     return last;
 }
 
+/** Deletes a leftover, or logs that it stays; the next backup's
+ *  cleanInterrupted tries again. */
+async function discard(path, log) {
+    try {
+        await rmBusy(path, { recursive: true, force: true });
+        return true;
+    } catch (error) {
+        log(
+            `cleanup: ${basename(path)} could not be removed (${error.code ?? error.name}); the next backup tries again`,
+        );
+        return false;
+    }
+}
+
 /**
  * Removes leftovers of interrupted runs. Only call under the backup lock.
  * Test-restore scratch directories are only removed when a driver is at
@@ -1120,11 +1162,8 @@ async function cleanInterrupted(paths, log, driver) {
                 );
                 log(`cleanup: leftover test mongod ${stopped}`);
             }
-            await rm(join(paths.dirs.backups, name), {
-                recursive: true,
-                force: true,
-            });
-            log(`cleanup: removed interrupted ${name}`);
+            if (await discard(join(paths.dirs.backups, name), log))
+                log(`cleanup: removed interrupted ${name}`);
         }
     }
 }
@@ -1211,7 +1250,7 @@ export async function createBackup(options, log = () => {}) {
             // restored may be the oldest one (#363 review).
             const pruned = options.skipPrune
                 ? []
-                : await pruneLocked(paths, log);
+                : (await pruneLocked(paths, log)).removed;
             return { ...result, pruned };
         } catch (error) {
             await recordFailure(paths, 'create', error, id);
@@ -1226,7 +1265,7 @@ async function createLocked(paths, install, options, id, log) {
     try {
         await privateDir(backups);
         await writeFile(join(backups, `.probe.tmp-${process.pid}`), '');
-        await rm(join(backups, `.probe.tmp-${process.pid}`));
+        await rmBusy(join(backups, `.probe.tmp-${process.pid}`));
     } catch {
         throw new BackupError(
             'DESTINATION_UNAVAILABLE',
@@ -1277,7 +1316,7 @@ async function createLocked(paths, install, options, id, log) {
         );
     } catch (error) {
         // Never leave partial output that could be mistaken for a backup.
-        await rm(work, { recursive: true, force: true }).catch(() => {});
+        await discard(work, log);
         throw error;
     }
 }
@@ -1306,7 +1345,8 @@ async function dumpAndVerify(
             { secrets: [password] },
         );
     } finally {
-        await rm(config, { force: true });
+        // Not best effort: it holds the root password.
+        await rmBusy(config, { force: true });
     }
     if (dump.code !== 0)
         throw new BackupError(
@@ -1383,6 +1423,7 @@ async function dumpAndVerify(
         mongod: options.mongod,
         tools: options.tools,
         driver,
+        log,
     });
     await writeFile(
         join(work, VERIFICATION),
@@ -1391,7 +1432,7 @@ async function dumpAndVerify(
             mode: 0o600,
         },
     );
-    await rename(work, join(backups, id));
+    await renameBusy(work, join(backups, id));
     log(`backup ${id}: verified`);
     return {
         backupId: id,
@@ -1433,6 +1474,7 @@ export async function verifyBackup(options, log = () => {}) {
                 mongod: options.mongod,
                 tools: options.tools,
                 driver: mongoDriver(options.api),
+                log,
             });
             const inStore =
                 resolve(dirname(dir)) === resolve(paths.dirs.backups);
@@ -1501,6 +1543,7 @@ async function verifyExportWithoutInstallation(paths, options, log) {
             mongod: options.mongod,
             tools: options.tools,
             driver,
+            log,
         });
         return {
             backupId: manifest.backupId,
@@ -1508,7 +1551,16 @@ async function verifyExportWithoutInstallation(paths, options, log) {
             collections: verification.collections,
         };
     } finally {
-        await rm(work, { recursive: true, force: true });
+        // The result stands, but the next check refuses this folder (it may
+        // be a running one's), and it can hold a copy of the store's data.
+        await rmBusy(work, {
+            recursive: true,
+            force: true,
+        }).catch((error) =>
+            log(
+                `cleanup: ${work} could not be removed (${error.code ?? error.name}). Restart the PC, then delete it as an administrator.`,
+            ),
+        );
     }
 }
 
@@ -1524,23 +1576,42 @@ async function latestVerified(paths) {
 
 // ---------------------------------------------------------------- prune
 
+/** Best effort (#719): a backup that cannot be moved aside stays whole
+ *  (`kept`) for the next run. Moved aside first, a half-deleted one is an
+ *  interrupted leftover, never a backup in the list. */
 async function pruneLocked(paths, log) {
     await cleanInterrupted(paths, log);
-    const remove = selectForPruning(await listBackups(paths));
-    for (const id of remove) {
-        await rm(join(paths.dirs.backups, id), {
-            recursive: true,
-            force: true,
-        });
-        log(`retention: removed ${id}`);
+    const removed = [];
+    const kept = [];
+    for (const id of selectForPruning(await listBackups(paths))) {
+        const aside = join(paths.dirs.backups, `${INCOMPLETE}${id}`);
+        try {
+            await renameBusy(join(paths.dirs.backups, id), aside);
+        } catch (error) {
+            kept.push(id);
+            log(
+                `retention: ${id} could not be removed (${error.code ?? error.name}); the next run tries again`,
+            );
+            continue;
+        }
+        removed.push(id);
+        if (await discard(aside, log)) log(`retention: removed ${id}`);
     }
-    return remove;
+    return { removed, kept };
 }
 
 export async function prune(options, log = () => {}) {
     const paths = layout(resolve(options.dataRoot));
     await readInstall(paths);
-    return withLock(paths, () => pruneLocked(paths, log));
+    const { removed, kept } = await withLock(paths, () =>
+        pruneLocked(paths, log),
+    );
+    if (kept.length)
+        throw new BackupError(
+            'PRUNE_FAILED',
+            `Old backups could not be removed: ${kept.join(', ')}. Run prune again.`,
+        );
+    return removed;
 }
 
 // ---------------------------------------------------------------- export
@@ -1621,9 +1692,9 @@ export async function exportBackup(options, log = () => {}) {
                         await copyFile(join(source, ...rel.split('/')), target);
                     }
                     await checkBackup(work);
-                    await rename(work, final);
+                    await renameBusy(work, final);
                 } catch (error) {
-                    await rm(work, { recursive: true, force: true });
+                    await rmBusy(work, { recursive: true, force: true });
                     if (error instanceof BackupError) throw error;
                     throw new BackupError(
                         'EXPORT_FAILED',

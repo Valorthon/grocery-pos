@@ -640,11 +640,14 @@ export async function checkLanProxy(ctx, paths) {
             `LAN terminals are set up for ${lanIp} but ${LAN_SERVICE} is not installed.`,
             { details, steps: GUIDANCE.lanProxyMissing },
         );
-    const listening = (await ctx.listeners(PORTS.proxy)) ?? [];
-    const answering = listening.some(
-        (a) => a.toLowerCase().replace(/^::ffff:/, '') === lanIp,
-    );
-    if ((state && state !== 'RUNNING') || (states && !answering))
+    // null: the listeners could not be read, which says nothing (#719).
+    const listening = await ctx.listeners(PORTS.proxy);
+    const answering = listening
+        ? listening.some(
+              (a) => a.toLowerCase().replace(/^::ffff:/, '') === lanIp,
+          )
+        : null;
+    if ((state && state !== 'RUNNING') || (states && answering === false))
         return result(
             'lanProxy',
             title,
@@ -655,6 +658,17 @@ export async function checkLanProxy(ctx, paths) {
                 steps: lanServiceDown(state)
                     ? GUIDANCE.lanServiceStopped
                     : GUIDANCE.lanProxy,
+            },
+        );
+    if (states && answering === null)
+        return result(
+            'lanProxy',
+            title,
+            'unknown',
+            `${LAN_SERVICE} is running, but whether it listens on ${lanIp} could not be read.`,
+            {
+                details: { ...details, listening: null },
+                steps: GUIDANCE.lanProxy,
             },
         );
     return result(
@@ -1149,7 +1163,11 @@ export async function checkDisk(ctx, paths, programDir) {
 export async function checkBackups(paths, now) {
     let summary;
     try {
-        summary = statusSummary(await readStatus(paths), now);
+        // Briefly: access denied (not elevated) looks the same as open.
+        summary = statusSummary(
+            await readStatus(paths, { timeoutMs: 500 }),
+            now,
+        );
     } catch (error) {
         if (isAccessDenied(error))
             return adminUnverified(
@@ -1588,14 +1606,19 @@ function tcp(host, port) {
     });
 }
 
+/** A cmdlet that cannot be found or loaded (a damaged PSModulePath) is
+ *  category ObjectNotFound too, but says nothing about what was asked. */
+const CANNOT_RUN =
+    'catch [System.Management.Automation.CommandNotFoundException] { exit 2 }';
+
 /** The firewall probe (#501). A rule that doesn't exist makes
  *  Get-NetFirewallRule fail with category ObjectNotFound, which with
  *  SilentlyContinue still leaves `$?` false and a nonzero exit, so it read
  *  as unreadable. The script catches it: ObjectNotFound prints `NotFound`
  *  (missing); any other error (e.g. a stopped MpsSvc or a CIM provider
  *  failure) exits 2 (unknown). */
-export function firewallProbeScript() {
-    return `try { $r = Get-NetFirewallRule -DisplayName '${FIREWALL_RULE}' -ErrorAction Stop; [string]($r | Select-Object -First 1).Enabled } catch { if ($_.CategoryInfo.Category -eq 'ObjectNotFound') { 'NotFound' } else { exit 2 } }`;
+export function firewallProbeScript(cmdlet = 'Get-NetFirewallRule') {
+    return `try { $r = ${cmdlet} -DisplayName '${FIREWALL_RULE}' -ErrorAction Stop; [string]($r | Select-Object -First 1).Enabled } ${CANNOT_RUN} catch { if ($_.CategoryInfo.Category -eq 'ObjectNotFound') { 'NotFound' } else { exit 2 } }`;
 }
 
 /** The probe's exit code and output to missing/enabled/disabled, or null
@@ -1811,6 +1834,32 @@ export function serviceStateFromStatus(text) {
     return map[value] ?? 'UNKNOWN';
 }
 
+/**
+ * The service, listener and adapter probes (#719), as firewallProbeScript:
+ * with SilentlyContinue a missing service, an unused port or a lost address
+ * still leaves a nonzero exit and read as unreadable. Caught, ObjectNotFound
+ * prints nothing (absent); any other error exits 2 (unknown).
+ */
+export const absentIsEmpty = (query) =>
+    `try { ${query} } ${CANNOT_RUN} catch { if ($_.CategoryInfo.Category -ne 'ObjectNotFound') { exit 2 } }; exit 0`;
+
+/** The Status enum name is not localized (sc.exe's text may be). */
+export const serviceProbeScript = (name) =>
+    absentIsEmpty(
+        `[string](Get-Service -Name '${name}' -ErrorAction Stop).Status`,
+    );
+
+export const listenerProbeScript = (port) =>
+    absentIsEmpty(
+        `Get-NetTCPConnection -State Listen -LocalPort ${Number(port)} -ErrorAction Stop | ForEach-Object { $_.LocalAddress }`,
+    );
+
+/** Same query as the installer's preflight (install.mjs). */
+export const lanAddressProbeScript = (lanIp) =>
+    absentIsEmpty(
+        `Get-NetIPAddress -AddressFamily IPv4 -IPAddress '${lanIp}' -AddressState Preferred -ErrorAction Stop | ForEach-Object { $p = Get-NetConnectionProfile -InterfaceIndex $_.InterfaceIndex -ErrorAction SilentlyContinue; 'present|' + [string]$p.NetworkCategory }`,
+    );
+
 /** Every service whose state is read: the three, plus the LAN proxy (#396),
  *  reported as `absent` without LAN terminals. checkServices reads
  *  SERVICES and, when LAN terminals are configured, LAN_SERVICE (#529);
@@ -1836,12 +1885,11 @@ export function realContext() {
             if (!windows) return null;
             const out = {};
             for (const name of QUERIED_SERVICES) {
-                // The Status enum name is not localized (sc.exe's text may be).
                 const { code, stdout } = await execCapture('powershell.exe', [
                     '-NoProfile',
                     '-NonInteractive',
                     '-Command',
-                    `$s = Get-Service -Name '${name}' -ErrorAction SilentlyContinue; if ($s) { [string]$s.Status }`,
+                    serviceProbeScript(name),
                 ]);
                 out[name] =
                     code === 0 ? serviceStateFromStatus(stdout) : 'UNKNOWN';
@@ -1857,7 +1905,7 @@ export function realContext() {
                 '-NoProfile',
                 '-NonInteractive',
                 '-Command',
-                `Get-NetTCPConnection -State Listen -LocalPort ${Number(port)} -ErrorAction SilentlyContinue | ForEach-Object { $_.LocalAddress }`,
+                listenerProbeScript(port),
             ]);
             return code === 0
                 ? stdout
@@ -1891,12 +1939,11 @@ export function realContext() {
         },
         async lanAddress(lanIp) {
             if (!windows) return null;
-            // Same query as the installer's preflight (install.mjs).
             const { code, stdout } = await execCapture('powershell.exe', [
                 '-NoProfile',
                 '-NonInteractive',
                 '-Command',
-                `Get-NetIPAddress -AddressFamily IPv4 -IPAddress '${lanIp}' -AddressState Preferred -ErrorAction SilentlyContinue | ForEach-Object { $p = Get-NetConnectionProfile -InterfaceIndex $_.InterfaceIndex -ErrorAction SilentlyContinue; 'present|' + [string]$p.NetworkCategory }`,
+                lanAddressProbeScript(lanIp),
             ]);
             return code === 0 ? parseLanAddress(stdout) : null;
         },

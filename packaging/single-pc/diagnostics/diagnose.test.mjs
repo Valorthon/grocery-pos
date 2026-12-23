@@ -1,7 +1,9 @@
 // Portable diagnostics checks (#365) with a fake context: every failure
 // maps to plain steps, redaction holds, backups come from status.json.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer } from 'node:net';
 import {
     mkdir,
     mkdtemp,
@@ -12,9 +14,10 @@ import {
     writeFile,
 } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { devNull, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { LAN_SERVICE, SERVICES, layout } from '../runtime/layout.mjs';
 import {
     CHECK_IDS,
@@ -32,7 +35,12 @@ import {
     diagnose,
     isAccessDenied,
     errorLines,
+    absentIsEmpty,
     firewallProbeScript,
+    lanAddressProbeScript,
+    listenerProbeScript,
+    realContext,
+    serviceProbeScript,
     parseFirewallProbe,
     parseLanAddress,
     parseTimeServer,
@@ -813,6 +821,7 @@ describe('diagnose', () => {
             /'ObjectNotFound'\) \{ 'NotFound' \} else \{ exit 2 \}/,
         );
         assert.doesNotMatch(script, /SilentlyContinue/);
+        assert.match(script, /CommandNotFoundException\] \{ exit 2 \} catch/);
         assert.deepEqual(parseLanAddress(''), {
             lanIpPresent: false,
             lanProfile: null,
@@ -889,6 +898,19 @@ describe('diagnose', () => {
             withManifest(lan, async () => ['127.0.0.1', '::1']),
         );
         assert.equal(byId(deaf, 'lanProxy').status, 'warn');
+        // Unreadable listeners say nothing about the terminals (#719), but
+        // a service known to be stopped still does.
+        const unread = async (state) =>
+            byId(
+                await diagnose(
+                    { dataRoot: root },
+                    withManifest(lan, async () => null, state),
+                ),
+                'lanProxy',
+            );
+        assert.equal((await unread('RUNNING')).status, 'unknown');
+        assert.match((await unread('RUNNING')).summary, /could not be read/);
+        assert.equal((await unread('STOPPED')).status, 'warn');
         const missing = await diagnose(
             { dataRoot: root },
             withManifest(lan, async () => ['127.0.0.1', '::1'], 'absent'),
@@ -1466,6 +1488,75 @@ describe('diagnose', () => {
         assert.equal(byId(report, 'logs').status, 'warn');
     });
 
+    test('a missing service, an unused port and a lost address are absent, not unreadable (#719)', () => {
+        for (const script of [
+            serviceProbeScript(SERVICES.api),
+            listenerProbeScript(13000),
+            lanAddressProbeScript('192.168.1.10'),
+        ]) {
+            // A cmdlet that cannot be loaded is ObjectNotFound too.
+            assert.match(
+                script,
+                /catch \[System\.Management\.Automation\.CommandNotFoundException\] \{ exit 2 \} catch/,
+            );
+            // SilentlyContinue would still leave a nonzero exit.
+            assert.match(script, /^try \{ .*-ErrorAction Stop/);
+            assert.match(
+                script,
+                /-ne 'ObjectNotFound'\) \{ exit 2 \} \}; exit 0$/,
+            );
+        }
+    });
+
+    test(
+        'the real Windows probes tell absent from unreadable (#719)',
+        { skip: process.platform !== 'win32' && 'only on Windows' },
+        async () => {
+            const ctx = realContext();
+            // A PC without Grocery POS, as CI's runner.
+            assert.deepEqual(
+                Object.values(await ctx.serviceStates()),
+                Array(4).fill('absent'),
+            );
+            const server = createServer().listen(0, '127.0.0.1');
+            await once(server, 'listening');
+            const { port } = server.address();
+            assert.deepEqual(await ctx.listeners(port), ['127.0.0.1']);
+            server.close();
+            await once(server, 'close');
+            assert.deepEqual(await ctx.listeners(port), []);
+            assert.deepEqual(await ctx.lanAddress('10.255.254.253'), {
+                lanIpPresent: false,
+                lanProfile: null,
+            });
+            assert.equal(
+                (await ctx.lanAddress('127.0.0.1')).lanIpPresent,
+                true,
+            );
+            // A cmdlet that cannot be found or loaded is unreadable, though
+            // its error has the category of a missing object.
+            const exitCode = (script) =>
+                spawnSync('powershell.exe', [
+                    '-NoProfile',
+                    '-NonInteractive',
+                    '-Command',
+                    script,
+                ]).status;
+            assert.equal(
+                exitCode(
+                    "try { Get-GposNoSuchCmdlet } catch { if ($_.CategoryInfo.Category -eq 'ObjectNotFound') { exit 7 } }",
+                ),
+                7,
+            );
+            assert.equal(exitCode(absentIsEmpty('Get-GposNoSuchCmdlet')), 2);
+            assert.equal(
+                exitCode(firewallProbeScript('Get-GposNoSuchCmdlet')),
+                2,
+            );
+            assert.equal(exitCode(firewallProbeScript()), 0);
+        },
+    );
+
     test('Linux has no service state', async () => {
         const report = await diagnose(
             { dataRoot: root },
@@ -1561,7 +1652,7 @@ describe('review fixes and owner decisions (#365)', () => {
                     'ec_paramgen_curve:P-256',
                     '-nodes',
                     '-keyout',
-                    '/dev/null',
+                    devNull,
                     '-subj',
                     '/CN=test',
                     '-days',
@@ -1916,7 +2007,7 @@ describe('support export IP redaction (#500)', () => {
 
 describe('caCertificate (#605)', () => {
     const x509 = loadX509(
-        new URL('../../../apps/api', import.meta.url).pathname,
+        fileURLToPath(new URL('../../../apps/api', import.meta.url)),
     );
     const run = async (pem, extra = {}) => {
         const paths = layout(root);
@@ -2016,7 +2107,7 @@ describe('caCertificate (#605)', () => {
                 'ec_paramgen_curve:P-256',
                 '-nodes',
                 '-keyout',
-                '/dev/null',
+                devNull,
                 '-subj',
                 '/CN=Caddy Local Authority',
                 '-days',
@@ -2041,7 +2132,7 @@ describe('caCertificate (#605)', () => {
                 'ec_paramgen_curve:P-256',
                 '-nodes',
                 '-keyout',
-                '/dev/null',
+                devNull,
                 '-subj',
                 '/CN=Other',
                 '-days',

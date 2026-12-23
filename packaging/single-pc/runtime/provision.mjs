@@ -17,7 +17,6 @@ import {
     mkdir,
     readdir,
     readFile,
-    rename,
     rm,
     stat,
     unlink,
@@ -43,6 +42,7 @@ import {
     runtimeManifest,
     secretPattern,
 } from './layout.mjs';
+import { renameBusy, retryBusy } from './retry.mjs';
 
 export const EXIT = { OK: 0, FAILED: 1, USAGE: 2, REFUSED: 3 };
 const STAGES = ['layout', 'secrets', 'database', 'config'];
@@ -152,7 +152,7 @@ async function writeAtomic(path, text, mode) {
     const temp = `${path}.tmp-${process.pid}-${randomUUID()}`;
     await writeFile(temp, text, { flag: 'wx', mode });
     try {
-        await rename(temp, path);
+        await renameBusy(temp, path);
     } catch (error) {
         await rm(temp, { force: true });
         throw error;
@@ -167,7 +167,7 @@ async function writeOnce(path, text) {
     const temp = `${path}.tmp-${process.pid}-${randomUUID()}`;
     await writeFile(temp, text, { flag: 'wx', mode: 0o600 });
     try {
-        await link(temp, path);
+        await retryBusy(() => link(temp, path));
         return true;
     } catch (error) {
         if (error.code !== 'EEXIST') throw error;
@@ -226,7 +226,7 @@ export async function acquireLock(path) {
         try {
             if ((await readLock(path)) !== seen) continue; // taken over
             const aside = `${path}.stale-${process.pid}-${randomUUID()}`;
-            await rename(path, aside);
+            await renameBusy(path, aside);
             await unlink(aside).catch(() => {}); // an interrupted run's
             if (await writeOnce(path, token)) return token;
         } finally {
@@ -239,7 +239,7 @@ export async function acquireLock(path) {
 /** The lock's content, or undefined when there is none. */
 async function readLock(path) {
     try {
-        return await readFile(path, 'utf8');
+        return await retryBusy(() => readFile(path, 'utf8'));
     } catch (error) {
         if (error.code === 'ENOENT') return undefined;
         throw error;
@@ -248,8 +248,8 @@ async function readLock(path) {
 
 /** Releases only a lock this run still owns. */
 export async function releaseLock(path, token) {
-    const held = await readFile(path, 'utf8').catch(() => undefined);
-    if (held === token) await rm(path, { force: true });
+    const held = await readLock(path).catch(() => undefined);
+    if (held === token) await retryBusy(() => rm(path, { force: true }));
 }
 
 /** Deletes what crashed or failed cleanups left beside a lock: temporary

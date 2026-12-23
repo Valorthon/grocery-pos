@@ -6,11 +6,11 @@
 //   GPOS_TEST_MONGOD=… GPOS_TEST_MONGO_TOOLS=… node --test packaging/single-pc/backup/backup.db.test.mjs
 import { WIRE_VERSION } from '../../../packages/contracts/dist/esm/release.js';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import {
+import fsPromises, {
     cp,
     mkdir,
     mkdtemp,
@@ -22,13 +22,19 @@ import {
 } from 'node:fs/promises';
 import { request } from 'node:http';
 import { connect } from 'node:net';
-import { createRequire } from 'node:module';
+import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, describe, test } from 'node:test';
-import { waitPortsFree } from '../runtime/ports-helper.test.mjs';
+import {
+    stopMongod,
+    waitPortsFree,
+    windowsGrants,
+} from '../runtime/ports-helper.test.mjs';
 import { boundedWait } from '../proof/policy.mjs';
+import { secureFolderSteps } from './acl.mjs';
+import { backupStatus, createBackup, prune } from './backup.mjs';
 import { DB_USERS, ORIGIN, PORTS, layout } from '../runtime/layout.mjs';
 import { DATA_VERSION } from '../upgrade/migrations.mjs';
 import { generateRoot, loadX509 } from '../installer/root-ca.mjs';
@@ -120,13 +126,12 @@ async function startService(paths) {
     });
     const client = await apiClient(paths);
     await client.close();
-    return child;
+    return { child, paths };
 }
 
-async function stopService(child) {
-    if (!child || child.exitCode !== null) return;
-    child.kill('SIGTERM');
-    await once(child, 'exit');
+async function stopService(service) {
+    if (!service) return;
+    await stopMongod(service.child, service.paths);
     await waitPortsFree([PORTS.mongo]);
 }
 
@@ -345,6 +350,11 @@ describe(
         before(async () => {
             await waitPortsFree();
             dir = await mkdtemp(join(tmpdir(), 'gpos-backup-db-'));
+            // As ProgramData\Valorthon: a restore onto a new data root
+            // refuses a parent that others can write to.
+            if (process.platform === 'win32')
+                for (const [file, args] of secureFolderSteps(dir))
+                    execFileSync(file, args, { stdio: 'ignore' });
             paths = layout(join(dir, 'source'));
             exportDir = join(dir, 'usb');
             await mkdir(exportDir);
@@ -507,6 +517,19 @@ describe(
                             )
                         ).mode & 0o077,
                         0,
+                        f.path,
+                    );
+            } else {
+                for (const f of manifest.files)
+                    assert.deepEqual(
+                        windowsGrants(
+                            join(
+                                paths.dirs.backups,
+                                only.backupId,
+                                ...f.path.split('/'),
+                            ),
+                        ),
+                        [],
                         f.path,
                     );
             }
@@ -741,11 +764,16 @@ describe(
                 }
                 assert.ok(landed, `could not kill a run during ${phase}`);
             }
-            assert.equal(
-                await listening(orphanPort),
-                true,
-                'the killed run left its test mongod',
-            );
+            // Windows ends a killed Node process's children with it (libuv's
+            // job object); elsewhere they live on.
+            if (process.platform === 'win32')
+                await boundedWait(async () => !(await listening(orphanPort)));
+            else
+                assert.equal(
+                    await listening(orphanPort),
+                    true,
+                    'the killed run left its test mongod',
+                );
 
             result = await backup('create', paths.root);
             assert.equal(result.code, 0, result.stderr);
@@ -1004,6 +1032,70 @@ describe(
             const create = await backup('create', paths.root);
             assert.equal(create.code, 0, create.stderr);
             assert.ok(!existsSync(old));
+        });
+
+        test('a leftover that cannot be deleted never fails a verified backup; the password file does (#719)', async () => {
+            const options = {
+                dataRoot: paths.root,
+                mongod: MONGOD,
+                tools: TOOLS,
+                api: apiDir,
+            };
+            const status = () => backupStatus({ dataRoot: paths.root });
+            const scratches = async () =>
+                (await readdir(paths.dirs.backups)).filter(
+                    (n) => !/^\d{8}T|^status\.json$/.test(n),
+                );
+            const realRm = fsPromises.rm;
+            const withRm = async (refused, fn) => {
+                fsPromises.rm = async (path, ...rest) => {
+                    if (refused(String(path)))
+                        throw Object.assign(new Error('EIO'), { code: 'EIO' });
+                    return realRm(path, ...rest);
+                };
+                syncBuiltinESMExports();
+                try {
+                    return await fn();
+                } finally {
+                    fsPromises.rm = realRm;
+                    syncBuiltinESMExports();
+                }
+            };
+            const lines = [];
+            const log = (line) => lines.push(line);
+
+            // The test restore's folder stays: still a verified success.
+            const kept = await withRm(
+                (path) => path.includes('.verify-'),
+                () => createBackup(options, log),
+            );
+            assert.ok(
+                lines.some((l) => /could not be removed \(EIO\)/.test(l)),
+                lines.join('\n'),
+            );
+            let now = await status();
+            assert.equal(now.lastVerifiedSuccess.backupId, kept.backupId);
+            assert.equal(now.consecutiveFailures, 0);
+            assert.equal((await scratches()).length, 1);
+            // prune has no driver to stop a leftover mongod: it leaves it.
+            await prune({ dataRoot: paths.root });
+            assert.equal((await scratches()).length, 1);
+            // The next backup removes it.
+            const next = await createBackup(options, log);
+            assert.deepEqual(await scratches(), []);
+
+            // The root password file is not best effort.
+            await assert.rejects(
+                withRm(
+                    (path) => /tool-[^/\\]+\.yaml$/.test(path),
+                    () => createBackup(options, log),
+                ),
+                /EIO/,
+            );
+            now = await status();
+            assert.equal(now.lastVerifiedSuccess.backupId, next.backupId);
+            assert.equal(now.consecutiveFailures, 1);
+            assert.deepEqual(await scratches(), []);
         });
 
         test('a replacement PC restores onto an empty data root and the restored owner can log in', async () => {

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import {
+import fsPromises, {
     mkdir,
     mkdtemp,
     readFile,
@@ -11,8 +11,9 @@ import {
     writeFile,
 } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { layout, releaseLayout } from '../runtime/layout.mjs';
@@ -35,6 +36,7 @@ import {
     requiredFreeBytes,
     selectForPruning,
     statusSummary,
+    updateStatus,
 } from './backup.mjs';
 import {
     SESSION_COLLECTIONS,
@@ -546,6 +548,133 @@ test('an unreadable status file is kept aside and reported, never silently reset
     }
 });
 
+/** Runs `fn` with one node:fs/promises function replaced everywhere. */
+async function withFs(name, fake, fn) {
+    const real = fsPromises[name];
+    fsPromises[name] = fake(real);
+    syncBuiltinESMExports();
+    try {
+        return await fn();
+    } finally {
+        fsPromises[name] = real;
+        syncBuiltinESMExports();
+    }
+}
+const failure = (code) => Object.assign(new Error(code), { code });
+
+async function emptyInstallation(dir) {
+    const paths = layout(join(dir, 'root'));
+    await mkdir(paths.dirs.state, { recursive: true });
+    await mkdir(paths.dirs.backups, { recursive: true });
+    await writeFile(
+        paths.install,
+        JSON.stringify({ schema: 1, installationId: 'i' }),
+    );
+    return paths;
+}
+
+test('a healthy status file that cannot be read now is kept, with its history (#719)', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'gpos-status-'));
+    try {
+        const paths = await emptyInstallation(dir);
+        const healthy = JSON.stringify({
+            ...emptyStatus(),
+            lastVerifiedSuccess: { at: ago(0), backupId: 'b' },
+            lastExport: { at: ago(3), backupId: 'a' },
+        });
+        await writeFile(paths.backupStatus, healthy);
+        const attempt = (retry) =>
+            updateStatus(paths, () => ({ lastAttempt: { at: ago(0) } }), retry);
+        const refusing = (code, times) => (real) => {
+            let left = times;
+            return async (path, ...rest) => {
+                if (path === paths.backupStatus && left-- > 0)
+                    throw failure(code);
+                return real(path, ...rest);
+            };
+        };
+        for (const code of ['EPERM', 'EBUSY', 'EACCES', 'EIO']) {
+            await withFs('readFile', refusing(code, Infinity), () =>
+                assert.rejects(
+                    attempt({ platform: 'win32', timeoutMs: 20 }),
+                    new RegExp(`could not be read \\(${code}\\)`),
+                ),
+            );
+            assert.deepEqual(await readdir(paths.dirs.backups), [
+                basename(paths.backupStatus),
+            ]);
+            assert.equal(await readFile(paths.backupStatus, 'utf8'), healthy);
+        }
+        // Open elsewhere only for a moment: waited out.
+        const next = await withFs('readFile', refusing('EBUSY', 3), () =>
+            attempt({ platform: 'win32', intervalMs: 1 }),
+        );
+        assert.equal(next.lastVerifiedSuccess.backupId, 'b');
+        assert.equal(next.lastExport.backupId, 'a');
+        assert.equal(next.lastFailure, null);
+        // Damaged content is still moved aside, also when it is valid JSON.
+        await writeFile(paths.backupStatus, 'null');
+        assert.equal((await attempt()).lastFailure.code, 'STATUS_CORRUPT');
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});
+
+test('an old backup that cannot be deleted stays whole or becomes a leftover the next run removes (#719)', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'gpos-prune-'));
+    try {
+        const paths = await emptyInstallation(dir);
+        const old1 = '20250101T000000Z-scheduled-aaaaaa';
+        const old2 = '20250102T000000Z-scheduled-bbbbbb';
+        const recent = '20261113T000000Z-scheduled-cccccc';
+        await fakeBackup(paths.dirs.backups, old1, '2025-01-01T00:00:00Z');
+        await fakeBackup(paths.dirs.backups, old2, '2025-01-02T00:00:00Z');
+        await fakeBackup(paths.dirs.backups, recent, '2026-11-13T00:00:00Z');
+        const lines = [];
+        const run = () =>
+            prune({ dataRoot: paths.root }, (line) => lines.push(line));
+
+        // Not even moved: whole, reported, and the others still go.
+        await withFs(
+            'rename',
+            (real) => async (from, to) => {
+                if (from.endsWith(old1)) throw failure('EIO');
+                return real(from, to);
+            },
+            () =>
+                assert.rejects(
+                    run(),
+                    (e) =>
+                        e.code === 'PRUNE_FAILED' && e.message.includes(old1),
+                ),
+        );
+        await checkBackup(join(paths.dirs.backups, old1));
+        assert.ok(!existsSync(join(paths.dirs.backups, old2)));
+
+        // Moved but not deleted: no longer a backup, only a leftover.
+        await withFs(
+            'rm',
+            (real) => async (path, options) => {
+                if (String(path).includes('.incomplete-')) throw failure('EIO');
+                return real(path, options);
+            },
+            async () => assert.deepEqual(await run(), [old1]),
+        );
+        assert.match(lines.at(-1), /could not be removed \(EIO\)/);
+        const { backups } = await backupStatus({ dataRoot: paths.root });
+        assert.deepEqual(
+            backups.map((b) => b.backupId),
+            [recent],
+        );
+        assert.ok(existsSync(join(paths.dirs.backups, `.incomplete-${old1}`)));
+
+        assert.deepEqual(await run(), []);
+        assert.deepEqual(await readdir(paths.dirs.backups), [recent]);
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});
+
 test('the export CLI refuses a fixed destination unless the test harness allows it', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'gpos-export-'));
     try {
@@ -636,7 +765,7 @@ test('a fresh restore makes the root and secrets admin-only before copying secre
                 return '';
             }
             const path = Object.keys(acl).find((k) =>
-                args.at(-1).includes(`/${k}'`),
+                args.at(-1).replaceAll('\\', '/').includes(`/${k}'`),
             );
             return JSON.stringify(path ? acl[path] : ADMIN);
         };

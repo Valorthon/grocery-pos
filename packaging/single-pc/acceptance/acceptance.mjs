@@ -319,6 +319,13 @@ export function evaluateListeners(rows, { lanIp = null, lanService } = {}) {
     };
 }
 
+/** The listeners of each port, one by one: a port nobody listens on is an
+ *  error to Get-NetTCPConnection, which would hide the others (#719). It is
+ *  left out, so evaluateListeners names it; any other error exits 2. */
+export function listenersScript(ports) {
+    return `$rows = foreach ($port in ${ports.map(Number).join(',')}) { try { Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction Stop } catch [System.Management.Automation.CommandNotFoundException] { exit 2 } catch { if ($_.CategoryInfo.Category -ne 'ObjectNotFound') { exit 2 } } }; $rows | Select-Object LocalAddress,LocalPort,OwningProcess | ConvertTo-Json; exit 0`;
+}
+
 /** #360/#362: each service runs, starts automatically, under its own
  *  virtual account, in dependency order MongoDB → API → Proxy. */
 export function evaluateServices(rows) {
@@ -582,12 +589,9 @@ export async function runChecks(ctx, options) {
             ['B6', 'C3'],
             ['#358', '#360', '#396'],
             async () => {
-                const ports = Object.values(PORTS).join(',');
                 const rows = runJson(
                     ctx,
-                    ps(
-                        `Get-NetTCPConnection -State Listen -LocalPort ${ports} -ErrorAction SilentlyContinue | Select-Object LocalAddress,LocalPort,OwningProcess | ConvertTo-Json`,
-                    ),
+                    ps(listenersScript(Object.values(PORTS))),
                 );
                 const lanIp = await configuredLanIp(ctx, paths);
                 let lanService = null;

@@ -1456,6 +1456,16 @@ requestId}`. A 5xx never carries details or internals.
   when the lockfile, workspace settings, package manifests or dependency patches
   changed (`dorny/paths-filter`).
   `audit.yml` runs weekly and on dispatch, failing on any high advisory.
+- `single-pc-windows.yml` (#719, PRs touching `packaging/single-pc/**`,
+  contracts `release.ts`, the root `package.json`, the lockfile or itself,
+  and dispatch) runs the single-PC suites
+  on Windows Server with the pinned Windows binaries, one runner per suite,
+  and parses every `.ps1` in PowerShell 5.1. `proof/windows-ci.mjs` fails a
+  suite that ran nothing or skipped anything without a reason starting
+  `not on Windows: `. It proves no installation: the installer refuses
+  Server (#366). Windows file rules: use `renameBusy`/`rmBusy`/`retryBusy`
+  (`runtime/retry.mjs`) in product code; in tests stop mongod with
+  `stopMongod`, since `kill` is a crash there.
 - Coverage is a ratchet at the level measured in #28; contracts has vitest
   tests of its pure functions.
 - Both Docker images are built (not pushed) only when a Dockerfile,
@@ -1606,8 +1616,8 @@ IPv4>` (install/repair; repair and upgrade keep it, `none` turns it off)
   `lanProxy` check (id pinned) is info without LAN terminals, warn when the
   LAN service is stopped or not listening ("LAN terminals cannot connect",
   never an app failure), fail when it is missing. Real-Caddy test:
-  `GPOS_TEST_CADDY=<caddy> pnpm test:single-pc-caddy` (not in CI; skipped
-  without the variable, and with it fails on a machine without a private
+  `GPOS_TEST_CADDY=<caddy> pnpm test:single-pc-caddy` (in CI on Windows only,
+  `single-pc-windows.yml`; skipped without the variable, and with it fails on a machine without a private
   IPv4 address, #718). Ran on Windows 11 in round 9 (#615); UDP 123 is #398.
 - LAN terminal join (#397): "Make terminal package" (common Start menu,
   elevated, `installer/terminal.mjs package`; refused without a LAN IP)
@@ -1793,8 +1803,9 @@ remaining testing.
   permitting only dNSName `localhost` and iPAddress 127.0.0.1/32, ::1/128,
   10/8, 172.16/12, 192.168/16. Written over exactly
   `tls\data\caddy\pki\authorities\local\root.{crt,key}` (intermediate and
-  `certificates\local` deleted); `app.caddy` names them as the `pki` root,
-  so Caddy never generates its own and refuses to start without them.
+  `certificates\local` deleted before it, #719); `app.caddy` names them as
+  the `pki` root, so Caddy never generates its own and refuses to start
+  without them.
 - Install/repair (`ca` installer stage, before the services), upgrade (a
   journaled `ca` stage after `place`, before `migrate`/`switch`) and
   restore (where a root exists) replace a missing, unconstrained,

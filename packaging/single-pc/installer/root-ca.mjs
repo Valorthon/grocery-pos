@@ -18,9 +18,11 @@ import {
     randomBytes,
     webcrypto,
 } from 'node:crypto';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
+
+import { renameBusy, rmBusy } from '../runtime/retry.mjs';
 
 /** Root lifetime (owner decision 2026-12-06). */
 export const ROOT_CA_YEARS = 3;
@@ -294,7 +296,7 @@ export async function readRecord(paths) {
 
 async function writeAtomic(path, text, mode = 0o600) {
     await writeFile(`${path}.tmp`, text, { mode });
-    await rename(`${path}.tmp`, path);
+    await renameBusy(`${path}.tmp`, path);
 }
 
 async function remember(paths, entry) {
@@ -338,6 +340,11 @@ async function forget(paths, thumbprint) {
  * interrupted run still knows which trust to remove. Idempotent: a resumed
  * run finds the new root valid and keeps it.
  *
+ * What the old root signed goes before the new one is written (#719): a
+ * run that fails there leaves the old root, which Caddy completes again or
+ * the next run replaces, never a new root with an old intermediate that
+ * the next run would keep.
+ *
  * `force` (#607, "Renew local certificate") replaces a valid root too,
  * with reason `renewed`.
  *
@@ -376,11 +383,16 @@ export async function ensureConstrainedRoot(
         });
     const made = await generateRoot(x509 ?? loadX509(apiDir), now);
     await mkdir(paths.caddyRoot, { recursive: true, mode: 0o700 });
+    // The intermediate's certificate before its key: Caddy makes a new pair
+    // when the certificate is missing, but fails on a certificate alone.
+    await rmBusy(leafDirectory(paths.caddyData), {
+        recursive: true,
+        force: true,
+    });
+    for (const file of files.intermediate) await rmBusy(file, { force: true });
     // The key first: root.crt is the marker a resumed run checks.
     await writeAtomic(files.key, made.key);
     await writeAtomic(files.cert, made.cert, 0o644);
-    for (const file of files.intermediate) await rm(file, { force: true });
-    await rm(leafDirectory(paths.caddyData), { recursive: true, force: true });
     const fresh = inspectRoot(made.cert, now);
     log(
         `local CA: new name-constrained root ${fresh.thumbprint} (valid to ${fresh.notAfter.slice(0, 10)}; replaced: ${reason})`,

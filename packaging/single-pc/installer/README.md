@@ -422,6 +422,10 @@ Manually on Linux (2026-11-14): a real bundle from the pinned archives
 (all six SHA-256 matched, 13,303 files, about 325 MB), `sha256sum -c
 SHA256SUMS` passing and `readBundle` verifying it.
 
+On Windows in CI (`single-pc-windows.yml`, #719): these suites and the
+real-MongoDB and Caddy ones, and every `.ps1` parsing in PowerShell 5.1, on a
+Windows Server runner; services, installing and upgrading a real PC are not.
+
 ### Windows-only proof
 
 Not provable on Linux. #615 has what ran on Windows 11; #366 and #677 list what
